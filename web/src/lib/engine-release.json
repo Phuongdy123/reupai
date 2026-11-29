@@ -1,16 +1,16 @@
 {
   "release": {
     "format": 1,
-    "version": "0.2.64",
+    "version": "0.2.65",
     "minimumVersion": "0.2.26",
     "platform": "windows-x64",
-    "downloadUrl": "https://github.com/Phuongdy123/reupai/releases/download/v0.2.64/ReupAI-Setup-0.2.64.exe",
-    "sha256": "5d47b8ee6cbad0bef2bd060ccfd988dbfb1399788367f1e5b9eed8eddbf13c1b",
-    "size": 936763274,
+    "downloadUrl": "https://github.com/Phuongdy123/reupai/releases/download/v0.2.65/ReupAI-Setup-0.2.65.exe",
+    "sha256": "06ea61c56f59055668532f3b00a429d3fcee8fa6282bd24a0a4d40ced7cd2b10",
+    "size": 936858727,
     "notes": [
-      "Mở khóa tối đa GPU NVIDIA RTX: tích hợp sẵn thư viện CUDA cuBLAS 12 cho Whisper FP16 nhanh gấp 15-20 lần, render song song 2 luồng NVENC cùng lúc, chống Windows tự Sleep khi xuất video dài và tái sử dụng tức thì lời thoại xem trước."
+      "Sửa chuẩn âm lượng gốc (0%/50%/80%/100%) ở cả chế độ Vietsub lẫn tách nhạc nền Vocal Separation; sửa nhận diện & làm mờ/delogo/inpaint watermark đa góc và vùng phụ đề; khắc phục quét chữ phụ, đổi tỷ lệ khung hình (9:16, 4:5, 16:9), logo chữ trên Windows và vị trí chữ phụ không giọng đọc."
     ],
-    "publishedAt": "2026-11-27T14:24:30+00:00"
+    "publishedAt": "2026-11-29T13:34:02+00:00"
   },
-  "signature": "cfHfZaBjsRYnPkmNVsvxvo3t+WGYwUfI6htclXXguHXrxUun12hsVbU83NI468W8dtUG9wvEIjTUxcOsKjflDw=="
+  "signature": "Zv+LDtD/rTBibej7JKigK/ys3mbNqQYwFGH4mADmwJ7eZnC/DVHE85xCqBrmI0K3qpdHIZx4rB+d9aqYZg7uBQ=="
 }
