@@ -1,16 +1,18 @@
 {
   "release": {
     "format": 1,
-    "version": "0.2.65",
+    "version": "0.2.66",
     "minimumVersion": "0.2.26",
     "platform": "windows-x64",
-    "downloadUrl": "https://github.com/Phuongdy123/reupai/releases/download/v0.2.65/ReupAI-Setup-0.2.65.exe",
-    "sha256": "06ea61c56f59055668532f3b00a429d3fcee8fa6282bd24a0a4d40ced7cd2b10",
-    "size": 936858727,
+    "downloadUrl": "https://github.com/Phuongdy123/reupai/releases/download/v0.2.66/ReupAI-Setup-0.2.66.exe",
+    "sha256": "236403aae114c48d5f8a0a80cb9b089eccc5e26e2bbde9a2329be8bc38957c60",
+    "size": 937868449,
     "notes": [
-      "Sửa chuẩn âm lượng gốc (0%/50%/80%/100%) ở cả chế độ Vietsub lẫn tách nhạc nền Vocal Separation; sửa nhận diện & làm mờ/delogo/inpaint watermark đa góc và vùng phụ đề; khắc phục quét chữ phụ, đổi tỷ lệ khung hình (9:16, 4:5, 16:9), logo chữ trên Windows và vị trí chữ phụ không giọng đọc."
+      "Thêm AI Làm sạch video theo vùng chữ, phụ đề và watermark, có thể khôi phục video gốc.",
+      "Thêm Tag bay chống Reup trong tab Nâng cao, dùng để chèn tên kênh chuyển động trên video.",
+      "Đưa nhạc nền và nghe thử vào tab Âm thanh. Sửa trộn âm gốc, nhận diện nhầm nhạc thành lời và cắt khoảng lặng."
     ],
-    "publishedAt": "2026-11-29T13:34:02+00:00"
+    "publishedAt": "2026-11-29T15:28:01+00:00"
   },
-  "signature": "Zv+LDtD/rTBibej7JKigK/ys3mbNqQYwFGH4mADmwJ7eZnC/DVHE85xCqBrmI0K3qpdHIZx4rB+d9aqYZg7uBQ=="
+  "signature": "8Fr8S6hMbbdtfvv1z+JgAIud5hjk03CF68RZfUtO0nhOvdMCkuMnjxWSbhuRd8I/ua8Xvc+Hk09sVkLjQkbsDA=="
 }
