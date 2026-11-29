@@ -181,9 +181,10 @@ def _similarity(left: str, right: str) -> float:
     return SequenceMatcher(None, left, right).ratio()
 
 
-def _write_srt(detections, duration: float, sample_interval: float, output_path: Path, merge: bool, threshold: float):
+def _merge_ocr_detections(detections, duration: float, sample_interval: float, merge: bool, threshold: float):
+    """Merge consecutive identical or similar OCR detections into time-ranged cues."""
     if not detections:
-        return 0
+        return []
 
     groups = []
     current = [detections[0]]
@@ -198,7 +199,7 @@ def _write_srt(detections, duration: float, sample_interval: float, output_path:
             current = [detected]
     groups.append(current)
 
-    blocks = []
+    cues = []
     for group in groups:
         start = group[0]["time"]
         end = min(duration, group[-1]["time"] + sample_interval)
@@ -214,8 +215,23 @@ def _write_srt(detections, duration: float, sample_interval: float, output_path:
         best = max(choices, key=lambda text: statistics.mean(
             item["confidence"] for item in group if item["text"] == text
         ))
-        blocks.append(f"{len(blocks) + 1}\n{_timestamp(start)} --> {_timestamp(end)}\n{best}")
+        avg_conf = statistics.mean(item["confidence"] for item in group if item["text"] == best)
+        cues.append({
+            "id": len(cues) + 1,
+            "start": round(start, 3),
+            "end": round(end, 3),
+            "text": best,
+            "confidence": round(avg_conf, 3),
+        })
+    return cues
 
+
+def _write_srt(detections, duration: float, sample_interval: float, output_path: Path, merge: bool, threshold: float):
+    cues = _merge_ocr_detections(detections, duration, sample_interval, merge, threshold)
+    blocks = [
+        f"{cue['id']}\n{_timestamp(cue['start'])} --> {_timestamp(cue['end'])}\n{cue['text']}"
+        for cue in cues
+    ]
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text("\n\n".join(blocks) + ("\n" if blocks else ""), encoding="utf-8-sig")
     return len(blocks)
@@ -413,7 +429,7 @@ def preview_subtitle_lines(
         w = max(1, min(width - x, int(float(region.get("width", 1)) * width)))
         h = max(1, min(height - y, int(float(region.get("height", .25)) * height)))
         ocr, device = _get_ocr(language, parallelism, use_gpu)
-        lines = []
+        detections = []
         # Keep interactive review responsive; users can scan subsequent ranges later.
         scan_duration = min(duration, 300.0)
         count = max(1, int(math.ceil(scan_duration * fps)))
@@ -426,7 +442,8 @@ def preview_subtitle_lines(
             crop = frame[y:y + h, x:x + w]
             text, score = _frame_text(ocr, crop, min_confidence, pre_cropped=True)
             if text:
-                lines.append({"start": round(at, 3), "end": round(min(scan_duration, at + 1 / fps), 3), "text": text, "confidence": round(score, 3)})
+                detections.append({"time": at, "text": text, "confidence": score})
+        lines = _merge_ocr_detections(detections, scan_duration, 1.0 / fps, merge=True, threshold=0.82)
         return {"duration": duration, "scanned_duration": scan_duration, "device": device, "lines": lines}
     finally:
         cap.release()

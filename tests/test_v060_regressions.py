@@ -776,6 +776,273 @@ class V060RegressionTests(unittest.TestCase):
             self.assertEqual(captured_reqs[0].original_volume, 0.0)
             self.assertEqual(captured_reqs[0].mode, "voiceover")
 
+    def test_corner_watermark_does_not_outrank_centered_subtitle(self):
+        import services.subtitle_detector as sd
+
+        corner_cluster = [
+            {"sample_type": "positive", "sample_index": i, "time": float(i * 10), "x1": 36.0, "x2": 105.0, "width": 69.0, "height": 26.0, "center_x": 70.5, "center_y": 704.0, "score": 0.94}
+            for i in range(10)
+        ] + [
+            {"sample_type": "negative", "sample_index": 10 + i, "time": float(100 + i), "x1": 36.0, "x2": 105.0, "width": 69.0, "height": 26.0, "center_x": 70.5, "center_y": 704.0, "score": 0.94}
+            for i in range(2)
+        ]
+        sub_cluster = [
+            {"sample_type": "positive", "sample_index": i, "time": float(i * 10), "x1": 340.0, "x2": 620.0, "width": 280.0, "height": 42.0, "center_x": 480.0, "center_y": 662.0, "score": 0.91}
+            for i in range(7)
+        ]
+        m_corner = sd.score_cluster(corner_cluster, 10, 3, 960, 720, 120.0)
+        m_sub = sd.score_cluster(sub_cluster, 10, 3, 960, 720, 120.0)
+        self.assertGreater(m_sub["score"], m_corner["score"])
+
+    def test_erase_modes_and_timed_intervals_build_expected_filters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ass = Path(tmp) / "sub.ass"
+            ass.write_text("[Events]\n", encoding="utf-8")
+            region = {
+                "video": {"width": 960, "height": 720},
+                "blur": {"x": 0, "y": 650, "width": 960, "height": 70},
+                "blur_enabled": True,
+                "subtitle": {"x": 480, "y": 685, "max_width": 880},
+            }
+            saved = {
+                "ASS_PATH": renderer.ASS_PATH,
+                "BLUR_MODE": renderer.BLUR_MODE,
+                "BLUR_INTERVALS": renderer.BLUR_INTERVALS,
+                "AUTO_BRAND_BLUR_ENABLED": renderer.AUTO_BRAND_BLUR_ENABLED,
+            }
+            try:
+                renderer.ASS_PATH = str(ass)
+                renderer.AUTO_BRAND_BLUR_ENABLED = False
+                renderer.BLUR_INTERVALS = [{"x": 100, "y": 100, "width": 200, "height": 80, "start": 2.0, "end": 8.0}]
+
+                renderer.BLUR_MODE = "blur"
+                vf_blur = renderer.build_video_filter(region)
+                self.assertIn("boxblur=", vf_blur)
+                self.assertIn("enable='between(t,2.0,8.0)'", vf_blur)
+
+                renderer.BLUR_MODE = "delogo"
+                vf_delogo = renderer.build_video_filter(region)
+                self.assertIn("delogo=", vf_delogo)
+                self.assertIn("enable='between(t,2.0,8.0)'", vf_delogo)
+
+                renderer.BLUR_MODE = "inpaint"
+                vf_inpaint = renderer.build_video_filter(region)
+                self.assertIn("delogo=", vf_inpaint)
+                self.assertIn("gblur=sigma=", vf_inpaint)
+                self.assertNotIn("unsharp=", vf_inpaint)
+                self.assertIn("enable='between(t,2.0,8.0)'", vf_inpaint)
+            finally:
+                for k, v in saved.items():
+                    setattr(renderer, k, v)
+
+    def test_preview_subtitle_lines_merges_detections_with_integer_ids(self):
+        import numpy as np
+        import services.subtitle_ocr as subtitle_ocr
+
+        frame = np.zeros((72, 128, 3), dtype=np.uint8)
+
+        class FakeCap:
+            def __init__(self, *_args, **_kwargs):
+                self._pos_ms = 0.0
+
+            def isOpened(self):
+                return True
+
+            def get(self, prop):
+                if prop == subtitle_ocr.cv2.CAP_PROP_FRAME_COUNT:
+                    return 50.0
+                if prop == subtitle_ocr.cv2.CAP_PROP_FPS:
+                    return 10.0
+                if prop == subtitle_ocr.cv2.CAP_PROP_FRAME_WIDTH:
+                    return 128.0
+                if prop == subtitle_ocr.cv2.CAP_PROP_FRAME_HEIGHT:
+                    return 72.0
+                return 0.0
+
+            def set(self, _prop, value):
+                self._pos_ms = float(value)
+
+            def read(self):
+                return True, frame
+
+            def release(self):
+                return None
+
+        ocr_seq = iter([
+            ("Câu một", 0.95),
+            ("Câu một", 0.92),
+            ("Câu hai", 0.96),
+            ("Câu hai", 0.94),
+            ("", 0.0),
+        ])
+        with patch.object(subtitle_ocr.cv2, "VideoCapture", side_effect=lambda *_a, **_kw: FakeCap()), \
+             patch.object(subtitle_ocr, "_get_ocr", return_value=(object(), "cpu")), \
+             patch.object(subtitle_ocr, "_frame_text", side_effect=lambda *_a, **_kw: next(ocr_seq)):
+            result = subtitle_ocr.preview_subtitle_lines(
+                Path("dummy.mp4"),
+                region={"x": 0.1, "y": 0.1, "width": 0.8, "height": 0.3},
+                fps=1.0,
+            )
+
+        self.assertEqual(len(result["lines"]), 2)
+        self.assertEqual([line["id"] for line in result["lines"]], [1, 2])
+        self.assertEqual(result["lines"][0]["text"], "Câu một")
+        self.assertEqual(result["lines"][1]["text"], "Câu hai")
+        self.assertIsInstance(result["lines"][0]["id"], int)
+
+    def test_resolve_subtitle_region_aligns_subtitle_y_and_invalidates_v3_cache(self):
+        import json
+        import core.pipeline as pipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            video_path = root / "src.mp4"
+            video_path.write_bytes(b"fake")
+            region_path = root / "subtitle_region.json"
+            auto_path = root / "subtitle_region_auto.json"
+            preview_path = root / "preview.jpg"
+
+            base_default = {
+                "video": {"width": 960, "height": 720},
+                "blur": {"x": 0, "y": 648, "width": 960, "height": 72},
+                "blur_enabled": False,
+                "subtitle": {"x": 480, "y": 656, "position_percent": 91.11},
+            }
+            with patch.object(pipeline, "default_region_without_subtitle", side_effect=lambda _p: json.loads(json.dumps(base_default))):
+                res_top = pipeline.resolve_subtitle_region(
+                    video_path,
+                    region_path,
+                    preview_path,
+                    config={"blur_preset": "top"},
+                )
+            self.assertEqual(res_top["blur"]["y"], 0)
+            self.assertEqual(res_top["subtitle"]["y"], 79)
+
+            auto_path.write_text(
+                json.dumps({
+                    "video": {"width": 960, "height": 720},
+                    "blur": {"x": 0, "y": 600, "width": 960, "height": 80},
+                    "blur_enabled": True,
+                    "subtitle": {"x": 480, "y": 640},
+                    "detected": {"method": "ocr", "algorithm_version": 3},
+                }),
+                encoding="utf-8",
+            )
+            fresh_auto = {
+                "video": {"width": 960, "height": 720},
+                "blur": {"x": 0, "y": 580, "width": 960, "height": 90},
+                "blur_enabled": True,
+                "subtitle": {"x": 480, "y": 625},
+                "detected": {"method": "ocr"},
+            }
+            seen_force = []
+
+            def fake_detect(_src, _auto, _prev, force=False):
+                seen_force.append(force)
+                return json.loads(json.dumps(fresh_auto))
+
+            with patch.object(pipeline, "detect_subtitle_region", side_effect=fake_detect), \
+                 patch.object(pipeline, "protect_auto_subtitle_from_top_watermark", side_effect=lambda r: r):
+                res_auto = pipeline.resolve_subtitle_region(video_path, region_path, preview_path, config={})
+
+            self.assertEqual(seen_force, [True])
+            self.assertEqual(res_auto["detected"]["algorithm_version"], 4)
+            saved_auto = json.loads(auto_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved_auto["detected"]["algorithm_version"], 4)
+
+    def test_create_ass_aspect_ratio_secondary_sub_and_mirror_mapping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            srt = root / "sub.srt"
+            srt.write_text("1\n00:00:01,000 --> 00:00:05,000\nXin chào mọi người\n", encoding="utf-8-sig")
+            ass_fb = root / "fb.ass"
+            ass_yt = root / "yt.ass"
+
+            saved = {
+                key: getattr(renderer, key)
+                for key in (
+                    "SRT_PATH", "ASS_PATH", "OUTPUT_ASPECT_RATIO",
+                    "SECONDARY_SUB_REGION", "SECONDARY_SUBTITLES",
+                    "ANTI_REUSE_MIRROR", "ANTI_REUSE_ENABLED",
+                )
+            }
+            try:
+                renderer.SRT_PATH = str(srt)
+                renderer.ANTI_REUSE_ENABLED = False
+                renderer.SECONDARY_SUBTITLES = [{"id": 1, "start": 1.0, "end": 4.0, "translated_text": "Chú thích phụ"}]
+
+                # Case 1: Facebook 4:5 (960x720 -> crop 576x720 at x=192 -> scale 1080x1350)
+                renderer.ASS_PATH = str(ass_fb)
+                renderer.OUTPUT_ASPECT_RATIO = "facebook"
+                renderer.ANTI_REUSE_MIRROR = False
+                renderer.SECONDARY_SUB_REGION = {"x": 0.25, "y": 0.80, "width": 0.50, "height": 0.10}
+                renderer.create_ass({
+                    "video": {"width": 960, "height": 720},
+                    "blur": {"x": 0, "y": 0, "width": 960, "height": 158},
+                    "blur_enabled": True,
+                    "subtitle": {"x": 480, "y": 79},
+                })
+                fb_text = ass_fb.read_text(encoding="utf-8")
+                self.assertIn("PlayResX: 1080", fb_text)
+                self.assertIn("PlayResY: 1350", fb_text)
+                self.assertIn("{\\pos(540,1148)}Chú thích phụ", fb_text)
+
+                # Case 2: YouTube 16:9 + mirror + bottom subtitle clamped safely inside 1080p
+                renderer.ASS_PATH = str(ass_yt)
+                renderer.OUTPUT_ASPECT_RATIO = "youtube"
+                renderer.ANTI_REUSE_MIRROR = True
+                renderer.SECONDARY_SUB_REGION = {"x": 0.05, "y": 0.16, "width": 0.45, "height": 0.10}
+                renderer.create_ass({
+                    "video": {"width": 960, "height": 720},
+                    "blur": {"x": 0, "y": 590, "width": 960, "height": 130},
+                    "blur_enabled": True,
+                    "subtitle": {"x": 480, "y": 656},
+                })
+                yt_text = ass_yt.read_text(encoding="utf-8")
+                self.assertIn("PlayResX: 1920", yt_text)
+                self.assertIn("PlayResY: 1080", yt_text)
+                self.assertIn("{\\pos(1392,122)}Chú thích phụ", yt_text)
+                self.assertIn("\\pos(960,1012)", yt_text)
+            finally:
+                for key, value in saved.items():
+                    setattr(renderer, key, value)
+
+    def test_build_video_filter_resizes_before_text_logo_and_includes_fontfile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ass = Path(tmp) / "sub.ass"
+            ass.write_text("[Events]\n", encoding="utf-8")
+            saved = {
+                key: getattr(renderer, key)
+                for key in (
+                    "ASS_PATH", "OUTPUT_ASPECT_RATIO", "LOGO_MODE",
+                    "LOGO_TEXT", "AUTO_BRAND_BLUR_ENABLED", "BLUR_INTERVALS",
+                )
+            }
+            try:
+                renderer.ASS_PATH = str(ass)
+                renderer.OUTPUT_ASPECT_RATIO = "youtube"
+                renderer.LOGO_MODE = "text"
+                renderer.LOGO_TEXT = "ReupAI"
+                renderer.AUTO_BRAND_BLUR_ENABLED = False
+                renderer.BLUR_INTERVALS = []
+
+                vf = renderer.build_video_filter({
+                    "video": {"width": 960, "height": 720},
+                    "blur": {"x": 0, "y": 590, "width": 960, "height": 130},
+                    "blur_enabled": True,
+                    "subtitle": {"x": 480, "y": 656},
+                })
+                self.assertIn("[resized]", vf)
+                self.assertIn("drawtext=", vf)
+                self.assertIn("subtitles=", vf)
+                self.assertLess(vf.index("[resized]"), vf.index("drawtext="))
+                self.assertLess(vf.index("drawtext="), vf.index("subtitles="))
+                if renderer._drawtext_font_arg():
+                    self.assertIn("fontfile=", vf)
+            finally:
+                for key, value in saved.items():
+                    setattr(renderer, key, value)
+
 
 if __name__ == "__main__":
     unittest.main()

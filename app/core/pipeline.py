@@ -2403,6 +2403,18 @@ def resolve_subtitle_region(
                               "center": (height - box_height) // 2}[preset],
                 "width": width, "height": box_height,
             }
+        vid_w = max(1, int(region["video"]["width"]))
+        vid_h = max(1, int(region["video"]["height"]))
+        bx = float(region["blur"].get("x", 0))
+        by = float(region["blur"].get("y", 0))
+        bw = float(region["blur"].get("width", vid_w))
+        bh = float(region["blur"].get("height", vid_h * 0.1))
+        sub_y = int(round(max(24, min(vid_h - 24, by + bh / 2.0))))
+        region["subtitle"] = {
+            "x": int(round(bx + bw / 2.0)),
+            "y": sub_y,
+            "position_percent": round(sub_y * 100.0 / vid_h, 2),
+        }
     elif no_subtitle:
         region = default_region_without_subtitle(source_video)
     else:
@@ -2411,12 +2423,12 @@ def resolve_subtitle_region(
         if auto_path.is_file() and not force:
             try:
                 cached_auto = json.loads(auto_path.read_text(encoding="utf-8"))
-                force = (cached_auto.get("detected") or {}).get("algorithm_version") != 3
+                force = (cached_auto.get("detected") or {}).get("algorithm_version") != 4
             except (OSError, ValueError, AttributeError):
                 force = True
         try:
             region = detect_subtitle_region(source_video, auto_path, preview_image, force=force)
-            region.setdefault("detected", {})["algorithm_version"] = 3
+            region.setdefault("detected", {})["algorithm_version"] = 4
             if force:
                 save_json(auto_path, region)
         except SubtitleRegionNotFound as error:

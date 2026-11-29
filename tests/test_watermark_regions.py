@@ -68,6 +68,21 @@ class WatermarkRegionTests(unittest.TestCase):
             self.assertEqual(final_renderer.get_bilibili_text_blur_boxes(1000, 600), [])
             detect.assert_not_called()
 
+    def test_adjacent_top_badge_and_bottom_corner_watermark_are_detected(self):
+        # Simulate Bilibili uploader text + adjacent bilibili logo + bottom-left channel tag on 960x720.
+        row = [
+            {'x1': 24, 'y1': 34, 'x2': 232, 'y2': 62},
+            {'x1': 246, 'y1': 25, 'x2': 334, 'y2': 61},
+            {'x1': 12, 'y1': 670, 'x2': 128, 'y2': 694},
+        ]
+        result = watermark_detector.persistent_corner_regions([(i, row) for i in range(6)], 6, 960, 720)
+        self.assertEqual(len(result), 2)
+        top_box, bot_box = result
+        self.assertLessEqual(top_box['x'], 24)
+        self.assertGreaterEqual(top_box['x'] + top_box['width'], 334)
+        self.assertGreaterEqual(bot_box['y'], 666)
+        self.assertLess(bot_box['x'] + bot_box['width'], 200)
+
 
 if __name__ == '__main__':
     unittest.main()

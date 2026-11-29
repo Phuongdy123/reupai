@@ -344,11 +344,9 @@ OUTRO_CTA_START = None
 
 
 
-BLUR_RADIUS = 16
+BLUR_RADIUS = 20
 
-
-
-BLUR_POWER = 2
+BLUR_POWER = 3
 
 
 
@@ -1169,7 +1167,7 @@ def get_bilibili_brand_box(
 
 
 def get_bilibili_text_blur_boxes(width, height):
-    if not AUTO_BRAND_BLUR_ENABLED or detect_source_platform() != "bilibili":
+    if not AUTO_BRAND_BLUR_ENABLED:
         return []
     try:
         from services.watermark_detector import detect_watermark_regions
@@ -5152,175 +5150,61 @@ def create_ass(region):
 
 
 
-    width = int(
-
-
-
-        video[
-
-
-
-            "width"
-
-
-
-        ]
-
-
-
-    )
-
-
-
-
-
-
-
-    height = int(
-
-
-
-        video[
-
-
-
-            "height"
-
-
-
-        ]
-
-
-
-    )
-
-
-
-
-
-
-
-    blur_width = int(
-
-
-
-        blur[
-
-
-
-            "width"
-
-
-
-        ]
-
-
-
-    )
-
-
-
-
-
-
-
-    blur_height = int(
-
-
-
-        blur[
-
-
-
-            "height"
-
-
-
-        ]
-
-
-
-    )
-
-
-
-
-
-
-
-    sub_x = int(
-
-
-
-        subtitle[
-
-
-
-            "x"
-
-
-
-        ]
-
-
-
-    )
-
-
-
-
-
-
-
-    sub_y = int(
-
-
-
-        subtitle[
-
-
-
-            "y"
-
-
-
-        ]
-
-
-
-    )
-
-
-
-
-
-
+    src_width = int(video["width"])
+    src_height = int(video["height"])
+    raw_blur_x = int(blur["x"])
+    raw_blur_y = int(blur["y"])
+    raw_blur_width = int(blur["width"])
+    raw_blur_height = int(blur["height"])
+    raw_sub_x = int(subtitle["x"])
+    raw_sub_y = int(subtitle["y"])
+    if ANTI_REUSE_MIRROR:
+        raw_sub_x = src_width - raw_sub_x
+
+    out_geom = _resolve_output_target_geometry(src_width, src_height)
+    if out_geom:
+        width = out_geom["target_w"]
+        height = out_geom["target_h"]
+        inter_x0 = max(out_geom["crop_x"], raw_blur_x)
+        inter_x1 = min(out_geom["crop_x"] + out_geom["crop_w"], raw_blur_x + raw_blur_width)
+        eff_crop_bw = (inter_x1 - inter_x0) if inter_x1 > inter_x0 else out_geom["crop_w"]
+        blur_width = max(120, min(width, int(round(eff_crop_bw * out_geom["scale_x"]))))
+        inter_y0 = max(out_geom["crop_y"], raw_blur_y)
+        inter_y1 = min(out_geom["crop_y"] + out_geom["crop_h"], raw_blur_y + raw_blur_height)
+        eff_crop_bh = (inter_y1 - inter_y0) if inter_y1 > inter_y0 else raw_blur_height
+        blur_height = max(48, min(height, int(round(eff_crop_bh * out_geom["scale_y"]))))
+    else:
+        width = src_width
+        height = src_height
+        blur_width = raw_blur_width
+        blur_height = raw_blur_height
 
     font_size = (
         int(FONT_SIZE_OVERRIDE)
         if FONT_SIZE_OVERRIDE
-        else base_font_size(
-
-
-
-            width,
-
-
-
-            height,
-
-
-
-            blur_width,
-
-
-
-            blur_height,
-
-
-
-        )
+        else base_font_size(width, height, blur_width, blur_height)
     )
+
+    if out_geom:
+        sub_x = int(
+            clamp(
+                round((raw_sub_x - out_geom["crop_x"]) * out_geom["scale_x"]),
+                40,
+                max(40, width - 40),
+            )
+        )
+        min_sub_y = max(56, int(round(height * 0.08)), int(round(font_size * 1.15)))
+        max_sub_y = max(min_sub_y, height - max(68, int(round(font_size * 1.45))))
+        sub_y = int(
+            clamp(
+                round((raw_sub_y - out_geom["crop_y"]) * out_geom["scale_y"]),
+                min_sub_y,
+                max_sub_y,
+            )
+        )
+    else:
+        sub_x = raw_sub_x
+        sub_y = raw_sub_y
 
 
 
@@ -5392,19 +5276,9 @@ def create_ass(region):
 
 
 
-    max_text_width = (
-
-
-
-        blur_width
-
-
-
-        * SUB_MAX_WIDTH_RATIO
-
-
-
-    )
+    max_text_width = blur_width * SUB_MAX_WIDTH_RATIO
+    if out_geom:
+        max_text_width = min(max_text_width, width * 0.88)
 
 
 
@@ -5998,14 +5872,33 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
         sec_h = float(sec_reg.get("height") or 0)
         sec_x = float(sec_reg.get("x") or 0)
         sec_y = float(sec_reg.get("y") or 0)
-        if 0 < sec_w <= 1.0 and 0 < sec_h <= 1.0 and sec_x <= 1.0 and sec_y <= 1.0:
-            sec_x *= width
-            sec_y *= height
-            sec_w *= width
-            sec_h *= height
         if sec_w > 0 and sec_h > 0:
-            sec_cx = int(clamp(round(sec_x + sec_w / 2.0), 40, max(40, width - 40)))
-            sec_cy = int(clamp(round(sec_y + sec_h / 2.0), 28, max(28, height - 28)))
+            if 0 < sec_w <= 1.0 and 0 < sec_h <= 1.0 and sec_x <= 1.0 and sec_y <= 1.0:
+                sec_x *= src_width
+                sec_y *= src_height
+                sec_w *= src_width
+                sec_h *= src_height
+            raw_cx = sec_x + sec_w / 2.0
+            raw_cy = sec_y + sec_h / 2.0
+            if ANTI_REUSE_ENABLED:
+                try:
+                    ar_zoom = max(1.0, min(1.25, float(ANTI_REUSE_ZOOM or 1.0)))
+                except (TypeError, ValueError):
+                    ar_zoom = 1.0
+                if ar_zoom > 1.001:
+                    zw = max(2, int(round(src_width / ar_zoom)) & ~1)
+                    zh = max(2, int(round(src_height / ar_zoom)) & ~1)
+                    zx = max(0, (src_width - zw) // 2)
+                    zy = max(0, (src_height - zh) // 2)
+                    raw_cx = (raw_cx - zx) * (src_width / zw)
+                    raw_cy = (raw_cy - zy) * (src_height / zh)
+            if ANTI_REUSE_MIRROR:
+                raw_cx = src_width - raw_cx
+            if out_geom:
+                raw_cx = (raw_cx - out_geom["crop_x"]) * out_geom["scale_x"]
+                raw_cy = (raw_cy - out_geom["crop_y"]) * out_geom["scale_y"]
+            sec_cx = int(clamp(round(raw_cx), 40, max(40, width - 40)))
+            sec_cy = int(clamp(round(raw_cy), 28, max(28, height - 28)))
         else:
             sec_cx = width // 2
             sec_cy = max(36, int(round(height * 0.14)))
@@ -6024,7 +5917,7 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
             if sec_end <= sec_start:
                 continue
             events.append(
-                f"Dialogue: 1,{ass_time(sec_start)},{ass_time(sec_end)},SecondarySub,,0,0,0,,"
+                f"Dialogue: 1,{_format_ass_time(sec_start)},{_format_ass_time(sec_end)},SecondarySub,,0,0,0,,"
                 f"{{\\pos({sec_cx},{sec_cy})}}{escape_ass_text(sec_text)}"
             )
 
@@ -6160,16 +6053,8 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 
 
 
-def _safe_boxblur_filter(width, height, requested_radius, power=2):
-    """Return a boxblur filter that is valid for YUV video planes.
-
-    FFmpeg applies ``boxblur`` to chroma planes too.  With common 4:2:0
-    sources those planes are half-resolution, so a radius that is valid for
-    the visible crop can still be invalid for a short subtitle strip.  Keep
-    the requested strength whenever it fits, and clamp it from the crop's
-    actual dimensions otherwise.  This makes the render independent of the
-    source aspect ratio and of the size selected in the editor.
-    """
+def _safe_boxblur_filter(width, height, requested_radius, power=3):
+    """Return a boxblur filter that maximizes luma hiding while keeping chroma planes valid."""
     try:
         minimum_dimension = min(int(width), int(height))
         requested = max(0, int(requested_radius))
@@ -6177,21 +6062,96 @@ def _safe_boxblur_filter(width, height, requested_radius, power=2):
     except (TypeError, ValueError):
         return "boxblur=0:1"
 
-    # Chroma is subsampled in both dimensions for yuv420p.  FFmpeg requires
-    # the chroma radius to remain strictly below its calculated limit.
-    maximum_safe_radius = max(0, (minimum_dimension // 4) - 1)
-    radius = min(requested, maximum_safe_radius)
-    return f"boxblur={radius}:{blur_power}"
+    luma_cap = max(1, (minimum_dimension // 2) - 1)
+    chroma_cap = max(0, (minimum_dimension // 4) - 1)
+    luma_radius = min(requested, luma_cap)
+    chroma_radius = min(luma_radius, chroma_cap)
+    return f"boxblur={luma_radius}:{blur_power}:{chroma_radius}:{blur_power}"
 
 
-def _delogo_expr(bx, by, bw, bh, video_width, video_height):
-    dx = max(1, min(int(bx), int(video_width) - 3))
-    dy = max(1, min(int(by), int(video_height) - 3))
-    dw = max(2, min(int(bw), int(video_width) - dx - 1))
-    dh = max(2, min(int(bh), int(video_height) - dy - 1))
+def _delogo_expr(bx, by, bw, bh, video_width, video_height, enable_between=None):
+    vw, vh = int(video_width), int(video_height)
+    # Keep 2px margin off frame edges on tall boxes so border black/compression lines do not streak vertically.
+    margin_x = 2 if vw >= 16 and int(bx) <= 1 and int(bw) < vw - 4 else 1
+    margin_y = 2 if vh >= 16 and int(bh) >= 12 else 1
+    dx = max(margin_x, min(int(bx), vw - margin_x - 2))
+    dy = max(margin_y, min(int(by), vh - margin_y - 2))
+    dw = max(2, min(int(bw), vw - dx - margin_x))
+    dh = max(2, min(int(bh), vh - dy - margin_y))
     if dw <= 2 or dh <= 2:
         return None
-    return f"delogo=x={dx}:y={dy}:w={dw}:h={dh}"
+    expr = f"delogo=x={dx}:y={dy}:w={dw}:h={dh}"
+    if enable_between is not None:
+        start, end = enable_between
+        expr += f":enable='between(t,{start},{end})'"
+    return expr
+
+
+def _append_erase_region_ops(
+    parts: list[str],
+    current: str,
+    *,
+    erase_mode: str,
+    bx: int,
+    by: int,
+    bw: int,
+    bh: int,
+    video_width: int,
+    video_height: int,
+    blur_radius: int,
+    blur_power: int,
+    prefix: str,
+    out_label: str,
+    format_first_input: bool = False,
+    enable_between: tuple[float, float] | None = None,
+) -> str:
+    """Apply blur, delogo, or clean padded-inpaint removal uniformly for any region."""
+    timed_non_permanent = enable_between is not None and not (enable_between[0] <= 0.05 and enable_between[1] >= 86000)
+    if erase_mode == "delogo":
+        dl = _delogo_expr(
+            bx, by, bw, bh, video_width, video_height,
+            enable_between=enable_between if timed_non_permanent else None,
+        )
+        if dl:
+            fmt = "format=yuv420p," if format_first_input else ""
+            parts.append(f"[{current}]{fmt}{dl}[{out_label}]")
+            return out_label
+
+    src_label = f"{prefix}_src"
+    crop_label = f"{prefix}_crop"
+    patch_label = f"{prefix}_patch"
+    enable_opt = f":enable='between(t,{enable_between[0]},{enable_between[1]})'" if timed_non_permanent else ""
+
+    if erase_mode == "inpaint":
+        pad_l = min(6, bx)
+        pad_t = min(6, by)
+        pad_r = min(6, max(0, video_width - (bx + bw)))
+        pad_b = min(6, max(0, video_height - (by + bh)))
+        crop_x = bx - pad_l
+        crop_y = by - pad_t
+        crop_w = bw + pad_l + pad_r
+        crop_h = bh + pad_t + pad_b
+        inner_dl = _delogo_expr(pad_l, pad_t, bw, bh, crop_w, crop_h)
+        if inner_dl:
+            sigma_h = 9.0 if bw > bh * 2.5 else 5.5
+            sigma_v = 3.0 if bw > bh * 2.5 else 2.5
+            parts.extend([
+                f"[{current}]split=2[{src_label}][{crop_label}]",
+                f"[{crop_label}]crop={crop_w}:{crop_h}:{crop_x}:{crop_y},"
+                f"{inner_dl},gblur=sigma={sigma_h:.1f}:sigmaV={sigma_v:.1f},crop={bw}:{bh}:{pad_l}:{pad_t},format=yuv420p[{patch_label}]",
+                f"[{src_label}]format=yuv420p[{src_label}_420]",
+                f"[{src_label}_420][{patch_label}]overlay={bx}:{by}:format=yuv420{enable_opt}[{out_label}]",
+            ])
+            return out_label
+
+    parts.extend([
+        f"[{current}]split=2[{src_label}][{crop_label}]",
+        f"[{crop_label}]crop={bw}:{bh}:{bx}:{by},"
+        f"{_safe_boxblur_filter(bw, bh, blur_radius, blur_power)},format=yuv420p[{patch_label}]",
+        f"[{src_label}]format=yuv420p[{src_label}_420]",
+        f"[{src_label}_420][{patch_label}]overlay={bx}:{by}:format=yuv420{enable_opt}[{out_label}]",
+    ])
+    return out_label
 
 
 def _anti_reuse_speed_factor():
@@ -6209,6 +6169,56 @@ def _anti_reuse_atempo_filter():
     if abs(speed - 1.0) <= 0.001:
         return ""
     return f"atempo={speed:.4f}"
+
+
+def _resolve_output_target_geometry(video_width: int, video_height: int) -> dict | None:
+    """Return crop/scale geometry for OUTPUT_ASPECT_RATIO, or None when native frame aspect is kept."""
+    vw, vh = max(2, int(video_width)), max(2, int(video_height))
+    if OUTPUT_ASPECT_RATIO in {"shorts", "tiktok"}:
+        tw, th = 1080, 1920
+    elif OUTPUT_ASPECT_RATIO == "facebook":
+        tw, th = 1080, 1350
+    elif OUTPUT_ASPECT_RATIO == "youtube":
+        tw, th = 1920, 1080
+    else:
+        return None
+    if vw == tw and vh == th:
+        return None
+    target_ratio = tw / th
+    source_ratio = vw / vh
+    if source_ratio > target_ratio:
+        crop_w = max(2, min(vw, int(vh * target_ratio) & ~1))
+        crop_h = vh
+        crop_x = max(0, (vw - crop_w) // 2)
+        crop_y = 0
+    else:
+        crop_w = vw
+        crop_h = max(2, min(vh, int(vw / target_ratio) & ~1))
+        crop_x = 0
+        crop_y = max(0, (vh - crop_h) // 2)
+    return {
+        "target_w": tw,
+        "target_h": th,
+        "crop_w": crop_w,
+        "crop_h": crop_h,
+        "crop_x": crop_x,
+        "crop_y": crop_y,
+        "scale_x": tw / max(1, crop_w),
+        "scale_y": th / max(1, crop_h),
+    }
+
+
+def _drawtext_font_arg() -> str:
+    """Return an explicit fontfile=... prefix so FFmpeg drawtext never relies on Fontconfig on Windows."""
+    for candidate in (
+        r"C:\Windows\Fonts\arialbd.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\tahoma.ttf",
+    ):
+        if Path(candidate).is_file():
+            return f"fontfile='{ffmpeg_filter_path(candidate)}':"
+    return ""
 
 
 _UNSET = object()
@@ -6249,9 +6259,12 @@ def build_video_filter(
     )
 
     resolved_logo_path = get_bilibili_logo_path()
+    out_geom = _resolve_output_target_geometry(video_width, video_height)
+    eff_width = out_geom["target_w"] if out_geom else video_width
+    eff_height = out_geom["target_h"] if out_geom else video_height
     logo_layout = get_bilibili_logo_layout(
-        video_width,
-        video_height,
+        eff_width,
+        eff_height,
         logo_path=resolved_logo_path,
     )
 
@@ -6261,52 +6274,48 @@ def build_video_filter(
 
     # 1) Blur / Erase subtitle Trung goc
     if layout.get("blur_enabled", True) and width > 0 and height > 0:
-        if erase_mode in ("delogo", "inpaint") and (dl := _delogo_expr(x, y, width, height, video_width, video_height)):
-            parts.append(f"[{input_stream}]format=yuv420p,{dl}[clean_sub]")
-            current = "clean_sub"
-        else:
-            parts.extend([
-                f"[{input_stream}]split=2[base][crop_src]",
-                f"[crop_src]crop={width}:{height}:{x}:{y},"
-                f"{_safe_boxblur_filter(width, height, BLUR_RADIUS, BLUR_POWER)},"
-                "format=yuv420p[blurred]",
-                # Force matching pixel formats before overlay. Some source codecs
-                # are decoded as 10-bit/4:2:2 while NVENC later requests yuv420p;
-                # implicit overlay negotiation can otherwise produce green blocks.
-                f"[base]format=yuv420p[base_420]",
-                f"[base_420][blurred]overlay={x}:{y}:format=yuv420[clean_sub]",
-            ])
-            current = "clean_sub"
+        current = _append_erase_region_ops(
+            parts,
+            input_stream,
+            erase_mode=erase_mode,
+            bx=x,
+            by=y,
+            bw=width,
+            bh=height,
+            video_width=video_width,
+            video_height=video_height,
+            blur_radius=BLUR_RADIUS,
+            blur_power=BLUR_POWER,
+            prefix="sub_main",
+            out_label="clean_sub",
+            format_first_input=True,
+        )
     else:
         parts.append(f"[{input_stream}]null[clean_sub]")
         current = "clean_sub"
 
-    # 2) Blur / Erase watermark / UID / @username Bilibili
+    # 2) Blur / Erase watermark / UID / @username
     if brand_blur_boxes:
         for index, box in enumerate(brand_blur_boxes, start=1):
             bx = int(box["x"])
             by = int(box["y"])
             bw = int(box["width"])
             bh = int(box["height"])
-            if erase_mode in ("delogo", "inpaint") and (dl := _delogo_expr(bx, by, bw, bh, video_width, video_height)):
-                out_label = f"wm_out_{index}"
-                parts.append(f"[{current}]{dl}[{out_label}]")
-                current = out_label
-                continue
-
-            src_label = f"wm_src_{index}"
-            crop_label = f"wm_crop_{index}"
-            blur_label = f"wm_blur_{index}"
-            out_label = f"wm_out_{index}"
-
-            parts.extend([
-                f"[{current}]split=2[{src_label}][{crop_label}]",
-                f"[{crop_label}]crop={bw}:{bh}:{bx}:{by},"
-                f"{_safe_boxblur_filter(bw, bh, 14, 2)},format=yuv420p[{blur_label}]",
-                f"[{src_label}]format=yuv420p[{src_label}_420]",
-                f"[{src_label}_420][{blur_label}]overlay={bx}:{by}:format=yuv420[{out_label}]",
-            ])
-            current = out_label
+            current = _append_erase_region_ops(
+                parts,
+                current,
+                erase_mode=erase_mode,
+                bx=bx,
+                by=by,
+                bw=bw,
+                bh=bh,
+                video_width=video_width,
+                video_height=video_height,
+                blur_radius=20,
+                blur_power=3,
+                prefix=f"wm_{index}",
+                out_label=f"wm_out_{index}",
+            )
 
     # 2a) Blur / Erase secondary subtitle region (e.g. top-screen Chinese captions)
     if SECONDARY_SUB_BLUR and isinstance(SECONDARY_SUB_REGION, dict):
@@ -6327,18 +6336,21 @@ def build_video_filter(
         except (TypeError, ValueError):
             sbx_i = sby_i = sbw_i = sbh_i = 0
         if sbw_i > 2 and sbh_i > 2:
-            if erase_mode in ("delogo", "inpaint") and (dl := _delogo_expr(sbx_i, sby_i, sbw_i, sbh_i, video_width, video_height)):
-                parts.append(f"[{current}]{dl}[sec_sub_out]")
-                current = "sec_sub_out"
-            else:
-                parts.extend([
-                    f"[{current}]split=2[sec_sub_src][sec_sub_crop]",
-                    f"[sec_sub_crop]crop={sbw_i}:{sbh_i}:{sbx_i}:{sby_i},"
-                    f"{_safe_boxblur_filter(sbw_i, sbh_i, BLUR_RADIUS, BLUR_POWER)},format=yuv420p[sec_sub_blur]",
-                    f"[sec_sub_src]format=yuv420p[sec_sub_src_420]",
-                    f"[sec_sub_src_420][sec_sub_blur]overlay={sbx_i}:{sby_i}:format=yuv420[sec_sub_out]",
-                ])
-                current = "sec_sub_out"
+            current = _append_erase_region_ops(
+                parts,
+                current,
+                erase_mode=erase_mode,
+                bx=sbx_i,
+                by=sby_i,
+                bw=sbw_i,
+                bh=sbh_i,
+                video_width=video_width,
+                video_height=video_height,
+                blur_radius=BLUR_RADIUS,
+                blur_power=BLUR_POWER,
+                prefix="sec_sub",
+                out_label="sec_sub_out",
+            )
 
     # 2b) Additional blur/delogo intervals selected in the web editor.
     for interval_index, interval in enumerate(effective_blur_intervals or [], start=1):
@@ -6355,22 +6367,22 @@ def build_video_filter(
         bh = min(bh, video_height - by)
         if end <= start or bw <= 0 or bh <= 0:
             continue
-        out_label = f"interval_out_{interval_index}"
-        if erase_mode in ("delogo", "inpaint") and start <= 0.05 and end >= 86000 and (dl := _delogo_expr(bx, by, bw, bh, video_width, video_height)):
-            parts.append(f"[{current}]{dl}[{out_label}]")
-            current = out_label
-            continue
-        src_label = f"interval_src_{interval_index}"
-        crop_label = f"interval_crop_{interval_index}"
-        blur_label = f"interval_blur_{interval_index}"
-        parts.extend([
-            f"[{current}]split=2[{src_label}][{crop_label}]",
-            f"[{crop_label}]crop={bw}:{bh}:{bx}:{by},"
-            f"{_safe_boxblur_filter(bw, bh, 20, 2)},format=yuv420p[{blur_label}]",
-            f"[{src_label}]format=yuv420p[{src_label}_420]",
-            f"[{src_label}_420][{blur_label}]overlay={bx}:{by}:format=yuv420:enable='between(t,{start},{end})'[{out_label}]",
-        ])
-        current = out_label
+        current = _append_erase_region_ops(
+            parts,
+            current,
+            erase_mode=erase_mode,
+            bx=bx,
+            by=by,
+            bw=bw,
+            bh=bh,
+            video_width=video_width,
+            video_height=video_height,
+            blur_radius=24,
+            blur_power=3,
+            prefix=f"interval_{interval_index}",
+            out_label=f"interval_out_{interval_index}",
+            enable_between=(start, end),
+        )
 
     # 2c) Anti-Reused Content transforms (AFTER blur/watermark so coordinates match original preview, BEFORE logo/subtitles!)
     if ANTI_REUSE_ENABLED or ANTI_REUSE_MIRROR or ANTI_REUSE_COLOR:
@@ -6396,7 +6408,16 @@ def build_video_filter(
             parts.append(f"[{current}]{','.join(ar_ops)}[ar_clean]")
             current = "ar_clean"
 
-    # 3) Chen logo kenh (hinh chu nhat / vuong / tron tuy chon)
+    # 3) Resize/Crop OUTPUT_ASPECT_RATIO BEFORE logo & subtitles so logo/subtitles always fit inside output frame!
+    needs_output_resize = bool(out_geom)
+    if out_geom:
+        parts.append(
+            f"[{current}]crop={out_geom['crop_w']}:{out_geom['crop_h']}:{out_geom['crop_x']}:{out_geom['crop_y']},"
+            f"scale={out_geom['target_w']}:{out_geom['target_h']}[resized]"
+        )
+        current = "resized"
+
+    # 3b) Chen logo kenh (hinh chu nhat / vuong / tron tuy chon)
     if logo_input_index is not None:
         lx = int(logo_layout["x"])
         ly = int(logo_layout["y"])
@@ -6437,27 +6458,17 @@ def build_video_filter(
     if LOGO_MODE == "text" and LOGO_TEXT:
         text_value = str(LOGO_TEXT).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
         text_label = "with_text_logo"
+        font_arg = _drawtext_font_arg()
         parts.append(
-            f"[{current}]drawtext=text='{text_value}':"
+            f"[{current}]drawtext={font_arg}text='{text_value}':"
             f"x={logo_layout['x']}:y={logo_layout['y']}:"
             f"fontsize={max(18, int(logo_layout['size'] * 0.28))}:"
             f"fontcolor=white:box=1:boxcolor=black@0.45:boxborderw=8[{text_label}]"
         )
         current = text_label
 
-    # 4) Burn sub Viet
-    if OUTPUT_ASPECT_RATIO in {"shorts", "tiktok"}:
-        target_width, target_height = 1080, 1920
-    elif OUTPUT_ASPECT_RATIO == "facebook":
-        target_width, target_height = 1080, 1350
-    elif OUTPUT_ASPECT_RATIO == "youtube":
-        target_width, target_height = 1920, 1080
-    else:
-        target_width = target_height = None
-
-    # Upscale low-resolution sources (< 720p) before burning ASS subtitles
-    # so libass rasterizes Vietnamese diacritics at crisp HD resolution.
-    if not target_width and min(video_width, video_height) < 720:
+    # 4) Upscale low-resolution sources (< 720p) before burning ASS subtitles when native ratio is kept.
+    if not needs_output_resize and min(video_width, video_height) < 720:
         hd_label = "hd_sub_base"
         if video_width >= video_height:
             parts.append(f"[{current}]scale=-2:720:flags=bicubic,setsar=1[{hd_label}]")
@@ -6470,46 +6481,18 @@ def build_video_filter(
         f"[{current}]subtitles=filename='{ass}'[{subtitle_label}]"
     )
 
-    needs_output_resize = (
-        target_width
-        and target_height
-        and (
-            video_width != target_width
-            or video_height != target_height
-        )
-    )
-
     stage_label = subtitle_label
-    if needs_output_resize:
-        target_ratio = target_width / target_height
-        source_ratio = video_width / video_height
-        if source_ratio > target_ratio:
-            crop_width = int(video_height * target_ratio)
-            crop_height = video_height
-            crop_x = max(0, (video_width - crop_width) // 2)
-            crop_y = 0
-        else:
-            crop_width = video_width
-            crop_height = int(video_width / target_ratio)
-            crop_x = 0
-            crop_y = max(0, (video_height - crop_height) // 2)
-        parts.append(
-            f"[{stage_label}]crop={crop_width}:{crop_height}:{crop_x}:{crop_y},"
-            f"scale={target_width}:{target_height}[resized]"
-        )
-        stage_label = "resized"
 
-    # Outro CTA runs AFTER output crop/scale so 9:16 vertical Shorts never chop off the banner.
+    # Outro CTA renders inside final output dimensions (eff_h).
     if OUTRO_CTA_ENABLED and effective_outro_cta_start is not None:
-        out_h = int(target_height) if needs_output_resize else int(video_height)
+        out_h = int(eff_height)
         cta_raw = str(OUTRO_CTA_TEXT or "Đăng ký kênh để xem tập tiếp theo!").strip() or "Đăng ký kênh để xem tập tiếp theo!"
         cta_esc = cta_raw.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
         cta_start = max(0.0, float(effective_outro_cta_start))
         cta_font = min(32, max(16, int(round(out_h * 0.028))))
         cta_box_h = cta_font + 24
         cta_y = max(20, int(round(out_h * 0.045)))
-        font_esc = ffmpeg_filter_path(r"C:\Windows\Fonts\arialbd.ttf") if Path(r"C:\Windows\Fonts\arialbd.ttf").is_file() else ""
-        font_arg = f"fontfile='{font_esc}':" if font_esc else ""
+        font_arg = _drawtext_font_arg()
         parts.append(
             f"[{stage_label}]drawbox=x=iw*0.08:y={cta_y}:w=iw*0.84:h={cta_box_h}:color=0x0f172a@0.84:t=fill:enable='gte(t,{cta_start:.2f})',"
             f"drawtext={font_arg}text='{cta_esc}':fontcolor=0xfde047:fontsize={cta_font}:x=(w-text_w)/2:y={cta_y + 12}:enable='gte(t,{cta_start:.2f})'[with_cta]"
@@ -7963,9 +7946,15 @@ def render_final(region):
         try:
             normalized = normalize_region(region)
             video_layout = normalized["video"]
-            logo_layout = get_bilibili_logo_layout(
+            out_geom = _resolve_output_target_geometry(
                 int(video_layout["width"]),
                 int(video_layout["height"]),
+            )
+            eff_w = out_geom["target_w"] if out_geom else int(video_layout["width"])
+            eff_h = out_geom["target_h"] if out_geom else int(video_layout["height"])
+            logo_layout = get_bilibili_logo_layout(
+                eff_w,
+                eff_h,
                 logo_path=logo_path,
             )
             logo_path = prepare_round_logo(

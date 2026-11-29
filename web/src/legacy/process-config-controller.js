@@ -2932,11 +2932,15 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 if (secondarySubStatus) secondarySubStatus.textContent = 'Không thấy chữ nào trong vùng đã chọn.';
                 return [];
             }
+            const normalizedLines = lines.map((line, index) => ({
+                ...line,
+                id: Number.isInteger(Number(line.id)) && Number(line.id) > 0 ? Number(line.id) : (index + 1),
+            }));
             const sourceLanguage = dialog.querySelector('#processOcrLanguage')?.value || 'auto';
             const targetLanguage = dialog.querySelector('#processTargetLanguage')?.value || 'vi';
             const translatedRows = [];
-            for (let offset = 0; offset < lines.length; offset += 16) {
-                const batch = lines.slice(offset, offset + 16);
+            for (let offset = 0; offset < normalizedLines.length; offset += 16) {
+                const batch = normalizedLines.slice(offset, offset + 16);
                 const transRes = (sourceLanguage !== 'auto' && sourceLanguage === targetLanguage)
                     ? { translations: batch.map(l => ({ id: l.id, text: l.text })) }
                     : await requestJson('/api/preview/subtitle-translation', {

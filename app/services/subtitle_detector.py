@@ -81,10 +81,10 @@ MIN_FINAL_CONFIDENCE = 0.48
 # Blur.
 BLUR_MIN_WIDTH_RATIO = 0.35
 BLUR_MAX_WIDTH_RATIO = 0.94
-BLUR_MIN_HEIGHT_RATIO = 0.035
+BLUR_MIN_HEIGHT_RATIO = 0.055
 BLUR_MAX_HEIGHT_RATIO = 0.16
 BLUR_PAD_X_RATIO = 0.025
-BLUR_PAD_Y_RATIO = 0.008
+BLUR_PAD_Y_RATIO = 0.015
 
 # Lazy PaddleOCR.
 _DETECTOR = None
@@ -1282,6 +1282,18 @@ def score_cluster(
         dtype=np.float32,
     )
 
+    x1s = np.array(
+        [item.get("x1", item["center_x"] - item["width"] / 2.0) for item in positive_items]
+        or [item.get("x1", item["center_x"] - item["width"] / 2.0) for item in cluster],
+        dtype=np.float32,
+    )
+
+    x2s = np.array(
+        [item.get("x2", item["center_x"] + item["width"] / 2.0) for item in positive_items]
+        or [item.get("x2", item["center_x"] + item["width"] / 2.0) for item in cluster],
+        dtype=np.float32,
+    )
+
     centers_x = np.array(
         [
             item[
@@ -1401,6 +1413,10 @@ def score_cluster(
         )
     )
 
+    median_x1_ratio = float(np.median(x1s) / max(1.0, frame_width))
+    median_x2_ratio = float(np.median(x2s) / max(1.0, frame_width))
+    median_y_ratio = median_y / max(1.0, frame_height)
+
     width_score = clamp01(
         median_width_ratio
         / 0.42
@@ -1466,10 +1482,21 @@ def score_cluster(
     # cả lúc có và không có lời thoại.
     if (
         negative_frame_count > 0
-        and neg_rate >= 0.67
+        and neg_rate >= 0.58
     ):
 
         final_score *= 0.58
+
+    x_std_ratio = float(np.std(centers_x) / max(1.0, frame_width))
+    # Nhãn/watermark góc hẹp ép sát và đứng im cố định ở mép trái/phải không phải subtitle hội thoại.
+    is_corner_badge = (
+        (median_x2_ratio <= 0.24 or median_x1_ratio >= 0.76)
+        and median_width_ratio <= 0.22
+        and x_std_ratio <= 0.045
+    )
+    if is_corner_badge:
+        in_extreme_corner_band = median_y_ratio <= 0.18 or median_y_ratio >= 0.85
+        final_score *= 0.28 if in_extreme_corner_band else 0.42
 
     return {
         "score":
@@ -1830,7 +1857,7 @@ def build_region_from_cluster(
     bottom_edges = centers_y + heights / 2.0
     text_top = float(np.percentile(top_edges, 5))
     text_bottom = float(np.percentile(bottom_edges, 95))
-    vertical_pad = max(frame_height * BLUR_PAD_Y_RATIO, median_height * 0.16)
+    vertical_pad = max(frame_height * BLUR_PAD_Y_RATIO, median_height * 0.28)
     blur_height = int(round(text_bottom - text_top + vertical_pad * 2.0))
 
     blur_height = max(
