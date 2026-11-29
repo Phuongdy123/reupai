@@ -8443,8 +8443,11 @@ function renderBatchBar(
 }
 
 
-function resolveSavedBatchProcessConfig(presetName = '') {
-    const baseDefaults = processConfigDefaults();
+function resolveSavedBatchProcessConfig(presetName = '', mode = '') {
+    const baseDefaults = {
+        ...processConfigDefaults(),
+        ...(mode ? { original_volume: mode === 'subtitle' ? 1 : 0.15 } : {}),
+    };
     const presets = readPresetsLocal(localStorage);
     if (presetName && presets[presetName]) {
         return buildProcessPayloadFromSavedPreset(presets[presetName], baseDefaults);
@@ -8452,7 +8455,12 @@ function resolveSavedBatchProcessConfig(presetName = '') {
     const activePref = readActivePresetPref(localStorage);
     const lastSaved = activePref.autoRemember ? readLastConfigLocal(localStorage) : null;
     if (lastSaved?.config) {
-        return buildProcessPayloadFromSavedPreset(lastSaved.config, baseDefaults);
+        const cfg = (
+            mode && lastSaved.config.process_mode && lastSaved.config.process_mode !== mode
+                ? { ...lastSaved.config, processOriginalVolume: undefined }
+                : lastSaved.config
+        );
+        return buildProcessPayloadFromSavedPreset(cfg, baseDefaults);
     }
     if (activePref.name && presets[activePref.name]) {
         return buildProcessPayloadFromSavedPreset(presets[activePref.name], baseDefaults);
@@ -8483,7 +8491,7 @@ async function runSelectedQueue(
         `0/${videos.length}`
     );
 
-    const batchProcessConfig = resolveSavedBatchProcessConfig();
+    const batchProcessConfig = resolveSavedBatchProcessConfig('', mode);
 
     try {
 

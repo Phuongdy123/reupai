@@ -170,6 +170,10 @@ ORIGINAL_VOLUME = 0.15
 
 
 
+ORIGINAL_AUDIO_PATH = None
+
+
+
 VOICE_VOLUME = 1.0
 
 
@@ -7304,15 +7308,16 @@ def _render_checkpoint_signature(region, mode: str, use_voice: bool, use_music: 
         pass
 
     payload = {
-        "schema": 2,
+        "schema": 3,
         "video": _file_sig(VIDEO_PATH),
+        "orig_audio": _file_sig(ORIGINAL_AUDIO_PATH),
         "voice": _file_sig(VOICE_PATH) if use_voice else "",
         "music": _file_sig(MUSIC_PATH) if use_music else "",
         "ass": ass_digest,
         "mode": mode,
         "region": normalize_region(region),
         "aspect": OUTPUT_ASPECT_RATIO,
-        "orig_vol": float(ORIGINAL_VOLUME),
+        "orig_vol": round(_original_volume_gain(ORIGINAL_VOLUME), 4),
         "voice_vol": float(VOICE_VOLUME),
         "music_vol": float(MUSIC_VOLUME),
         "blur_intervals": BLUR_INTERVALS or [],
@@ -7347,6 +7352,143 @@ def _segment_video_ok(path: Path) -> bool:
     if not file_ok(path) or path.stat().st_size < 1024:
         return False
     return _probe_media_duration(path) > 0.05
+
+
+def _original_volume_gain(value) -> float:
+    """Map UI slider [0..1+] to perceptual loudness gain (0%=0.0, 50%≈-8.8dB half, 80%≈-3dB, 100%=1.0)."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return 0.15 * (0.45 + 0.55 * 0.15)
+    if v <= 0.001:
+        return 0.0
+    if v >= 1.0:
+        return round(min(2.0, v), 4)
+    return round(v * (0.45 + 0.55 * v), 4)
+
+
+def _configure_render_audio_graph(
+    command: list,
+    video_filter: str,
+    *,
+    use_voice: bool,
+    use_music: bool,
+    use_logo: bool,
+    logo_path,
+    source_has_audio: bool,
+    seg_start: float | None = None,
+    seg_dur: float | None = None,
+    music_is_aligned_stem: bool = False,
+) -> tuple[bool, bool]:
+    """Attach optional separated original audio, voice, music, logo inputs and build audio filter graph.
+
+    Returns (has_output_audio, audio_needs_reencode).
+    """
+    orig_gain = _original_volume_gain(ORIGINAL_VOLUME)
+    use_custom_orig = bool(ORIGINAL_AUDIO_PATH and file_ok(ORIGINAL_AUDIO_PATH) and orig_gain > 0.0)
+    effective_source_audio = (use_custom_orig or source_has_audio) and orig_gain > 0.0
+
+    input_idx = 1
+    voice_idx = None
+    if use_voice:
+        if seg_start is not None and seg_dur is not None:
+            command.extend(["-ss", f"{seg_start:.3f}", "-t", f"{seg_dur:.3f}", "-i", str(VOICE_PATH)])
+        else:
+            command.extend(["-i", str(VOICE_PATH)])
+        voice_idx = input_idx
+        input_idx += 1
+
+    orig_audio_idx = None
+    if use_custom_orig:
+        if seg_start is not None and seg_dur is not None:
+            command.extend(["-ss", f"{seg_start:.3f}", "-t", f"{seg_dur:.3f}", "-i", str(ORIGINAL_AUDIO_PATH)])
+        else:
+            command.extend(["-i", str(ORIGINAL_AUDIO_PATH)])
+        orig_audio_idx = input_idx
+        input_idx += 1
+
+    music_idx = None
+    if use_music:
+        if seg_start is not None and seg_dur is not None and music_is_aligned_stem:
+            command.extend(["-ss", f"{seg_start:.3f}", "-t", f"{seg_dur:.3f}", "-i", str(MUSIC_PATH)])
+        else:
+            command.extend(["-stream_loop", "-1", "-i", str(MUSIC_PATH)])
+        music_idx = input_idx
+        input_idx += 1
+
+    if use_logo:
+        command.extend(["-loop", "1", "-i", str(logo_path)])
+
+    orig_stream = f"{orig_audio_idx}:a" if orig_audio_idx is not None else "0:a"
+    atempo = _anti_reuse_atempo_filter()
+    atempo_suffix = f",{atempo}" if atempo else ""
+
+    audio_streams: list[str] = []
+    audio_prep: list[str] = []
+    if effective_source_audio:
+        audio_prep.append(f"[{orig_stream}]volume={orig_gain:.4f}[original]")
+        audio_streams.append("[original]")
+    if use_voice and voice_idx is not None:
+        audio_prep.append(f"[{voice_idx}:a]volume={float(VOICE_VOLUME):.4f}[voice]")
+        audio_streams.append("[voice]")
+    if use_music and music_idx is not None:
+        audio_prep.append(f"[{music_idx}:a]volume={float(MUSIC_VOLUME):.4f}[music]")
+        audio_streams.append("[music]")
+
+    if not use_voice and not use_music:
+        command.extend(["-filter_threads", "0", "-filter_complex", video_filter, "-map", "[vout]"])
+        if not effective_source_audio:
+            return False, False
+        if orig_audio_idx is not None:
+            command.extend(["-map", f"{orig_audio_idx}:a"])
+        else:
+            command.extend(["-map", "0:a?"])
+        af_ops = []
+        if abs(orig_gain - 1.0) > 0.005:
+            af_ops.append(f"volume={orig_gain:.4f}")
+        if atempo:
+            af_ops.append(atempo)
+        if af_ops:
+            command.extend(["-af", ",".join(af_ops)])
+            return True, True
+        return True, orig_audio_idx is not None
+
+    if len(audio_streams) > 1:
+        mix_part = (
+            f"{''.join(audio_streams)}amix=inputs={len(audio_streams)}:duration=first:dropout_transition=0:normalize=0,"
+            f"alimiter=limit=0.97{atempo_suffix}[aout]"
+        )
+        filter_complex = f"{video_filter};{';'.join(audio_prep)};{mix_part}"
+        has_audio = True
+    elif len(audio_streams) == 1:
+        only_in = f"{orig_stream}" if audio_streams[0] == "[original]" else (
+            f"{voice_idx}:a" if audio_streams[0] == "[voice]" else f"{music_idx}:a"
+        )
+        only_vol = orig_gain if audio_streams[0] == "[original]" else (
+            float(VOICE_VOLUME) if audio_streams[0] == "[voice]" else float(MUSIC_VOLUME)
+        )
+        filter_complex = f"{video_filter};[{only_in}]volume={only_vol:.4f},alimiter=limit=0.97{atempo_suffix}[aout]"
+        has_audio = True
+    else:
+        filter_complex = video_filter
+        has_audio = False
+
+    command.extend(["-filter_threads", "0", "-filter_complex", filter_complex, "-map", "[vout]"])
+    if has_audio:
+        command.extend(["-map", "[aout]"])
+    return has_audio, has_audio
+
+
+def _logo_input_slot(
+    *,
+    use_voice: bool,
+    use_music: bool,
+    use_logo: bool,
+    orig_audio_override_active: bool,
+) -> int | None:
+    if not use_logo:
+        return None
+    return 1 + (1 if use_voice else 0) + (1 if orig_audio_override_active else 0) + (1 if use_music else 0)
 
 
 def _render_segmented_long_video(
@@ -7391,7 +7533,6 @@ def _render_segmented_long_video(
     total_chunks = max(1, int(math.ceil(duration_sec / chunk_seconds)))
     seg_files_by_idx: dict[int, Path] = {}
     source_has_audio = _probe_has_audio(VIDEO_PATH)
-    effective_source_audio = source_has_audio and float(ORIGINAL_VOLUME) > 0.001
     orig_ass_path = ASS_PATH
     orig_blur_intervals = list(BLUR_INTERVALS or [])
     orig_outro_cta_start = OUTRO_CTA_START
@@ -7464,7 +7605,14 @@ def _render_segmented_long_video(
         else:
             seg_cta_start = None
 
-        logo_input_index = ((2 if use_voice else 1) + (1 if use_music else 0)) if use_logo else None
+        orig_gain = _original_volume_gain(ORIGINAL_VOLUME)
+        use_custom_orig = bool(ORIGINAL_AUDIO_PATH and file_ok(ORIGINAL_AUDIO_PATH) and orig_gain > 0.0)
+        logo_input_index = _logo_input_slot(
+            use_voice=use_voice,
+            use_music=use_music,
+            use_logo=use_logo,
+            orig_audio_override_active=use_custom_orig,
+        )
         seg_video_filter = build_video_filter(
             region,
             logo_input_index=logo_input_index,
@@ -7478,61 +7626,18 @@ def _render_segmented_long_video(
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "warning",
             "-ss", f"{seg_start:.3f}", "-t", f"{seg_dur:.3f}", "-i", str(VIDEO_PATH),
         ]
-        if use_voice:
-            cmd.extend(["-ss", f"{seg_start:.3f}", "-t", f"{seg_dur:.3f}", "-i", str(VOICE_PATH)])
-        if use_music:
-            if music_is_aligned_stem:
-                cmd.extend(["-ss", f"{seg_start:.3f}", "-t", f"{seg_dur:.3f}", "-i", str(MUSIC_PATH)])
-            else:
-                cmd.extend(["-stream_loop", "-1", "-i", str(MUSIC_PATH)])
-        if use_logo:
-            cmd.extend(["-loop", "1", "-i", str(logo_path)])
-
-        seg_use_voice = use_voice
-        atempo = _anti_reuse_atempo_filter()
-        atempo_suffix = f",{atempo}" if atempo else ""
-        if seg_use_voice:
-            music_index = 2
-            if effective_source_audio:
-                music_filter = (
-                    f"[{music_index}:a]volume={float(MUSIC_VOLUME)}[music];"
-                    f"[original][voice][music]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.97{atempo_suffix}[aout]"
-                    if use_music
-                    else f"[original][voice]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.97{atempo_suffix}[aout]"
-                )
-                audio_part = (
-                    f"[0:a]volume={float(ORIGINAL_VOLUME)}[original];"
-                    f"[1:a]volume={float(VOICE_VOLUME)}[voice];"
-                    + music_filter
-                )
-            else:
-                audio_part = (
-                    f"[1:a]volume={float(VOICE_VOLUME)}[voice];"
-                    f"[{music_index}:a]volume={float(MUSIC_VOLUME)}[music];"
-                    f"[voice][music]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.97{atempo_suffix}[aout]"
-                    if use_music
-                    else f"[1:a]volume={float(VOICE_VOLUME)},alimiter=limit=0.97{atempo_suffix}[aout]"
-                )
-            filter_complex = f"{seg_video_filter};{audio_part}"
-        elif use_music:
-            music_filter = (
-                f"[1:a]volume={float(MUSIC_VOLUME)}[music];"
-                f"[0:a][music]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.97{atempo_suffix}[aout]"
-                if effective_source_audio
-                else f"[1:a]volume={float(MUSIC_VOLUME)},alimiter=limit=0.97{atempo_suffix}[aout]"
-            )
-            filter_complex = f"{seg_video_filter};{music_filter}"
-            seg_use_voice = True
-        else:
-            filter_complex = seg_video_filter
-
-        cmd.extend(["-filter_threads", "0", "-filter_complex", filter_complex, "-map", "[vout]"])
-        if seg_use_voice:
-            cmd.extend(["-map", "[aout]"])
-        elif source_has_audio:
-            cmd.extend(["-map", "0:a?"])
-            if atempo:
-                cmd.extend(["-af", atempo])
+        has_audio, needs_audio_encode = _configure_render_audio_graph(
+            cmd,
+            seg_video_filter,
+            use_voice=use_voice,
+            use_music=use_music,
+            use_logo=use_logo,
+            logo_path=logo_path,
+            source_has_audio=source_has_audio,
+            seg_start=seg_start,
+            seg_dur=seg_dur,
+            music_is_aligned_stem=music_is_aligned_stem,
+        )
 
         if use_nvenc:
             cmd.extend([
@@ -7549,8 +7654,12 @@ def _render_segmented_long_video(
             if _is_stability_mode():
                 cmd.extend(["-threads", "4"])
 
-        if seg_use_voice or source_has_audio:
+        if not has_audio:
+            cmd.append("-an")
+        elif needs_audio_encode:
             cmd.extend(["-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2"])
+        else:
+            cmd.extend(["-c:a", "copy"])
 
         seg_out_dur = seg_dur / _anti_reuse_speed_factor()
         cmd.extend([
@@ -7560,7 +7669,7 @@ def _render_segmented_long_video(
         ])
         print(f"\n[RENDER SEGMENT {idx + 1}/{total_chunks}] {seg_start / 60:.1f} -> {seg_end / 60:.1f} phut")
         seg_tmp.unlink(missing_ok=True)
-        run_ffmpeg_with_fallback(cmd, use_voice=seg_use_voice)
+        run_ffmpeg_with_fallback(cmd, use_voice=needs_audio_encode)
         if not _segment_video_ok(seg_tmp):
             raise RuntimeError(f"Doan render {idx + 1}/{total_chunks} bi hong hoac rong.")
         os.replace(seg_tmp, seg_path)
@@ -7899,10 +8008,13 @@ def render_final(region):
         print("==================================")
         return
 
-    logo_input_index = (
-        ((2 if use_voice else 1) + (1 if use_music else 0))
-        if use_logo
-        else None
+    orig_gain = _original_volume_gain(ORIGINAL_VOLUME)
+    use_custom_orig = bool(ORIGINAL_AUDIO_PATH and file_ok(ORIGINAL_AUDIO_PATH) and orig_gain > 0.0)
+    logo_input_index = _logo_input_slot(
+        use_voice=use_voice,
+        use_music=use_music,
+        use_logo=use_logo,
+        orig_audio_override_active=use_custom_orig,
     )
 
     video_filter = build_video_filter(
@@ -7911,287 +8023,21 @@ def render_final(region):
         logo_is_prepared=logo_is_prepared,
     )
 
-
-
-
-
-
-
-    command = [
-
-
-
-        "ffmpeg",
-
-
-
-        "-y",
-
-
-
-
-
-
-
-        "-hide_banner",
-
-
-
-
-
-
-
-        "-loglevel",
-
-
-
-        "warning",
-
-
-
-    ]
-
-
-
-
-
-
-
+    command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "warning"]
     if PREVIEW_SECONDS:
-
-
-
-
-
-
-
-        command.extend([
-
-
-
-            "-t",
-
-
-
-            str(
-
-
-
-                PREVIEW_SECONDS
-
-
-
-            ),
-
-
-
-        ])
-
-
-
-
-
-
-
-    command.extend([
-
-
-
-        "-i",
-
-
-
-        str(
-
-
-
-            VIDEO_PATH
-
-
-
-        ),
-
-
-
-    ])
-
-
-
-
-
-
-
-    if use_voice:
-
-
-
-
-
-
-
-        command.extend([
-
-
-
-            "-i",
-
-
-
-            str(
-
-
-
-                VOICE_PATH
-
-
-
-            ),
-
-
-
-        ])
-
-    if use_music:
-        command.extend([
-            "-stream_loop", "-1",
-            "-i", str(MUSIC_PATH),
-        ])
-
-    if use_logo:
-        command.extend([
-            "-loop",
-            "1",
-            "-i",
-            str(logo_path),
-        ])
-
-
-
-
-
-
+        command.extend(["-t", str(PREVIEW_SECONDS)])
+    command.extend(["-i", str(VIDEO_PATH)])
 
     source_has_audio = _probe_has_audio(VIDEO_PATH)
-    effective_source_audio = source_has_audio and float(ORIGINAL_VOLUME) > 0.001
-    atempo = _anti_reuse_atempo_filter()
-    atempo_suffix = f",{atempo}" if atempo else ""
-
-    if use_voice:
-        music_index = 2
-        if effective_source_audio:
-            music_filter = (
-                f"[{music_index}:a]volume={float(MUSIC_VOLUME)}[music];"
-                f"[original][voice][music]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.97{atempo_suffix}[aout]"
-                if use_music
-                else f"[original][voice]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.97{atempo_suffix}[aout]"
-            )
-            filter_complex = (
-                video_filter
-                + ";"
-                + f"[0:a]volume={float(ORIGINAL_VOLUME)}[original];"
-                + f"[1:a]volume={float(VOICE_VOLUME)}[voice];"
-                + music_filter
-            )
-        else:
-            audio_part = (
-                f"[1:a]volume={float(VOICE_VOLUME)}[voice];"
-                f"[{music_index}:a]volume={float(MUSIC_VOLUME)}[music];"
-                f"[voice][music]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.97{atempo_suffix}[aout]"
-                if use_music
-                else f"[1:a]volume={float(VOICE_VOLUME)},alimiter=limit=0.97{atempo_suffix}[aout]"
-            )
-            filter_complex = video_filter + ";" + audio_part
-    elif use_music:
-        music_filter = (
-            f"[1:a]volume={float(MUSIC_VOLUME)}[music];"
-            f"[0:a][music]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.97{atempo_suffix}[aout]"
-            if effective_source_audio
-            else f"[1:a]volume={float(MUSIC_VOLUME)},alimiter=limit=0.97{atempo_suffix}[aout]"
-        )
-        filter_complex = video_filter + ";" + music_filter
-        use_voice = True
-    else:
-        filter_complex = video_filter
-
-    command.extend([
-        "-filter_threads",
-        "0",
-        "-filter_complex",
-        filter_complex,
-
-
-
-
-
-
-
-        "-map",
-
-
-
-        "[vout]",
-
-
-
-    ])
-
-
-
-
-
-
-
-    if use_voice:
-
-
-
-
-
-
-
-        command.extend([
-
-
-
-            "-map",
-
-
-
-            "[aout]",
-
-
-
-        ])
-
-
-
-
-
-
-
-    else:
-
-
-
-
-
-
-
-        command.extend([
-
-
-
-            "-map",
-
-
-
-            "0:a?",
-
-
-
-        ])
-        if atempo:
-            command.extend(["-af", atempo])
+    has_audio, needs_audio_encode = _configure_render_audio_graph(
+        command,
+        video_filter,
+        use_voice=use_voice,
+        use_music=use_music,
+        use_logo=use_logo,
+        logo_path=logo_path,
+        source_has_audio=source_has_audio,
+    )
 
 
 
@@ -8495,189 +8341,23 @@ def render_final(region):
 
 
 
-    if use_voice:
-
-
-
-
-
-
-
-        command.extend([
-
-
-
-            "-c:a",
-
-
-
-            "aac",
-
-
-
-
-
-
-
-            "-b:a",
-
-
-
-            "160k",
-
-
-
-
-
-
-
-            "-ar",
-
-
-
-            "44100",
-
-
-
-        ])
-
-
-
-
-
-
-
+    if not has_audio:
+        command.append("-an")
+    elif needs_audio_encode:
+        command.extend(["-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2"])
     else:
+        # Subtitle mode giu nguyen audio source o muc 100%.
+        command.extend(["-c:a", "copy"])
 
+    if PREVIEW_SECONDS:
+        command.append("-shortest")
 
+    command.extend(["-movflags", "+faststart", str(OUTPUT_PATH)])
 
+    print("\nFFMPEG COMMAND:")
+    print(" ".join(str(value) for value in command))
 
-
-
-
-        # Subtitle mode giu nguyen audio source.
-
-
-
-        command.extend([
-
-
-
-            "-c:a",
-
-
-
-            "copy",
-
-
-
-        ])
-
-
-
-
-
-
-
-    command.extend([
-
-
-
-        "-movflags",
-
-
-
-        "+faststart",
-
-
-
-
-
-
-
-        str(
-
-
-
-            OUTPUT_PATH
-
-
-
-        ),
-
-
-
-    ])
-
-
-
-
-
-
-
-    print(
-
-
-
-        "\nFFMPEG COMMAND:"
-
-
-
-    )
-
-
-
-
-
-
-
-    print(
-
-
-
-        " ".join(
-
-
-
-            str(value)
-
-
-
-            for value
-
-
-
-            in command
-
-
-
-        )
-
-
-
-    )
-
-
-
-
-
-
-
-    run_ffmpeg_with_fallback(
-
-
-
-        command,
-
-
-
-        use_voice=
-
-            use_voice,
-
-
-
-    )
+    run_ffmpeg_with_fallback(command, use_voice=needs_audio_encode)
 
 
 

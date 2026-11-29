@@ -2581,6 +2581,7 @@ def render_voiceover(
     blur_mode="blur",
     outro_cta_enabled=False,
     outro_cta_text=None,
+    original_audio_path=None,
     on_render_progress=None,
 
 
@@ -2626,6 +2627,7 @@ def render_voiceover(
 
 
     renderer.ORIGINAL_VOLUME = original_volume
+    renderer.ORIGINAL_AUDIO_PATH = rel(original_audio_path) if original_audio_path else None
 
     renderer.VOICE_VOLUME = voice_volume
 
@@ -2684,6 +2686,7 @@ def render_voiceover(
         renderer.render_final(region)
     finally:
         renderer.RENDER_PROGRESS_CALLBACK = None
+        renderer.ORIGINAL_AUDIO_PATH = None
 
 
 
@@ -2774,6 +2777,8 @@ def render_subtitle_only(
     blur_mode="blur",
     outro_cta_enabled=False,
     outro_cta_text=None,
+    original_volume=1.0,
+    original_audio_path=None,
     on_render_progress=None,
 
     force=False,
@@ -2813,6 +2818,8 @@ def render_subtitle_only(
     renderer.OUTPUT_PATH = rel(output_path)
 
     renderer.PREVIEW_SECONDS = preview_seconds
+    renderer.ORIGINAL_VOLUME = float(original_volume)
+    renderer.ORIGINAL_AUDIO_PATH = rel(original_audio_path) if original_audio_path else None
 
     renderer.FONT_SIZE_OVERRIDE = font_size
     renderer.SUBTITLE_STYLE = subtitle_style
@@ -2867,6 +2874,7 @@ def render_subtitle_only(
         renderer.render_final(region)
     finally:
         renderer.RENDER_PROGRESS_CALLBACK = None
+        renderer.ORIGINAL_AUDIO_PATH = None
 
 
 
@@ -2883,6 +2891,49 @@ def render_subtitle_only(
 
 
 
+
+
+def _resolve_render_audio_sources(
+    source_video: Path,
+    job_dir: Path,
+    mode: str,
+    no_speech: bool,
+    config: dict,
+    original_volume: float,
+) -> tuple[float, str | None, str | None, float]:
+    """Resolve effective original gain, optional SFX stem path, BGM path and BGM volume."""
+    effective_original_volume = max(0.0, float(original_volume))
+    effective_original_audio_path = None
+    effective_music_path = config.get("music_path")
+    effective_music_volume = float(config.get("music_volume", 0.25))
+
+    if not effective_music_path and config.get("bgm_mood"):
+        try:
+            from services.bgm_library import get_or_generate_bgm_preset
+            bgm_wav = get_or_generate_bgm_preset(str(config.get("bgm_mood")), job_dir / "bgm_cache")
+            if bgm_wav and bgm_wav.is_file():
+                effective_music_path = str(bgm_wav)
+        except Exception as bgm_err:
+            print(f"[BGM PRESET FALLBACK] {bgm_err}")
+
+    if bool(config.get("vocal_separation")) and mode == "voiceover" and not no_speech:
+        if effective_original_volume <= 0.001:
+            print("[VOCAL SEPARATION] Bo qua vi am luong audio goc = 0%.")
+        else:
+            try:
+                from services.vocal_separator import separate_vocals_preserve_sfx
+                accomp = separate_vocals_preserve_sfx(source_video, job_dir)
+                if accomp and accomp.is_file():
+                    effective_original_audio_path = str(accomp)
+            except Exception as sep_err:
+                print(f"[VOCAL SEPARATION FALLBACK] {sep_err}")
+
+    return (
+        effective_original_volume,
+        effective_original_audio_path,
+        effective_music_path,
+        effective_music_volume,
+    )
 
 
 def rerender_existing_output(
@@ -2968,6 +3019,19 @@ def rerender_existing_output(
         temporary_output = output_path.with_name(f".{output_path.stem}.rerendering{output_path.suffix}")
         temporary_output.unlink(missing_ok=True)
         write_progress(job_dir, stage="render", percent=35, status="running", message="Dang xuat lai video voi vung mo da chinh.", mode=mode)
+        (
+            effective_original_volume,
+            effective_original_audio_path,
+            effective_music_path,
+            effective_music_volume,
+        ) = _resolve_render_audio_sources(
+            source_video,
+            job_dir,
+            mode,
+            no_speech,
+            config,
+            original_volume,
+        )
         common = {
             "preview_seconds": None,
             "font_size": config.get("subtitle_font_size"),
@@ -2983,17 +3047,18 @@ def rerender_existing_output(
             "logo_text": config.get("logo_text"),
             "logo_path": config.get("logo_path"),
             "blur_intervals": intervals,
-            "music_path": config.get("music_path"),
-            "music_volume": normalize_music_volume(config.get("music_volume", 0.25)),
+            "music_path": effective_music_path,
+            "music_volume": normalize_music_volume(effective_music_volume),
+            "original_audio_path": effective_original_audio_path,
             "auto_brand_blur": bool(config.get("auto_brand_blur", False)),
             "secondary_sub_region": config.get("secondary_sub_region"),
             "secondary_sub_blur": bool(config.get("secondary_sub_blur", True)),
             "secondary_sub_style": config.get("secondary_sub_style", "box"),
             "secondary_sub_font_size": config.get("secondary_sub_font_size"),
             "secondary_subtitles": config.get("secondary_subtitles") or [],
-            "anti_reuse_enabled": bool(config.get("anti_reuse_enabled", False)),
-            "anti_reuse_speed": config.get("anti_reuse_speed", 1.0),
-            "anti_reuse_zoom": config.get("anti_reuse_zoom", 1.0),
+            "anti_reuse": bool(config.get("anti_reuse", False)),
+            "anti_reuse_speed": config.get("anti_reuse_speed", 1.03),
+            "anti_reuse_zoom": config.get("anti_reuse_zoom", 1.04),
             "anti_reuse_mirror": bool(config.get("anti_reuse_mirror", False)),
             "anti_reuse_color": bool(config.get("anti_reuse_color", False)),
             "blur_mode": str(config.get("blur_mode") or "blur"),
@@ -3002,9 +3067,9 @@ def rerender_existing_output(
             "force": True,
         }
         if mode == "voiceover" and not no_speech:
-            render_voiceover(source_video, voice_path, vietnamese_srt, region_path, ass_path, temporary_output, region, original_volume=original_volume, voice_volume=voice_volume, **common)
+            render_voiceover(source_video, voice_path, vietnamese_srt, region_path, ass_path, temporary_output, region, original_volume=effective_original_volume, voice_volume=voice_volume, **common)
         else:
-            render_subtitle_only(source_video, vietnamese_srt, region_path, ass_path, temporary_output, region, **common)
+            render_subtitle_only(source_video, vietnamese_srt, region_path, ass_path, temporary_output, region, original_volume=effective_original_volume, **common)
         if not file_ok(temporary_output):
             raise RuntimeError("Khong tao duoc file thanh pham khi xuat lai.")
         temporary_output.replace(output_path)
@@ -3082,24 +3147,19 @@ def pipeline(
     require_command("ffmpeg")
 
     config = config if isinstance(config, dict) else {}
+    mode = str(mode).strip().lower()
     # Cấu hình từ hộp xử lý có thể thay đổi giữa các lần chạy. Khi có config,
     # luôn render lại thành phẩm nhưng vẫn tái sử dụng video/subtitle trung gian.
     render_force = bool(force or config)
     preview_seconds = config.get("preview_seconds", preview_seconds)
-    original_volume = float(config.get("original_volume", original_volume))
+    default_original_volume = 1.0 if mode == "subtitle" else float(original_volume)
+    raw_original_volume = config.get("original_volume")
+    original_volume = float(default_original_volume if raw_original_volume is None else raw_original_volume)
     voice_volume = float(config.get("voice_volume", voice_volume))
 
 
 
     require_command("ffprobe")
-
-
-
-
-
-
-
-    mode = str(mode).strip().lower()
 
 
 
@@ -4410,27 +4470,19 @@ def pipeline(
         render_source = source_video
         effective_blur_mode = str(config.get("blur_mode") or "blur").strip().lower() or "blur"
 
-        effective_original_volume = original_volume
-        effective_music_path = config.get("music_path")
-        effective_music_volume = float(config.get("music_volume", 0.25))
-        if not effective_music_path and config.get("bgm_mood"):
-            try:
-                from services.bgm_library import get_or_generate_bgm_preset
-                bgm_wav = get_or_generate_bgm_preset(str(config.get("bgm_mood")), job_dir / "bgm_cache")
-                if bgm_wav and bgm_wav.is_file():
-                    effective_music_path = str(bgm_wav)
-            except Exception as bgm_err:
-                print(f"[BGM PRESET FALLBACK] {bgm_err}")
-        if bool(config.get("vocal_separation")) and mode == "voiceover" and not no_speech and not effective_music_path:
-            try:
-                from services.vocal_separator import separate_vocals_preserve_sfx
-                accomp = separate_vocals_preserve_sfx(source_video, job_dir)
-                if accomp and accomp.is_file():
-                    effective_music_path = str(accomp)
-                    effective_music_volume = max(0.35, float(original_volume or 0.35))
-                    effective_original_volume = 0.0
-            except Exception as sep_err:
-                print(f"[VOCAL SEPARATION FALLBACK] {sep_err}")
+        (
+            effective_original_volume,
+            effective_original_audio_path,
+            effective_music_path,
+            effective_music_volume,
+        ) = _resolve_render_audio_sources(
+            source_video,
+            job_dir,
+            mode,
+            no_speech,
+            config,
+            original_volume,
+        )
 
         if mode == "voiceover" and not no_speech:
 
@@ -4494,6 +4546,7 @@ def pipeline(
                 blur_mode=effective_blur_mode,
                 outro_cta_enabled=bool(config.get("outro_cta_enabled", False)),
                 outro_cta_text=config.get("outro_cta_text"),
+                original_audio_path=effective_original_audio_path,
                 on_render_progress=on_render_progress,
 
                 force=render_force,
@@ -4556,6 +4609,8 @@ def pipeline(
                 blur_mode=effective_blur_mode,
                 outro_cta_enabled=bool(config.get("outro_cta_enabled", False)),
                 outro_cta_text=config.get("outro_cta_text"),
+                original_volume=effective_original_volume,
+                original_audio_path=effective_original_audio_path,
                 on_render_progress=on_render_progress,
 
                 force=render_force,

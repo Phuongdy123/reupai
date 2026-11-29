@@ -566,6 +566,216 @@ class V060RegressionTests(unittest.TestCase):
             finally:
                 tts._DEAD_BING_VOICES.clear()
 
+    def test_original_volume_gain_curve_and_mute(self):
+        self.assertEqual(renderer._original_volume_gain(0), 0.0)
+        self.assertEqual(renderer._original_volume_gain(0.0005), 0.0)
+        self.assertAlmostEqual(renderer._original_volume_gain(0.15), 0.0799, places=4)
+        self.assertAlmostEqual(renderer._original_volume_gain(0.5), 0.3625, places=4)
+        self.assertAlmostEqual(renderer._original_volume_gain(0.8), 0.712, places=4)
+        self.assertEqual(renderer._original_volume_gain(1.0), 1.0)
+        self.assertEqual(renderer._original_volume_gain(1.2), 1.2)
+
+    def test_vocal_separation_skips_at_zero_and_scales_without_35_clamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "source.mp4"
+            src.write_bytes(b"v" * 1024)
+            accomp = root / "source_no_vocals.wav"
+            accomp.write_bytes(b"w" * 1024)
+            bgm = root / "bgm.mp3"
+            bgm.write_bytes(b"m" * 1024)
+
+            with patch("services.vocal_separator.separate_vocals_preserve_sfx", return_value=accomp) as sep_mock:
+                vol0, orig0, mus0, mvol0 = pipeline._resolve_render_audio_sources(
+                    src, root, "voiceover", False, {"vocal_separation": True}, 0.0,
+                )
+                sep_mock.assert_not_called()
+                self.assertEqual((vol0, orig0, mus0, mvol0), (0.0, None, None, 0.25))
+
+                vol50, orig50, mus50, mvol50 = pipeline._resolve_render_audio_sources(
+                    src, root, "voiceover", False,
+                    {"vocal_separation": True, "music_path": str(bgm), "music_volume": 0.2},
+                    0.5,
+                )
+                sep_mock.assert_called_once()
+                self.assertEqual(vol50, 0.5)
+                self.assertEqual(orig50, str(accomp))
+                self.assertEqual(mus50, str(bgm))
+                self.assertEqual(mvol50, 0.2)
+
+    def test_render_subtitle_only_honors_0_50_80_100_percent_volume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            video = root / "source.mp4"
+            video.write_bytes(b"v" * 4096)
+            ass = root / "sub.ass"
+            ass.write_text("[Script Info]\nTitle: T\n\n[Events]\n", encoding="utf-8-sig")
+            out = root / "out.mp4"
+            region = {"video": {"width": 1280, "height": 720}, "blur": {"x": 0, "y": 580, "width": 1280, "height": 80}}
+
+            saved = {
+                "VIDEO_PATH": renderer.VIDEO_PATH,
+                "VOICE_PATH": renderer.VOICE_PATH,
+                "MUSIC_PATH": renderer.MUSIC_PATH,
+                "ORIGINAL_AUDIO_PATH": renderer.ORIGINAL_AUDIO_PATH,
+                "ORIGINAL_VOLUME": renderer.ORIGINAL_VOLUME,
+                "ASS_PATH": renderer.ASS_PATH,
+                "OUTPUT_PATH": renderer.OUTPUT_PATH,
+                "RENDER_MODE": renderer.RENDER_MODE,
+                "PREVIEW_SECONDS": renderer.PREVIEW_SECONDS,
+            }
+            captured_cmds = []
+
+            def fake_run(cmd, use_voice=False):
+                captured_cmds.append(list(cmd))
+                Path(cmd[-1]).write_bytes(b"out" * 1024)
+
+            try:
+                renderer.VIDEO_PATH = str(video)
+                renderer.VOICE_PATH = str(root / "missing_voice.wav")
+                renderer.MUSIC_PATH = None
+                renderer.ORIGINAL_AUDIO_PATH = None
+                renderer.ASS_PATH = str(ass)
+                renderer.OUTPUT_PATH = str(out)
+                renderer.RENDER_MODE = "subtitle"
+                renderer.PREVIEW_SECONDS = None
+
+                with patch.object(renderer, "_probe_has_audio", return_value=True), \
+                     patch.object(renderer, "_probe_media_duration", return_value=60.0), \
+                     patch.object(renderer, "create_ass", return_value=None), \
+                     patch.object(renderer, "ffmpeg_has_nvenc", return_value=False), \
+                     patch.object(renderer, "get_bilibili_logo_path", return_value=None), \
+                     patch.object(renderer, "run_ffmpeg_with_fallback", side_effect=fake_run):
+                    for vol in (0.0, 0.5, 0.8, 1.0):
+                        renderer.ORIGINAL_VOLUME = vol
+                        out.unlink(missing_ok=True)
+                        renderer.render_final(region)
+
+                cmd0, cmd50, cmd80, cmd100 = captured_cmds
+                self.assertIn("-an", cmd0)
+                self.assertNotIn("0:a?", cmd0)
+                self.assertIn("-af", cmd50)
+                self.assertEqual(cmd50[cmd50.index("-af") + 1], "volume=0.3625")
+                self.assertIn("aac", cmd50)
+                self.assertEqual(cmd80[cmd80.index("-af") + 1], "volume=0.7120")
+                self.assertNotIn("-af", cmd100)
+                self.assertEqual(cmd100[cmd100.index("-c:a") + 1], "copy")
+            finally:
+                for k, v in saved.items():
+                    setattr(renderer, k, v)
+
+    def test_render_voiceover_with_separated_stem_bgm_and_logo_slots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            video = root / "source.mp4"
+            voice = root / "voice.wav"
+            stem = root / "source_no_vocals.wav"
+            bgm = root / "bgm.mp3"
+            logo = root / "logo.png"
+            for p in (video, voice, stem, bgm, logo):
+                p.write_bytes(b"x" * 2048)
+            ass = root / "sub.ass"
+            ass.write_text("[Script Info]\nTitle: T\n\n[Events]\n", encoding="utf-8-sig")
+            out = root / "out.mp4"
+            region = {"video": {"width": 1280, "height": 720}, "blur": {"x": 0, "y": 580, "width": 1280, "height": 80}}
+
+            saved = {
+                "VIDEO_PATH": renderer.VIDEO_PATH,
+                "VOICE_PATH": renderer.VOICE_PATH,
+                "MUSIC_PATH": renderer.MUSIC_PATH,
+                "ORIGINAL_AUDIO_PATH": renderer.ORIGINAL_AUDIO_PATH,
+                "ORIGINAL_VOLUME": renderer.ORIGINAL_VOLUME,
+                "VOICE_VOLUME": renderer.VOICE_VOLUME,
+                "MUSIC_VOLUME": renderer.MUSIC_VOLUME,
+                "ASS_PATH": renderer.ASS_PATH,
+                "OUTPUT_PATH": renderer.OUTPUT_PATH,
+                "RENDER_MODE": renderer.RENDER_MODE,
+                "PREVIEW_SECONDS": renderer.PREVIEW_SECONDS,
+            }
+            seen_logo_slots = []
+            captured = []
+
+            def spy_video_filter(*args, logo_input_index=None, **kwargs):
+                seen_logo_slots.append(logo_input_index)
+                return "[0:v]null[vout]"
+
+            def fake_run(cmd, use_voice=False):
+                captured.append(list(cmd))
+                Path(cmd[-1]).write_bytes(b"out" * 1024)
+
+            try:
+                renderer.VIDEO_PATH = str(video)
+                renderer.VOICE_PATH = str(voice)
+                renderer.ORIGINAL_AUDIO_PATH = str(stem)
+                renderer.MUSIC_PATH = str(bgm)
+                renderer.ORIGINAL_VOLUME = 0.5
+                renderer.VOICE_VOLUME = 1.0
+                renderer.MUSIC_VOLUME = 0.25
+                renderer.ASS_PATH = str(ass)
+                renderer.OUTPUT_PATH = str(out)
+                renderer.RENDER_MODE = "voiceover"
+                renderer.PREVIEW_SECONDS = None
+
+                with patch.object(renderer, "_probe_has_audio", return_value=True), \
+                     patch.object(renderer, "_probe_media_duration", return_value=60.0), \
+                     patch.object(renderer, "create_ass", return_value=None), \
+                     patch.object(renderer, "ffmpeg_has_nvenc", return_value=False), \
+                     patch.object(renderer, "get_bilibili_logo_path", return_value=logo), \
+                     patch.object(renderer, "prepare_round_logo", return_value=logo), \
+                     patch.object(renderer, "build_video_filter", side_effect=spy_video_filter), \
+                     patch.object(renderer, "run_ffmpeg_with_fallback", side_effect=fake_run):
+                    renderer.render_final(region)
+
+                self.assertEqual(seen_logo_slots, [4])
+                fc = captured[0][captured[0].index("-filter_complex") + 1]
+                self.assertIn("[2:a]volume=0.3625[original]", fc)
+                self.assertIn("[1:a]volume=1.0000[voice]", fc)
+                self.assertIn("[3:a]volume=0.2500[music]", fc)
+                self.assertIn("amix=inputs=3", fc)
+            finally:
+                for k, v in saved.items():
+                    setattr(renderer, k, v)
+
+    def test_rerender_api_preserves_zero_original_volume(self):
+        import web.server as server
+
+        req = server.ProcessRequest(url="https://www.bilibili.com/video/BV1test", video_id="BV1test", mode="voiceover", original_volume=0.0)
+        self.assertEqual(req.original_volume, 0.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            job_dir = Path(tmp)
+            captured_reqs = []
+
+            def fake_api_process(proc_req, request):
+                captured_reqs.append(proc_req)
+                return {"ok": True}
+
+            body = server.RenderEditRequest(channel="default", mode="subtitle", voice="Hoài My")
+            snapshot = {
+                "video_id": "BV1test",
+                "channel": "default",
+                "mode": "subtitle",
+                "source_ready": True,
+                "can_rerender": True,
+                "subtitles": [],
+            }
+            previous = {
+                "request_url": "https://www.bilibili.com/video/BV1test/",
+                "config": {
+                    "original_volume": 0.0,
+                    "voice_volume": 1.0,
+                },
+            }
+            with patch.object(server, "_output_edit_snapshot", return_value=snapshot), \
+                 patch.object(server, "latest_completed_job", return_value=previous), \
+                 patch.object(server, "job_dir_for", return_value=job_dir), \
+                 patch.object(server, "api_process", side_effect=fake_api_process):
+                server.api_output_rerender("BV1test", body, None)
+
+            self.assertEqual(len(captured_reqs), 1)
+            self.assertEqual(captured_reqs[0].original_volume, 0.0)
+            self.assertEqual(captured_reqs[0].mode, "voiceover")
+
 
 if __name__ == "__main__":
     unittest.main()

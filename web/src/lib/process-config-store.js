@@ -306,7 +306,7 @@ export function buildProcessPayloadFromSavedPreset(presetConfig, defaults = {}) 
             : (base.ocr_merge_similar ?? true),
         ocr_similarity_threshold: numOrNull('processOcrSimilarity') ?? base.ocr_similarity_threshold ?? 0.82,
         subtitle_style: str('processSubtitleStyle', base.subtitle_style || 'minimal') || 'minimal',
-        original_volume: numOrNull('processOriginalVolume') ?? 0.15,
+        original_volume: numOrNull('processOriginalVolume') ?? base.original_volume ?? 0.15,
         voice_volume: numOrNull('processVoiceVolume') ?? 1,
         tts_speed: numOrNull('processTtsSpeed') ?? 1.0,
         voice: str('processVoice', base.voice || 'Trúc Ly') || 'Trúc Ly',

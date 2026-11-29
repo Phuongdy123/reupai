@@ -2552,7 +2552,8 @@ function openProcessConfig(video, card, mode) {
     dialog.querySelector('#processVoiceField').style.display = mode === 'voiceover' ? '' : 'none';
     set('processPreviewSeconds', defaults.preview_seconds || '');
     set('processFontSize', defaults.subtitle_font_size || '');
-    set('processOriginalVolume', defaults.original_volume ?? 0.15);
+    const defaultOrigVolume = mode === 'subtitle' ? 1 : 0.15;
+    set('processOriginalVolume', defaults.original_volume ?? defaultOrigVolume);
     set('processVoiceVolume', defaults.voice_volume ?? 1);
     set('processTtsSpeed', defaults.tts_speed ?? 1.00);
     set('processVoice', defaults.voice || 'Trúc Ly');
@@ -3079,7 +3080,13 @@ function openProcessConfig(video, card, mode) {
         const config = {
             preview_seconds: value('processPreviewSeconds') ? Number(value('processPreviewSeconds')) : null,
             subtitle_font_size: value('processFontSize') ? Number(value('processFontSize')) : null,
-            original_volume: Number(value('processOriginalVolume') || 0.15),
+            original_volume: (() => {
+                const rawOrig = value('processOriginalVolume');
+                const parsed = Number(rawOrig);
+                return rawOrig !== '' && Number.isFinite(parsed)
+                    ? Math.min(2, Math.max(0, parsed))
+                    : (mode === 'subtitle' ? 1 : 0.15);
+            })(),
             voice_volume: Number(value('processVoiceVolume') || 1),
             tts_speed: Number(value('processTtsSpeed') || 1.00),
             voice: value('processVoice'),

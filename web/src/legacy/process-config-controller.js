@@ -482,7 +482,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         renderSubtitlePreview();
     };
     bindSubtitleStylePreview();
-    set('processOriginalVolume', defaults.original_volume ?? 0.15);
+    const defaultOrigVolume = mode === 'subtitle' ? 1 : 0.15;
+    set('processOriginalVolume', defaults.original_volume ?? defaultOrigVolume);
     set('processVoiceVolume', defaults.voice_volume ?? 1);
     set('processTtsSpeed', defaults.tts_speed ?? 1.00);
     set('processVoice', defaults.voice || 'Trúc Ly');
@@ -555,9 +556,15 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         const customCoords = ['processCustomBlurX', 'processCustomBlurY', 'processCustomBlurWidth', 'processCustomBlurHeight'].some((id) => val(id) !== '');
         const autoWatermark = dialog.querySelector('#processAutoBrandBlur')?.checked;
         const boostGpuOn = dialog.querySelector('#processBoostGpu')?.checked;
-        const origPct = Math.round((Number(val('processOriginalVolume') || 0.15)) * 100);
-        const voicePct = Math.round((Number(val('processVoiceVolume') || 1)) * 100);
-        const musicPct = Math.round((Number(val('processMusicVolume') || 0.25)) * 100);
+        const rawOrig = val('processOriginalVolume');
+        const parsedOrig = rawOrig === '' ? defaultOrigVolume : Number(rawOrig);
+        const origPct = Math.round((Number.isFinite(parsedOrig) ? parsedOrig : defaultOrigVolume) * 100);
+        const rawVoice = val('processVoiceVolume');
+        const parsedVoice = rawVoice === '' ? 1 : Number(rawVoice);
+        const voicePct = Math.round((Number.isFinite(parsedVoice) ? parsedVoice : 1) * 100);
+        const rawMusic = val('processMusicVolume');
+        const parsedMusic = rawMusic === '' ? 0.25 : Number(rawMusic);
+        const musicPct = Math.round((Number.isFinite(parsedMusic) ? parsedMusic : 0.25) * 100);
         const musicUrl = val('processMusicUrl').trim();
         const musicFile = dialog.querySelector('#processMusicFile')?.files?.[0]?.name || '';
         const blurText = [
@@ -2126,7 +2133,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             syncOcrOptions();
             syncOutputLabel();
             set('processSubtitleStyle', 'minimal');
-            set('processOriginalVolume', 0.15);
+            set('processOriginalVolume', defaultOrigVolume);
             set('processVoiceVolume', 1);
             set('processTtsSpeed', 1.00);
             syncTargetLanguageVoices('vi', { preferredVoice: 'Trúc Ly' });
@@ -2211,6 +2218,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         ];
         return {
             ...Object.fromEntries(fields.map(id => [id, value(id)])),
+            process_mode: mode,
             boost_gpu: !!dialog.querySelector('#processBoostGpu')?.checked,
             auto_brand_blur: !!dialog.querySelector('#processAutoBrandBlur')?.checked,
             anti_reuse: !!dialog.querySelector('#processAntiReuse')?.checked,
@@ -2268,6 +2276,10 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 REGION_FIELD_IDS.forEach(fid => set(fid, ''));
             }
             Object.entries(preset).forEach(([id, value]) => {
+                if (id === 'process_mode') return;
+                if (!name && id === 'processOriginalVolume' && preset.process_mode && preset.process_mode !== mode) {
+                    return;
+                }
                 if (!allowLogoRestore && (id.startsWith('processLogo') || id === 'logo_data' || id === 'logo_filename')) {
                     return;
                 }
@@ -3379,7 +3391,13 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             ocr_merge_similar: !!dialog.querySelector('#processOcrMergeSimilar')?.checked,
             ocr_similarity_threshold: Number(value('processOcrSimilarity') || 0.82),
             subtitle_style: value('processSubtitleStyle') || 'minimal',
-            original_volume: Number(value('processOriginalVolume') || 0.15),
+            original_volume: (() => {
+                const rawOrig = value('processOriginalVolume');
+                const parsed = Number(rawOrig);
+                return rawOrig !== '' && Number.isFinite(parsed)
+                    ? Math.min(2, Math.max(0, parsed))
+                    : defaultOrigVolume;
+            })(),
             voice_volume: Number(value('processVoiceVolume') || 1),
             tts_speed: Number(value('processTtsSpeed') || 1.00),
             voice: value('processVoice'),

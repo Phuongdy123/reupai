@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildProcessPayloadFromSavedPreset,
   clearLastConfig,
   mergeSectionIntoConfig,
   PRESETS_STORAGE_KEY,
@@ -116,4 +117,15 @@ test('active preset preference defaults autoRemember=true and merges sections ac
   assert.equal(merged.processVoice, 'Trúc Ly');
   assert.equal(merged.processLogoMode, 'text');
   assert.equal(merged.processLogoText, '@ReupAI');
+});
+
+test('buildProcessPayloadFromSavedPreset preserves explicit zero original_volume and respects base default when omitted', () => {
+  const zeroPayload = buildProcessPayloadFromSavedPreset({ processOriginalVolume: '0' }, { original_volume: 0.15 });
+  assert.equal(zeroPayload.original_volume, 0);
+
+  const subPayload = buildProcessPayloadFromSavedPreset({}, { original_volume: 1 });
+  assert.equal(subPayload.original_volume, 1);
+
+  const halfPayload = buildProcessPayloadFromSavedPreset({ processOriginalVolume: '0.5' }, { original_volume: 0.15 });
+  assert.equal(halfPayload.original_volume, 0.5);
 });

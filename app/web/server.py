@@ -530,7 +530,7 @@ class ProcessRequest(BaseModel):
     ocr_merge_similar: bool = True
     ocr_similarity_threshold: float = Field(default=0.82, ge=0.5, le=0.99)
     subtitle_style: Literal["minimal", "bold", "cinema", "neon", "box"] = "minimal"
-    original_volume: float = 0.15
+    original_volume: float = Field(default=0.15, ge=0.0, le=2.0)
     voice_volume: float = 1.0
     voice: Optional[str] = None
     tts_speed: float = 1.00
@@ -5750,7 +5750,8 @@ def api_output_rerender(video_id: str, body: RenderEditRequest, request: Request
     if "voice" in body.model_fields_set:
         if snapshot["mode"] != "voiceover":
             previous_config["mode"] = "voiceover"
-            if float(previous_config.get("original_volume") or 1.0) >= 0.9:
+            raw_orig_vol = previous_config.get("original_volume")
+            if (1.0 if raw_orig_vol is None else float(raw_orig_vol)) >= 0.9:
                 previous_config["original_volume"] = 0.15
             previous_config.setdefault("voice_volume", 1.0)
         previous_config["voice"] = (body.voice or "Trúc Ly").strip() or "Trúc Ly"
@@ -5758,7 +5759,8 @@ def api_output_rerender(video_id: str, body: RenderEditRequest, request: Request
     if "tts_speed" in body.model_fields_set:
         if snapshot["mode"] != "voiceover":
             previous_config["mode"] = "voiceover"
-            if float(previous_config.get("original_volume") or 1.0) >= 0.9:
+            raw_orig_vol = previous_config.get("original_volume")
+            if (1.0 if raw_orig_vol is None else float(raw_orig_vol)) >= 0.9:
                 previous_config["original_volume"] = 0.15
             previous_config.setdefault("voice_volume", 1.0)
         speed = float(body.tts_speed or 0)
