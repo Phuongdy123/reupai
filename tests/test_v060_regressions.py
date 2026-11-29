@@ -541,6 +541,31 @@ class V060RegressionTests(unittest.TestCase):
                 with local_engine._transcript_preview_jobs_lock:
                     local_engine._transcript_preview_jobs.pop(task_id, None)
 
+    def test_online_edge_fallback_switches_to_google_online_tts_when_bing_returns_no_audio(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_wav = Path(tmp) / "online_preview.wav"
+
+            def fake_google_mp3(text, out_mp3, lang="vi"):
+                # Generate a tiny valid silent WAV/MP3 via ffmpeg or copy fixture
+                tts.subprocess.run(
+                    ["ffmpeg", "-nostdin", "-y", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "0.2", str(out_mp3)],
+                    check=True,
+                    stdout=tts.subprocess.DEVNULL,
+                    stderr=tts.subprocess.DEVNULL,
+                )
+
+            tts._DEAD_BING_VOICES.clear()
+            try:
+                with patch.object(tts, "_run_edge_coro", side_effect=RuntimeError("NoAudioReceived")), \
+                     patch.object(tts, "_generate_google_online_mp3", side_effect=fake_google_mp3) as g_mock:
+                    tts.generate_edge_fallback("1 2 3, xin chào!", str(out_wav), voice_override="vi-VN-HoaiMyNeural")
+                g_mock.assert_called_once()
+                self.assertTrue(out_wav.is_file())
+                self.assertGreater(out_wav.stat().st_size, 100)
+                self.assertIn("vi-VN-HoaiMyNeural", tts._DEAD_BING_VOICES)
+            finally:
+                tts._DEAD_BING_VOICES.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

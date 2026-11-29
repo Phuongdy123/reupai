@@ -132,44 +132,63 @@ export function stopVoicePreview() {
   }
 }
 
-export async function playVoicePreview(voice, { button = null, text = null, onError = null } = {}) {
+export async function playVoicePreview(voice, { button = null, text = null, speed = 1.0, onError = null } = {}) {
   const previousHtml = button ? button.innerHTML : "";
   stopVoicePreview();
   if (button) {
     button.disabled = true;
     button.textContent = "Đang đọc…";
   }
+  const playbackRate = Math.max(0.5, Math.min(2.0, Number(speed) || 1.0));
   try {
     const chosen = ALL_TTS_VOICES.find((v) => v.value === voice) || ALL_TTS_VOICES[0];
     const spokenText = text || PREVIEW_TEXT_BY_LANG[chosen.lang] || DEFAULT_PREVIEW_TEXT;
     if (chosen.lang === "vi" && spokenText === DEFAULT_PREVIEW_TEXT && chosen?.slug) {
-      const audio = new Audio(`/audio/voice-previews/${chosen.slug}.mp3`);
-      _activePreviewAudio = audio;
-      audio.onended = () => stopVoicePreview();
-      audio.onerror = () => stopVoicePreview();
-      await audio.play();
-      return;
+      try {
+        const staticAudio = new Audio(`/audio/voice-previews/${chosen.slug}.mp3`);
+        staticAudio.playbackRate = playbackRate;
+        _activePreviewAudio = staticAudio;
+        staticAudio.onended = () => stopVoicePreview();
+        staticAudio.onerror = () => stopVoicePreview();
+        await staticAudio.play();
+        return;
+      } catch {
+        // Static MP3 missing or blocked -> fall through seamlessly to Local Engine /api/tts/preview
+        stopVoicePreview();
+      }
     }
     const client = typeof window !== "undefined" ? window.reupEngineClient : null;
     if (!client || typeof client.request !== "function") {
-      throw new Error("Hãy kết nối Local Engine để nghe thử giọng đọc.");
+      throw new Error("Hãy mở Local Engine để nghe thử giọng đọc này.");
     }
     const res = await client.request("/api/tts/preview", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ voice: chosen.value, text: spokenText }),
     });
-    if (!res.ok) throw new Error("Không thể tạo âm thanh nghe thử.");
+    if (!res.ok) {
+      let detail = "";
+      try {
+        const errJson = await res.json();
+        detail = errJson?.detail || "";
+      } catch {}
+      throw new Error(detail || "Không thể tạo âm thanh nghe thử.");
+    }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     _activePreviewUrl = url;
     const audio = new Audio(url);
+    audio.playbackRate = playbackRate;
     _activePreviewAudio = audio;
     audio.onended = () => stopVoicePreview();
     audio.onerror = () => stopVoicePreview();
     await audio.play();
   } catch (err) {
-    onError?.(err?.message || "Chưa phát được âm thanh nghe thử.");
+    const rawMsg = String(err?.message || "");
+    const friendly = /no supported source|not allowed|failed to fetch|networkerror/i.test(rawMsg)
+      ? "Chưa tải được mẫu giọng đọc. Vui lòng thử lại sau giây lát."
+      : (rawMsg || "Chưa phát được âm thanh nghe thử.");
+    onError?.(friendly);
   } finally {
     if (button) {
       button.disabled = false;

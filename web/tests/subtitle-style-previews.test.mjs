@@ -17,12 +17,18 @@ test('subtitle preview exposes all 5 rendered styles and 3 Vietnamese sample lin
   }
 });
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   TARGET_LANGUAGE_OPTIONS,
+  VIETNAMESE_TTS_VOICES,
   defaultVoiceForLanguage,
   isVoiceCompatibleWithLanguage,
   renderVoiceOptionsHtml,
 } from '../src/lib/tts-voices.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 test('subtitle preview falls back safely and scales proportionally with font size', () => {
   const unknown = getSubtitlePreviewData('unknown_style', '', 4);
@@ -46,4 +52,14 @@ test('target language options default to vi and expose English & multi-language 
   assert.equal(isVoiceCompatibleWithLanguage('en-US-GuyNeural', 'en'), true);
   assert.equal(isVoiceCompatibleWithLanguage('Trúc Ly', 'en'), false);
   assert.ok(renderVoiceOptionsHtml('en').includes('en-US-JennyNeural'));
+});
+
+test('every Vietnamese TTS voice slug has a non-empty static preview MP3 in public/audio/voice-previews', () => {
+  const previewDir = path.resolve(__dirname, '../public/audio/voice-previews');
+  for (const voice of VIETNAMESE_TTS_VOICES) {
+    assert.ok(voice.slug, `Missing slug on voice ${voice.value}`);
+    const mp3Path = path.join(previewDir, `${voice.slug}.mp3`);
+    assert.ok(fs.existsSync(mp3Path), `Missing static preview MP3: ${mp3Path}`);
+    assert.ok(fs.statSync(mp3Path).size > 1024, `Empty static preview MP3: ${mp3Path}`);
+  }
 });

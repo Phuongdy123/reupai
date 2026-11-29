@@ -791,6 +791,68 @@ async def _generate_edge_mp3_once(
     )
 
 
+_DEAD_BING_VOICES: dict[str, float] = {}
+_GOOGLE_TTS_LOCAL = threading.local()
+
+
+def _google_tts_lang_for_voice(edge_voice: str) -> str:
+    prefix = str(edge_voice or "vi-VN").split("-", 1)[0].strip().lower()
+    if prefix == "zh":
+        return "zh-CN"
+    return prefix or "vi"
+
+
+def _split_tts_chunks(text: str, max_chars: int = 175) -> list[str]:
+    cleaned = re.sub(r"\s+", " ", str(text or "").strip()) or "."
+    if len(cleaned) <= max_chars:
+        return [cleaned]
+    parts: list[str] = []
+    remaining = cleaned
+    while len(remaining) > max_chars:
+        window = remaining[:max_chars]
+        cut = -1
+        for sep in (". ", "! ", "? ", "; ", ", ", " "):
+            idx = window.rfind(sep)
+            if idx >= max_chars // 3:
+                cut = idx + len(sep)
+                break
+        if cut <= 0:
+            cut = max_chars
+        chunk = remaining[:cut].strip()
+        if chunk:
+            parts.append(chunk)
+        remaining = remaining[cut:].strip()
+    if remaining:
+        parts.append(remaining)
+    return parts or [cleaned[:max_chars]]
+
+
+def _generate_google_online_mp3(text: str, output_path: str, lang: str = "vi") -> None:
+    """Fast keep-alive online TTS failover when Microsoft Bing ReadAloud drops requests."""
+    import requests as _tts_requests
+
+    session = getattr(_GOOGLE_TTS_LOCAL, "session", None)
+    if session is None:
+        session = _tts_requests.Session()
+        session.headers.update({"User-Agent": "Mozilla/5.0"})
+        _GOOGLE_TTS_LOCAL.session = session
+
+    chunks = _split_tts_chunks(text, max_chars=175)
+    mp3_parts: list[bytes] = []
+    for chunk in chunks:
+        resp = session.get(
+            "https://translate.googleapis.com/translate_tts",
+            params={"ie": "UTF-8", "client": "gtx", "tl": lang, "q": chunk},
+            timeout=10,
+        )
+        resp.raise_for_status()
+        if not resp.content or len(resp.content) < 64:
+            raise RuntimeError("Online TTS returned empty audio.")
+        mp3_parts.append(resp.content)
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    Path(output_path).write_bytes(b"".join(mp3_parts))
+
+
 def generate_edge_fallback(
     text,
     output_wav,
@@ -802,24 +864,38 @@ def generate_edge_fallback(
 
     target_key = normalize_voice_name(voice_override) if voice_override else VOICE
     profile = EDGE_VOICE_PROFILES.get(target_key)
-    _, edge_pitch, edge_rate = profile or (EDGE_VOICE, EDGE_PITCH, EDGE_RATE)
+    edge_voice, edge_pitch, edge_rate = profile or (EDGE_VOICE, EDGE_PITCH, EDGE_RATE)
     prosody_af = _edge_local_prosody_filter(edge_pitch, edge_rate)
 
-    with _EDGE_PACE_LOCK:
-        now = time.monotonic()
-        wait = 0.03 - (now - _LAST_EDGE_REQ_AT)
-        if wait > 0:
-            time.sleep(wait)
-        _LAST_EDGE_REQ_AT = time.monotonic()
-
     try:
-        _run_edge_coro(
-            _generate_edge_mp3_once(
-                text,
+        bing_cooldown_until = _DEAD_BING_VOICES.get(edge_voice, 0.0)
+        bing_ok = False
+        if time.monotonic() >= bing_cooldown_until and edge_tts is not None:
+            with _EDGE_PACE_LOCK:
+                now = time.monotonic()
+                wait = 0.03 - (now - _LAST_EDGE_REQ_AT)
+                if wait > 0:
+                    time.sleep(wait)
+                _LAST_EDGE_REQ_AT = time.monotonic()
+            try:
+                _run_edge_coro(
+                    _generate_edge_mp3_once(
+                        text,
+                        temp_mp3,
+                        voice_override=voice_override,
+                    )
+                )
+                bing_ok = os.path.isfile(temp_mp3) and os.path.getsize(temp_mp3) > 64
+            except Exception as bing_err:
+                _DEAD_BING_VOICES[edge_voice] = time.monotonic() + 300.0
+                print(f"[TTS Online] Edge ({edge_voice}) tam nghen ({type(bing_err).__name__}) -> chuyen sang Online TTS du phong sieu toc.")
+
+        if not bing_ok:
+            _generate_google_online_mp3(
+                str(text or ""),
                 temp_mp3,
-                voice_override=voice_override,
+                lang=_google_tts_lang_for_voice(edge_voice),
             )
-        )
 
         ffmpeg_cmd = [
             "ffmpeg",

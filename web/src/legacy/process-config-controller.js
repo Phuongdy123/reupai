@@ -824,18 +824,21 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     applyWizardStepFocus();
     syncWizardUi();
 
-    const bindVoicePreviewButton = (btn) => {
+    const bindVoicePreviewButton = (btn, preferredSelect) => {
         if (!btn) return;
         btn.onclick = () => {
-            const pickedVoice = summaryVoiceSelect?.value || voiceSelect?.value || 'Trúc Ly';
+            const pickedVoice = preferredSelect?.value || voiceSelect?.value || summaryVoiceSelect?.value || 'Trúc Ly';
+            const speedInput = dialog.querySelector('#processTtsSpeed');
+            const pickedSpeed = Number(speedInput?.value) || 1.0;
             playVoicePreview(pickedVoice, {
                 button: btn,
+                speed: pickedSpeed,
                 onError: (msg) => window.alert?.(msg),
             });
         };
     };
-    bindVoicePreviewButton(dialog.querySelector('#processVoicePreviewBtn'));
-    bindVoicePreviewButton(dialog.querySelector('#processSummaryVoicePreviewBtn'));
+    bindVoicePreviewButton(dialog.querySelector('#processVoicePreviewBtn'), voiceSelect);
+    bindVoicePreviewButton(dialog.querySelector('#processSummaryVoicePreviewBtn'), summaryVoiceSelect);
     set('processAspectRatio', defaults.aspect_ratio || '');
     set('processMusicUrl', defaults.music_url || '');
     set('processMusicVolume', defaults.music_volume ?? 0.25);
