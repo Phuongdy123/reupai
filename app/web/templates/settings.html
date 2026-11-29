@@ -1,97 +1,192 @@
 {% extends "base.html" %}
 
 {% block subtitle %}
-Thông tin cấu hình hiện tại của Reup AI
+Quản lý kết nối AI Gemini, YouTube và kiểm tra trạng thái Local Engine
 {% endblock %}
 
 {% block content %}
 
-<div class="settings-grid">
+<div class="settings-grid" id="localSettingsRoot">
 
-    <section
-        class="panel translation-settings"
-        id="translation"
-    >
-
+    <section class="panel settings-card" id="diagnostics">
         <div class="panel-head">
             <div>
-                <h2>Dịch Trung → Việt</h2>
-                <p>Chức năng Vietsub trên từng video sẽ dùng cấu hình này.</p>
+                <h2>AI dịch thuật · Google Gemini</h2>
+                <p>Kết nối tài khoản Google và chọn Google Cloud Project để dịch phụ đề Trung → Việt bằng Gemini.</p>
             </div>
+            <span id="geminiStatusBadge" class="setting-status">Đang kiểm tra…</span>
+        </div>
 
+        <div id="geminiConsentNotice" class="google-consent-prompt">
+            <strong>Chúng tôi cần quyền Google của bạn để tiếp tục</strong>
+            <p>ReupAI kết nối trực tiếp tài khoản Google của bạn trên máy này để gọi Gemini API theo hạn mức cá nhân. Token được lưu cục bộ trên thiết bị của bạn.</p>
+            <small>💡 Mẹo: Nếu Google hiện cảnh báo "Ứng dụng chưa được xác minh", hãy bấm <strong>Nâng cao (Advanced)</strong> → <strong>Đi tới ReupAI (không an toàn)</strong> để cấp quyền.</small>
+        </div>
+
+        <div class="setting-row">
+            <span>Tài khoản Google</span>
+            <strong id="geminiAccountEmail">Chưa kết nối</strong>
+        </div>
+
+        <div class="setting-row">
+            <span>Google Cloud Project</span>
+            <strong id="geminiProjectId">Chưa chọn project</strong>
+        </div>
+
+        <div class="setting-row">
+            <span>Trạng thái dịch thuật</span>
+            <strong id="geminiReadyText">Đang kiểm tra…</strong>
+        </div>
+
+        <div class="settings-actions" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;">
+            <button type="button" class="btn primary" id="btnConnectGemini" onclick="startGeminiOAuth()">Kết nối Google cho Gemini</button>
+            <button type="button" class="btn secondary" id="btnDetectProject" onclick="detectGeminiProject()">Tự động chọn Project</button>
+            <button type="button" class="btn secondary" id="btnDisconnectGemini" onclick="disconnectGeminiOAuth()" style="display:none;">Ngắt kết nối</button>
+        </div>
+        <p id="geminiActionMessage" style="margin-top:10px;font-size:12px;color:var(--ds-text-muted);"></p>
+    </section>
+
+    <section class="panel settings-card">
+        <div class="panel-head">
+            <div>
+                <h2>Kênh YouTube · Đăng video tự động</h2>
+                <p>Kết nối kênh YouTube để tải thành phẩm lên trực tiếp từ ReupAI.</p>
+            </div>
+            <span id="youtubeStatusBadge" class="setting-status">Đang kiểm tra…</span>
+        </div>
+
+        <div class="setting-row">
+            <span>Kênh đã kết nối</span>
+            <strong id="youtubeChannelTitle">Chưa kết nối</strong>
+        </div>
+
+        <div class="settings-actions" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;">
+            <button type="button" class="btn primary" id="btnConnectYoutube" onclick="connectYoutube()">Kết nối kênh YouTube</button>
+            <button type="button" class="btn secondary" id="btnDisconnectYoutube" onclick="disconnectYoutube()" style="display:none;">Ngắt kết nối YouTube</button>
+        </div>
+        <p id="youtubeActionMessage" style="margin-top:10px;font-size:12px;color:var(--ds-text-muted);"></p>
+    </section>
+
+    <section class="panel settings-card">
+        <div class="panel-head">
+            <div>
+                <h2>Bảo mật & Hệ thống</h2>
+                <p>Trạng thái phiên làm việc và môi trường xử lý trên máy.</p>
+            </div>
             <span class="setting-status">Sẵn sàng</span>
         </div>
 
         <div class="setting-row">
-            <span>Ngôn ngữ nguồn</span>
-            <strong>中文 / Trung</strong>
-        </div>
-
-        <div class="setting-row">
-            <span>Ngôn ngữ đích</span>
-            <strong>Tiếng Việt</strong>
-        </div>
-
-        <a class="btn primary translation-action" href="/sources">
-            Mở nguồn video để dịch
-        </a>
-
-    </section>
-
-    <section class="panel">
-
-        <div class="panel-head">
-            <div>
-                <h2>Bảo mật</h2>
-                <p>Trạng thái session đăng nhập.</p>
-            </div>
+            <span>Ngôn ngữ dịch mặc định</span>
+            <strong>中文 / Trung → Tiếng Việt</strong>
         </div>
 
         <div class="setting-row">
             <span>HTTPS-only cookie</span>
-
-            <strong>
-                {% if session_https %}
-                    Bật
-                {% else %}
-                    Tắt (local)
-                {% endif %}
-            </strong>
+            <strong>{% if session_https %}Bật{% else %}Tắt (local){% endif %}</strong>
         </div>
 
         <div class="setting-row">
-            <span>Session</span>
-            <strong>7 ngày</strong>
+            <span>Thời hạn phiên đăng nhập</span>
+            <strong>7 ngày · Argon2</strong>
         </div>
 
-        <div class="setting-row">
-            <span>Password</span>
-            <strong>Argon2</strong>
+        <div class="settings-actions" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;">
+            <a class="btn secondary" href="/sources">Mở Nguồn video</a>
+            <button type="button" class="btn secondary" onclick="refreshLocalDiagnostics()">Làm mới trạng thái</button>
         </div>
-
-    </section>
-
-
-    <section class="panel">
-
-        <div class="panel-head">
-            <div>
-                <h2>Tiếp theo</h2>
-                <p>Những setting sẽ được nối DB ở V12.2.</p>
-            </div>
-        </div>
-
-        <div class="coming-list">
-            <span>Gemini model</span>
-            <span>Whisper model</span>
-            <span>Voice mặc định</span>
-            <span>Volume tiếng gốc</span>
-            <span>Số job tối đa</span>
-            <span>Preset subtitle</span>
-        </div>
-
     </section>
 
 </div>
 
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function refreshLocalDiagnostics() {
+    const client = window.reupEngineClient;
+    if (!client) return;
+    try {
+        const diag = await client.json('/api/diagnostics', { cache: 'no-store' });
+        const oauth = (diag && diag.configuration && diag.configuration.gemini_oauth) || {};
+        const apiKey = Boolean(diag && diag.configuration && diag.configuration.gemini_api_key_configured);
+        const ready = apiKey || Boolean(diag && diag.readiness && diag.readiness.translation) || (oauth.connected && oauth.project_id && !oauth.needs_reauthorization);
+        document.getElementById('geminiAccountEmail').textContent = oauth.google_email || (oauth.connected ? 'Đã kết nối' : 'Chưa kết nối');
+        document.getElementById('geminiProjectId').textContent = oauth.project_id || (apiKey ? 'Dùng Gemini API Key' : 'Chưa chọn project');
+        document.getElementById('geminiReadyText').textContent = ready ? 'Đã sẵn sàng dịch AI' : (oauth.connected ? 'Cần chọn Google Cloud Project' : 'Chưa kết nối Google');
+        const badge = document.getElementById('geminiStatusBadge');
+        badge.textContent = ready ? 'Sẵn sàng' : 'Cần thiết lập';
+        document.getElementById('btnDisconnectGemini').style.display = oauth.connected ? 'inline-flex' : 'none';
+        document.getElementById('btnConnectGemini').textContent = oauth.connected ? 'Kết nối lại Google' : 'Kết nối Google cho Gemini';
+    } catch (e) {
+        document.getElementById('geminiStatusBadge').textContent = 'Chưa nối Engine';
+    }
+    try {
+        const yt = await client.json('/api/youtube/connection', { cache: 'no-store' });
+        const conn = (yt && yt.connection) || yt || {};
+        const connected = Boolean(conn.connected);
+        document.getElementById('youtubeChannelTitle').textContent = connected ? (conn.channel_title || conn.title || 'Đã kết nối') : 'Chưa kết nối';
+        document.getElementById('youtubeStatusBadge').textContent = connected ? 'Đã kết nối' : 'Chưa kết nối';
+        document.getElementById('btnDisconnectYoutube').style.display = connected ? 'inline-flex' : 'none';
+    } catch (e) {
+        document.getElementById('youtubeStatusBadge').textContent = 'Chưa kết nối';
+    }
+}
+async function startGeminiOAuth() {
+    const msg = document.getElementById('geminiActionMessage');
+    msg.textContent = 'Đang mở cửa sổ đăng nhập Google…';
+    try {
+        await window.reupEngineClient.json('/api/gemini/oauth/start', { method: 'POST' });
+        msg.textContent = 'Hãy hoàn tất cấp quyền trên trình duyệt vừa mở, sau đó bấm Làm mới trạng thái.';
+        setTimeout(refreshLocalDiagnostics, 4000);
+    } catch (e) {
+        msg.textContent = e.message || 'Không thể khởi động đăng nhập Google.';
+    }
+}
+async function detectGeminiProject() {
+    const msg = document.getElementById('geminiActionMessage');
+    msg.textContent = 'Đang tự động dò và kích hoạt Google Cloud Project…';
+    try {
+        await window.reupEngineClient.json('/api/gemini/projects/detect', { method: 'POST' });
+        await refreshLocalDiagnostics();
+        msg.textContent = 'Đã cập nhật Google Cloud Project.';
+    } catch (e) {
+        msg.textContent = e.message || 'Chưa tự động chọn được project.';
+    }
+}
+async function disconnectGeminiOAuth() {
+    const msg = document.getElementById('geminiActionMessage');
+    try {
+        await window.reupEngineClient.json('/api/gemini/oauth', { method: 'DELETE' });
+        await refreshLocalDiagnostics();
+        msg.textContent = 'Đã ngắt kết nối Google Gemini.';
+    } catch (e) {
+        msg.textContent = e.message || 'Không thể ngắt kết nối.';
+    }
+}
+async function connectYoutube() {
+    const msg = document.getElementById('youtubeActionMessage');
+    msg.textContent = 'Đang mở cửa sổ kết nối kênh YouTube…';
+    try {
+        await window.reupEngineClient.json('/api/youtube/connect', { method: 'POST' });
+        await refreshLocalDiagnostics();
+        msg.textContent = 'Đã kết nối kênh YouTube.';
+    } catch (e) {
+        msg.textContent = e.message || 'Không thể kết nối YouTube.';
+    }
+}
+async function disconnectYoutube() {
+    const msg = document.getElementById('youtubeActionMessage');
+    try {
+        await window.reupEngineClient.json('/api/youtube/connection', { method: 'DELETE' });
+        await refreshLocalDiagnostics();
+        msg.textContent = 'Đã ngắt kết nối kênh YouTube.';
+    } catch (e) {
+        msg.textContent = e.message || 'Không thể ngắt kết nối YouTube.';
+    }
+}
+window.addEventListener('DOMContentLoaded', () => {
+    setTimeout(refreshLocalDiagnostics, 400);
+});
+</script>
 {% endblock %}

@@ -1042,6 +1042,65 @@ class V060RegressionTests(unittest.TestCase):
             finally:
                 for key, value in saved.items():
                     setattr(renderer, key, value)
+    def test_whisper_hallucination_sanitizer_and_default_original_volume_is_100(self):
+        import core.pipeline as pipeline
+
+        segs = [
+            {"start": 0.17, "end": 3.17, "text": "Xin chào mọi người"},
+            {"start": 30.1, "end": 71.0, "text": "Уп!"},
+            {"start": 168.9, "end": 274.7, "text": "Ай-ай-ай-ай-ай-ай-ай-ай-ай-ай-ай-ай"},
+            {"start": 305.0, "end": 413.0, "text": "Та-та-тюн, та-та-тюн, та-та-тюн, та-та-тюн, та-та-тюн"},
+        ]
+        cleaned, removed = pipeline._sanitize_whisper_hallucinations(segs)
+        self.assertTrue(removed)
+        self.assertEqual([s["text"] for s in cleaned], ["Xin chào mọi người"])
+        self.assertEqual(renderer.ORIGINAL_VOLUME, 1.0)
+        self.assertEqual(renderer._original_volume_gain(None), 1.0)
+
+    def test_floating_tag_and_timed_zone_expr_filters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ass = Path(tmp) / "sub.ass"
+            ass.write_text("[Events]\n", encoding="utf-8")
+            saved = {k: getattr(renderer, k) for k in ("ASS_PATH", "FLOATING_TAG_ENABLED", "FLOATING_TAG_TEXT", "AUTO_BRAND_BLUR_ENABLED", "BLUR_INTERVALS", "OUTPUT_ASPECT_RATIO")}
+            try:
+                renderer.ASS_PATH = str(ass)
+                renderer.AUTO_BRAND_BLUR_ENABLED = False
+                renderer.BLUR_INTERVALS = []
+                renderer.OUTPUT_ASPECT_RATIO = None
+                renderer.FLOATING_TAG_ENABLED = True
+                renderer.FLOATING_TAG_TEXT = "@ReupAI"
+                vf = renderer.build_video_filter({
+                    "video": {"width": 960, "height": 720},
+                    "blur": {"x": 0, "y": 650, "width": 960, "height": 70},
+                    "blur_enabled": True,
+                    "subtitle": {"x": 480, "y": 685},
+                })
+                self.assertIn("with_floating_tag", vf)
+                self.assertIn("sin(", vf)
+                self.assertLess(vf.index("subtitles="), vf.index("with_floating_tag"))
+                parts = []
+                renderer._append_erase_region_ops(
+                    parts, "0:v", erase_mode="delogo", bx=10, by=10, bw=100, bh=40,
+                    video_width=960, video_height=720, blur_radius=20, blur_power=3,
+                    prefix="z", out_label="zout", enable_expr="between(t,1,2)+between(t,5,6)",
+                )
+                self.assertIn("enable='between(t,1,2)+between(t,5,6)'", parts[0])
+            finally:
+                for k, v in saved.items():
+                    setattr(renderer, k, v)
+
+    def test_video_cleaner_consolidates_zones_into_timed_and_static(self):
+        from services import video_cleaner
+
+        obs = [(float(t), [{"x1": 100, "y1": 600, "x2": 800, "y2": 650, "score": 0.9}]) for t in (2, 3, 4)]
+        obs += [(float(t), [{"x1": 20, "y1": 30, "x2": 300, "y2": 80, "score": 0.9}]) for t in range(0, 60, 2)]
+        zones = video_cleaner._consolidate_clean_zones(obs, [], 960, 720, 60.0, 1.0)
+        self.assertGreaterEqual(len(zones), 2)
+        static_zones = [z for z in zones if z["static"]]
+        timed_zones = [z for z in zones if not z["static"]]
+        self.assertTrue(static_zones)
+        self.assertTrue(timed_zones)
+        self.assertIn("between(t,", timed_zones[0]["enable_expr"])
 
 
 if __name__ == "__main__":

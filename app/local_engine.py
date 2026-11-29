@@ -118,7 +118,7 @@ from services.library_api import (
 from services.windows_distribution import distribution_info
 
 
-ENGINE_VERSION = "0.2.65"
+ENGINE_VERSION = "0.2.66"
 ENGINE_CAPABILITIES = {
     "verified_updates": not distribution_info()["managedUpdates"],
     "store_updates": distribution_info()["channel"] == "msix",
@@ -755,9 +755,9 @@ def copyright_check(payload: dict, _: bool = Depends(require_token)):
 
     orig_vol = payload.get("original_volume")
     try:
-        orig_vol_float = float(orig_vol) if orig_vol is not None else (1.0 if mode == "subtitle" else 0.15)
+        orig_vol_float = float(orig_vol) if orig_vol is not None else 1.0
     except (TypeError, ValueError):
-        orig_vol_float = 0.15
+        orig_vol_float = 1.0
 
     return check_video_copyright(
         video_path=video_path,
@@ -1270,6 +1270,21 @@ def preview_tts_voice(payload: dict[str, Any], _: bool = Depends(require_token))
     return Response(content=out_wav.read_bytes(), media_type="audio/wav")
 
 
+@app.post("/api/bgm/preview")
+def preview_bgm_mood(payload: dict[str, Any], _: bool = Depends(require_token)):
+    from services.bgm_library import get_or_generate_bgm_preset
+
+    mood = str(payload.get("mood") or "lofi").strip().lower()
+    if mood not in {"lofi", "epic", "action", "funny"}:
+        raise HTTPException(status_code=400, detail="Mood nhạc nền không hợp lệ.")
+    preview_dir = get_config_dir() / "bgm_previews"
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    wav_path = get_or_generate_bgm_preset(mood, preview_dir)
+    if not wav_path or not wav_path.is_file():
+        raise HTTPException(status_code=500, detail="Không tạo được nhạc nền nghe thử.")
+    return Response(content=wav_path.read_bytes(), media_type="audio/wav")
+
+
 @app.get("/api/library/meta")
 def library_meta(ids: str = "", _: bool = Depends(require_token)):
     return api_meta(local_library_request(), ids=ids)
@@ -1652,6 +1667,133 @@ async def translate_manual_subtitle_lines(body: ManualSubtitleTranslationRequest
         raise
     except Exception as error:
         raise HTTPException(status_code=422, detail=str(error) or "Không dịch được phụ đề.") from error
+
+
+class VideoCleanAllRequest(BaseModel):
+    channel: str = "default"
+    mode: Literal["inpaint", "delogo", "blur"] = "inpaint"
+    scope: Literal["all", "subtitles"] = "all"
+    sample_fps: float = Field(default=1.5, ge=0.5, le=3.0)
+
+
+_clean_video_jobs: dict[str, dict] = {}
+_clean_video_jobs_lock = threading.Lock()
+
+
+@app.post("/api/video/clean-all/{video_id}")
+async def clean_all_video_ai(video_id: str, body: VideoCleanAllRequest, _: str = Depends(require_token)):
+    """Start AI Multi-Region Video Cleaner to erase all subtitles, captions & watermarks across the video."""
+    channel = validate_channel(body.channel)
+    vid = validate_video_id(video_id)
+    source = local_source_for_process(channel, vid)
+    if not source or not Path(source).is_file():
+        raise HTTPException(status_code=404, detail="Hãy bấm 'Tải video để xem trước' trước khi chạy Làm sạch tất cả bằng AI.")
+    job_key = f"{channel}:{vid}"
+    with _clean_video_jobs_lock:
+        existing = _clean_video_jobs.get(job_key)
+        if existing and existing.get("status") == "processing":
+            return existing
+        state = {
+            "job_key": job_key,
+            "video_id": vid,
+            "channel": channel,
+            "status": "processing",
+            "progress": 5,
+            "message": "Đang khởi tạo AI quét toàn bộ vùng phụ đề & watermark…",
+            "zones_count": 0,
+            "detections_count": 0,
+            "updated_at": time.time(),
+        }
+        _clean_video_jobs[job_key] = state
+
+    target_job_dir = job_dir_for(channel, vid)
+    source_path = Path(source)
+
+    def _worker():
+        from services.video_cleaner import clean_video_all_text_ai
+
+        def _on_prog(pct: int, msg: str):
+            with _clean_video_jobs_lock:
+                st = _clean_video_jobs.get(job_key)
+                if st:
+                    st["progress"] = int(pct)
+                    st["message"] = str(msg)
+                    st["updated_at"] = time.time()
+
+        try:
+            res = clean_video_all_text_ai(
+                source_path,
+                target_job_dir,
+                mode=body.mode,
+                scope=body.scope,
+                sample_fps=body.sample_fps,
+                on_progress=_on_prog,
+            )
+            with _clean_video_jobs_lock:
+                st = _clean_video_jobs.get(job_key)
+                if st:
+                    st.update(
+                        status="completed",
+                        cleaned=True,
+                        progress=100,
+                        zones_count=int(res.get("zones_count", 0)),
+                        detections_count=int(res.get("detections_count", 0)),
+                        message=str(res.get("message") or "Đã làm sạch video bằng AI."),
+                        updated_at=time.time(),
+                    )
+        except Exception as err:
+            with _clean_video_jobs_lock:
+                st = _clean_video_jobs.get(job_key)
+                if st:
+                    st.update(
+                        status="error",
+                        error=str(err) or "Không làm sạch được video bằng AI.",
+                        message=str(err) or "Không làm sạch được video bằng AI.",
+                        updated_at=time.time(),
+                    )
+
+    threading.Thread(target=_worker, name=f"reupai-clean-{vid}", daemon=True).start()
+    return state
+
+
+@app.get("/api/video/clean-status/{video_id}")
+async def get_clean_all_video_status(video_id: str, channel: str = "default", _: str = Depends(require_token)):
+    from services.video_cleaner import get_clean_video_status
+
+    ch = validate_channel(channel)
+    vid = validate_video_id(video_id)
+    job_key = f"{ch}:{vid}"
+    with _clean_video_jobs_lock:
+        active = _clean_video_jobs.get(job_key)
+        if active and active.get("status") == "processing":
+            return dict(active)
+    disk_status = get_clean_video_status(job_dir_for(ch, vid))
+    with _clean_video_jobs_lock:
+        active = _clean_video_jobs.get(job_key)
+        if active and active.get("status") == "error" and not disk_status.get("cleaned"):
+            return dict(active)
+    return {
+        "video_id": vid,
+        "channel": ch,
+        "status": "completed" if disk_status.get("cleaned") else "idle",
+        "progress": 100 if disk_status.get("cleaned") else 0,
+        **disk_status,
+    }
+
+
+@app.post("/api/video/restore-raw/{video_id}")
+async def restore_raw_video_endpoint(video_id: str, payload: dict[str, Any] | None = None, _: str = Depends(require_token)):
+    from services.video_cleaner import restore_raw_source_video
+
+    ch = validate_channel((payload or {}).get("channel") or "default")
+    vid = validate_video_id(video_id)
+    source = local_source_for_process(ch, vid)
+    if not source:
+        raise HTTPException(status_code=404, detail="Chưa có video nguồn trên máy.")
+    job_key = f"{ch}:{vid}"
+    with _clean_video_jobs_lock:
+        _clean_video_jobs.pop(job_key, None)
+    return await run_in_threadpool(restore_raw_source_video, Path(source), job_dir_for(ch, vid))
 
 
 @app.get("/library/source/{video_id}")

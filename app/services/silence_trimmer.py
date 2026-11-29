@@ -100,6 +100,16 @@ def trim_video_silence(
     if not keep or kept_total >= total_dur * 0.96 or kept_total < max(2.0, total_dur * 0.2):
         return source_video
 
+    # Cap segment count so inline -filter_complex stays well within OS command-line limits
+    # and avoids deprecated -filter_complex_script removed in FFmpeg 8/9.
+    while len(keep) > 36:
+        best_idx = min(
+            range(len(keep) - 1),
+            key=lambda i: keep[i + 1][0] - keep[i][1],
+        )
+        keep[best_idx] = (keep[best_idx][0], keep[best_idx + 1][1])
+        del keep[best_idx + 1]
+
     filter_parts: list[str] = []
     concat_inputs: list[str] = []
     for idx, (s, e) in enumerate(keep):
@@ -120,29 +130,22 @@ def trim_video_silence(
         else ["-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-pix_fmt", "yuv420p"]
     )
 
-    script_file = output_video.with_suffix(".silence_filter.txt")
-    script_file.write_text(";\n".join(filter_parts), encoding="utf-8")
-    try:
-        subprocess.run(
-            [
-                ffmpeg, "-nostdin", "-y",
-                "-i", str(source_video),
-                "-filter_complex_script", str(script_file),
-                "-map", "[vout]",
-                "-map", "[aout]",
-                *video_codec_args,
-                "-c:a", "aac",
-                "-b:a", "192k",
-                str(output_video),
-            ],
-            check=True,
-            capture_output=True,
-            timeout=600,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    finally:
-        try:
-            script_file.unlink(missing_ok=True)
-        except OSError:
-            pass
+    filter_graph = ";".join(filter_parts)
+    subprocess.run(
+        [
+            ffmpeg, "-nostdin", "-y",
+            "-i", str(source_video),
+            "-filter_complex", filter_graph,
+            "-map", "[vout]",
+            "-map", "[aout]",
+            *video_codec_args,
+            "-c:a", "aac",
+            "-b:a", "192k",
+            str(output_video),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=600,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
     return output_video if output_video.is_file() else source_video

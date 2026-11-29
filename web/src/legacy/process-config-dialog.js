@@ -229,29 +229,6 @@ export function createProcessConfigDialog({ document, uiIcon }) {
 </details>
             <details class="process-disclosure process-more-disclosure"><summary><strong>Tùy chọn nâng cao</strong><span>Nhạc nền, vùng mờ và logo</span></summary>
             <div class="process-advanced-shell">
-            <details class="process-config-advanced" id="processMusicSection">
-                <summary><strong>Nhạc nền</strong><small>Thêm nhạc và điều chỉnh âm lượng</small></summary>
-                <p>Dán link YouTube hoặc TikTok công khai, link audio/video khác, hoặc chọn một tệp trên máy. Nhạc sẽ lặp vừa đủ chiều dài video và được trộn cùng tiếng gốc hoặc Voice.</p>
-                <div class="process-config-grid">
-                    <label>Link nhạc / video có nhạc
-                        <input id="processMusicUrl" type="url" inputmode="url" placeholder="YouTube, TikTok hoặc https://...">
-                    </label>
-                    <label>Hoặc chọn audio/video trên máy
-                        <input id="processMusicFile" type="file" accept="audio/*,video/*">
-                    </label>
-                    <label>Âm lượng nhạc
-                        <div class="music-volume-control">
-                            <input id="processMusicVolume" type="range" min="0" max="2" step="0.01" value="0.25" aria-label="Âm lượng nhạc nền">
-                            <input id="processMusicVolumePercent" type="number" min="0" max="200" step="1" value="25" inputmode="numeric" aria-label="Phần trăm âm lượng nhạc nền">
-                            <span aria-hidden="true">%</span>
-                        </div>
-                        <small>0% tắt nhạc · nhập trực tiếp từ 0–200%.</small>
-                        <output data-for="processMusicVolume">25%</output>
-                    </label>
-                </div>
-                <small id="processMusicHint">Không chọn nhạc: video giữ nguyên âm thanh hiện có. Link TikTok công khai được tách audio tự động.</small>
-            </details>
-
             <details class="process-config-advanced">
                 <summary><strong>Vùng mờ sub</strong><small>Thiết lập vùng mờ cho phụ đề cũ</small></summary>
                 <p>Vùng này dùng để làm mờ phụ đề gốc. Tọa độ tính theo pixel của video.</p>
@@ -433,6 +410,30 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     <small>Tăng tốc tối đa CUDA Whisper/OCR, NVENC/NVDEC &amp; TTS song song.</small>
                 </label>
                 </div>
+                <div class="process-ai-clean-card" id="processAiCleanCard">
+                    <div class="process-section-heading"><strong>Lọc video nhiều sub &amp; vùng mờ</strong><small>Dành cho video có nhiều dải sub, chữ bay, watermark — làm sạch hết bằng AI rồi mới xử lý như bình thường</small></div>
+                    <div class="process-config-grid">
+                        <label>Kiểu làm sạch
+                            <select id="processCleanVideoMode">
+                                <option value="inpaint">Xóa sạch AI (Inpaint — khuyên dùng)</option>
+                                <option value="delogo">Xóa không mờ (Delogo)</option>
+                                <option value="blur">Làm mờ (Boxblur)</option>
+                            </select>
+                        </label>
+                        <label>Phạm vi
+                            <select id="processCleanVideoScope">
+                                <option value="all">Toàn bộ chữ + watermark + logo góc</option>
+                                <option value="subtitles">Chỉ các dải sub / chữ bay (giữ logo góc)</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div class="process-interval-head">
+                        <button type="button" class="btn primary" id="processCleanVideoBtn">${uiIcon('sparkles', 16)} Làm sạch tất cả bằng AI</button>
+                        <button type="button" class="btn secondary" id="processCleanVideoRestoreBtn" hidden>Khôi phục video gốc</button>
+                    </div>
+                    <div class="process-ai-clean-progress" id="processCleanVideoProgress" hidden><span id="processCleanVideoProgressFill"></span></div>
+                    <small id="processCleanVideoStatus" role="status">Bấm “Tải video để xem trước” trước, sau đó bấm nút này để AI quét và xóa mọi vùng chữ trên toàn video.</small>
+                </div>
             </section>
 
             <section class="process-settings-card process-inspector-panel process-subtitles-settings-panel" id="processInspectorSubtitles" data-inspector-panel="subtitles" role="tabpanel" aria-labelledby="processInspectorTabSubtitles" tabindex="0" hidden>
@@ -591,8 +592,8 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                 <div class="process-section-heading"><span class="process-panel-icon" aria-hidden="true">${uiIcon('voice', 18)}</span><strong>Âm thanh &amp; giọng đọc</strong><small>Âm lượng, giọng đọc và tốc độ</small></div>
                 <div class="process-config-grid">
                 <label>Âm lượng audio gốc
-                    <input id="processOriginalVolume" type="range" min="0" max="1" step="0.05" value="0.15">
-                    <output data-for="processOriginalVolume">15%</output>
+                    <input id="processOriginalVolume" type="range" min="0" max="1" step="0.05" value="1">
+                    <output data-for="processOriginalVolume">100%</output>
                 </label>
                 <label>Âm lượng lồng tiếng
                     <input id="processVoiceVolume" type="range" min="0" max="2" step="0.05" value="1">
@@ -609,6 +610,39 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     <button type="button" class="btn secondary" id="processVoicePreviewBtn" style="margin-top:6px;display:inline-flex;align-items:center;gap:6px;">${uiIcon('voice', 14)} Nghe thử</button>
                 </label>
                 </div>
+                <div class="process-subsection-title">Nhạc nền</div>
+                <details class="process-config-advanced" id="processMusicSection" open>
+                    <summary><strong>Nhạc nền đã có / thêm mới</strong><small>Link, tệp trên máy hoặc kho nhạc sạch bản quyền</small></summary>
+                    <p>Dán link YouTube/TikTok công khai, link audio/video khác, chọn tệp trên máy hoặc dùng nhạc Mood có sẵn. Nhạc tự lặp vừa chiều dài video và trộn cùng tiếng gốc/Voice.</p>
+                    <div class="process-config-grid">
+                        <label>Kho nhạc nền Mood sạch bản quyền
+                            <select id="processBgmMood">
+                                <option value="">Không dùng nhạc Mood sẵn</option>
+                                <option value="lofi">Lo-fi Chill (Kể chuyện / Review)</option>
+                                <option value="epic">Hào hùng / Tiên hiệp (Epic)</option>
+                                <option value="action">Kịch tính / Hành động</option>
+                                <option value="funny">Vui tươi / Hài hước</option>
+                            </select>
+                            <button type="button" class="btn secondary" id="processBgmPreviewBtn" style="margin-top:6px;display:inline-flex;align-items:center;gap:6px;">${uiIcon('voice', 14)} Nghe thử nhạc</button>
+                        </label>
+                        <label>Link nhạc / video có nhạc
+                            <input id="processMusicUrl" type="url" inputmode="url" placeholder="YouTube, TikTok hoặc https://...">
+                        </label>
+                        <label>Hoặc chọn audio/video trên máy
+                            <input id="processMusicFile" type="file" accept="audio/*,video/*">
+                        </label>
+                        <label>Âm lượng nhạc
+                            <div class="music-volume-control">
+                                <input id="processMusicVolume" type="range" min="0" max="2" step="0.01" value="0.25" aria-label="Âm lượng nhạc nền">
+                                <input id="processMusicVolumePercent" type="number" min="0" max="200" step="1" value="25" inputmode="numeric" aria-label="Phần trăm âm lượng nhạc nền">
+                                <span aria-hidden="true">%</span>
+                            </div>
+                            <small>0% tắt nhạc · nhập trực tiếp từ 0–200%.</small>
+                            <output data-for="processMusicVolume">25%</output>
+                        </label>
+                    </div>
+                    <small id="processMusicHint">Không chọn nhạc: video giữ nguyên âm thanh hiện có. Link TikTok công khai được tách audio tự động.</small>
+                </details>
             </section>
             </div>
 
@@ -671,14 +705,11 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                 <option value="Hoài My">Hoài My (Nữ)</option>
             </select>
         </label>
-        <label>Kho nhạc nền Mood sạch bản quyền
-            <select id="processBgmMood">
-                <option value="">Không dùng nhạc Mood sẵn</option>
-                <option value="lofi">Lo-fi Chill (Kể chuyện / Review)</option>
-                <option value="epic">Hào hùng / Tiên hiệp (Epic)</option>
-                <option value="action">Kịch tính / Hành động</option>
-                <option value="funny">Vui tươi / Hài hước</option>
-            </select>
+        <div class="process-subsection-title">Tag bay chống Reup</div>
+        <label style="grid-column:1 / -1;">
+            Chữ tag bay bất định toàn video (chữ trắng, mờ nhẹ, dễ nhìn)
+            <input id="processFloatingTagText" type="text" maxlength="80" placeholder="Ví dụ: @TenKenhCuaBan hoặc ReupAI.cloud — để trống = tắt">
+            <small>Tag trôi ngẫu nhiên khắp khung hình theo quỹ đạo khó đoán, khó cắt/che, giúp tránh bị reup.</small>
         </label>
         <div class="process-subsection-title">CTA cuối video &amp; Từ điển Series</div>
         <label class="process-check-option" style="grid-column:1 / -1;">

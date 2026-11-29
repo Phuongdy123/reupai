@@ -166,7 +166,7 @@ OUTPUT_PATH = (
 
 
 
-ORIGINAL_VOLUME = 0.15
+ORIGINAL_VOLUME = 1.0
 
 
 
@@ -333,6 +333,8 @@ BLUR_MODE = "blur"
 OUTRO_CTA_ENABLED = False
 OUTRO_CTA_TEXT = "Đăng ký kênh để xem tập tiếp theo!"
 OUTRO_CTA_START = None
+FLOATING_TAG_ENABLED = False
+FLOATING_TAG_TEXT = None
 
 
 
@@ -6069,7 +6071,7 @@ def _safe_boxblur_filter(width, height, requested_radius, power=3):
     return f"boxblur={luma_radius}:{blur_power}:{chroma_radius}:{blur_power}"
 
 
-def _delogo_expr(bx, by, bw, bh, video_width, video_height, enable_between=None):
+def _delogo_expr(bx, by, bw, bh, video_width, video_height, enable_between=None, enable_expr=None):
     vw, vh = int(video_width), int(video_height)
     # Keep 2px margin off frame edges on tall boxes so border black/compression lines do not streak vertically.
     margin_x = 2 if vw >= 16 and int(bx) <= 1 and int(bw) < vw - 4 else 1
@@ -6081,7 +6083,9 @@ def _delogo_expr(bx, by, bw, bh, video_width, video_height, enable_between=None)
     if dw <= 2 or dh <= 2:
         return None
     expr = f"delogo=x={dx}:y={dy}:w={dw}:h={dh}"
-    if enable_between is not None:
+    if enable_expr:
+        expr += f":enable='{enable_expr}'"
+    elif enable_between is not None:
         start, end = enable_between
         expr += f":enable='between(t,{start},{end})'"
     return expr
@@ -6104,13 +6108,16 @@ def _append_erase_region_ops(
     out_label: str,
     format_first_input: bool = False,
     enable_between: tuple[float, float] | None = None,
+    enable_expr: str | None = None,
 ) -> str:
     """Apply blur, delogo, or clean padded-inpaint removal uniformly for any region."""
     timed_non_permanent = enable_between is not None and not (enable_between[0] <= 0.05 and enable_between[1] >= 86000)
+    custom_enable = str(enable_expr or "").strip()
     if erase_mode == "delogo":
         dl = _delogo_expr(
             bx, by, bw, bh, video_width, video_height,
             enable_between=enable_between if timed_non_permanent else None,
+            enable_expr=custom_enable or None,
         )
         if dl:
             fmt = "format=yuv420p," if format_first_input else ""
@@ -6120,7 +6127,12 @@ def _append_erase_region_ops(
     src_label = f"{prefix}_src"
     crop_label = f"{prefix}_crop"
     patch_label = f"{prefix}_patch"
-    enable_opt = f":enable='between(t,{enable_between[0]},{enable_between[1]})'" if timed_non_permanent else ""
+    if custom_enable:
+        enable_opt = f":enable='{custom_enable}'"
+    elif timed_non_permanent:
+        enable_opt = f":enable='between(t,{enable_between[0]},{enable_between[1]})'"
+    else:
+        enable_opt = ""
 
     if erase_mode == "inpaint":
         pad_l = min(6, bx)
@@ -6232,6 +6244,7 @@ def build_video_filter(
     ass_path_override=None,
     blur_intervals_override=None,
     outro_cta_start_override=_UNSET,
+    seg_time_offset: float = 0.0,
 ):
 
     layout = normalize_region(region)
@@ -6482,6 +6495,35 @@ def build_video_filter(
     )
 
     stage_label = subtitle_label
+
+    # 4b) Floating anti-reup tag: semi-transparent text drifting unpredictably across the whole video.
+    floating_tag_clean = str(FLOATING_TAG_TEXT or "").strip()
+    if floating_tag_clean and (FLOATING_TAG_ENABLED or FLOATING_TAG_TEXT):
+        tag_esc = (
+            floating_tag_clean
+            .replace("\\", "\\\\")
+            .replace(":", "\\:")
+            .replace("'", "\\'")
+            .replace("%", "\\%")
+        )
+        seed_bytes = hashlib.sha256(f"{VIDEO_PATH}:{floating_tag_clean}".encode("utf-8", errors="ignore")).digest()
+        p1 = (seed_bytes[0] / 255.0) * 6.283
+        p2 = (seed_bytes[1] / 255.0) * 6.283
+        p3 = (seed_bytes[2] / 255.0) * 6.283
+        p4 = (seed_bytes[3] / 255.0) * 6.283
+        t_offset = max(0.0, float(seg_time_offset or 0.0))
+        t_expr = f"(t+{t_offset:.3f})" if t_offset > 0.001 else "t"
+        x_expr = f"24+(w-text_w-48)*0.5*(1+0.62*sin(0.47*{t_expr}+{p1:.3f})+0.38*cos(1.13*{t_expr}+{p2:.3f}))"
+        y_expr = f"36+(h-text_h-120)*0.5*(1+0.58*cos(0.37*{t_expr}+{p3:.3f})+0.42*sin(0.89*{t_expr}+{p4:.3f}))"
+        tag_font = max(22, min(42, int(round(min(eff_width, eff_height) * 0.036))))
+        font_arg = _drawtext_font_arg()
+        parts.append(
+            f"[{stage_label}]drawtext={font_arg}text='{tag_esc}':"
+            f"fontsize={tag_font}:fontcolor=white@0.48:"
+            f"borderw=2:bordercolor=black@0.36:shadowx=1:shadowy=1:shadowcolor=black@0.28:"
+            f"x='{x_expr}':y='{y_expr}'[with_floating_tag]"
+        )
+        stage_label = "with_floating_tag"
 
     # Outro CTA renders inside final output dimensions (eff_h).
     if OUTRO_CTA_ENABLED and effective_outro_cta_start is not None:
@@ -7315,6 +7357,8 @@ def _render_checkpoint_signature(region, mode: str, use_voice: bool, use_music: 
         "outro_cta_enabled": bool(OUTRO_CTA_ENABLED),
         "outro_cta_text": str(OUTRO_CTA_TEXT or ""),
         "outro_cta_start": OUTRO_CTA_START,
+        "floating_tag_enabled": bool(FLOATING_TAG_ENABLED),
+        "floating_tag_text": str(FLOATING_TAG_TEXT or ""),
         "auto_brand": bool(AUTO_BRAND_BLUR_ENABLED),
         "logo_mode": LOGO_MODE,
         "logo_shape": LOGO_SHAPE,
@@ -7342,7 +7386,7 @@ def _original_volume_gain(value) -> float:
     try:
         v = float(value)
     except (TypeError, ValueError):
-        return 0.15 * (0.45 + 0.55 * 0.15)
+        return 1.0
     if v <= 0.001:
         return 0.0
     if v >= 1.0:
@@ -7603,6 +7647,7 @@ def _render_segmented_long_video(
             ass_path_override=str(seg_ass),
             blur_intervals_override=shifted_intervals,
             outro_cta_start_override=seg_cta_start,
+            seg_time_offset=seg_start,
         )
 
         cmd = [

@@ -8446,7 +8446,7 @@ function renderBatchBar(
 function resolveSavedBatchProcessConfig(presetName = '', mode = '') {
     const baseDefaults = {
         ...processConfigDefaults(),
-        ...(mode ? { original_volume: mode === 'subtitle' ? 1 : 0.15 } : {}),
+        ...(mode ? { original_volume: 1 } : {}),
     };
     const presets = readPresetsLocal(localStorage);
     if (presetName && presets[presetName]) {

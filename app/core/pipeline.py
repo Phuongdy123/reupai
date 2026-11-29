@@ -2552,7 +2552,7 @@ def render_voiceover(
 
     preview_seconds=None,
 
-    original_volume=0.15,
+    original_volume=1.0,
 
     voice_volume=1.0,
 
@@ -2593,6 +2593,8 @@ def render_voiceover(
     blur_mode="blur",
     outro_cta_enabled=False,
     outro_cta_text=None,
+    floating_tag_enabled=False,
+    floating_tag_text=None,
     original_audio_path=None,
     on_render_progress=None,
 
@@ -2672,6 +2674,8 @@ def render_voiceover(
     renderer.BLUR_MODE = str(blur_mode or "blur").strip().lower() or "blur"
     renderer.OUTRO_CTA_ENABLED = bool(outro_cta_enabled)
     renderer.OUTRO_CTA_TEXT = str(outro_cta_text or "").strip() or "Đăng ký kênh để xem tập tiếp theo!"
+    renderer.FLOATING_TAG_ENABLED = bool(floating_tag_enabled or (floating_tag_text and str(floating_tag_text).strip()))
+    renderer.FLOATING_TAG_TEXT = str(floating_tag_text or "").strip() or None
     if renderer.OUTRO_CTA_ENABLED:
         dur_probe = None
         try:
@@ -2789,6 +2793,8 @@ def render_subtitle_only(
     blur_mode="blur",
     outro_cta_enabled=False,
     outro_cta_text=None,
+    floating_tag_enabled=False,
+    floating_tag_text=None,
     original_volume=1.0,
     original_audio_path=None,
     on_render_progress=None,
@@ -2862,6 +2868,8 @@ def render_subtitle_only(
     renderer.BLUR_MODE = str(blur_mode or "blur").strip().lower() or "blur"
     renderer.OUTRO_CTA_ENABLED = bool(outro_cta_enabled)
     renderer.OUTRO_CTA_TEXT = str(outro_cta_text or "").strip() or "Đăng ký kênh để xem tập tiếp theo!"
+    renderer.FLOATING_TAG_ENABLED = bool(floating_tag_enabled or (floating_tag_text and str(floating_tag_text).strip()))
+    renderer.FLOATING_TAG_TEXT = str(floating_tag_text or "").strip() or None
     if renderer.OUTRO_CTA_ENABLED:
         dur_probe = None
         try:
@@ -3076,6 +3084,8 @@ def rerender_existing_output(
             "blur_mode": str(config.get("blur_mode") or "blur"),
             "outro_cta_enabled": bool(config.get("outro_cta_enabled", False)),
             "outro_cta_text": config.get("outro_cta_text"),
+            "floating_tag_enabled": bool(config.get("floating_tag_enabled", False)),
+            "floating_tag_text": config.get("floating_tag_text"),
             "force": True,
         }
         if mode == "voiceover" and not no_speech:
@@ -3108,52 +3118,48 @@ def rerender_existing_output(
 
 
 
+def _sanitize_whisper_hallucinations(segments: list[dict]) -> tuple[list[dict], bool]:
+    """Strip BGM/sfx Whisper hallucinations (e.g. 40-108s single words or repetitive 'Ай-ай-ай' chants)."""
+    cleaned: list[dict] = []
+    removed = False
+    for seg in segments or []:
+        text = str(seg.get("text") or "").strip()
+        if not text:
+            removed = True
+            continue
+        start = float(seg.get("start") or 0.0)
+        end = float(seg.get("end") or start)
+        dur = max(0.0, end - start)
+        alnum = re.sub(r"[\s\W_]+", "", text, flags=re.UNICODE)
+        if not alnum:
+            removed = True
+            continue
+        if dur > 14.0 and (len(alnum) / dur) < 1.1:
+            removed = True
+            continue
+        if len(alnum) >= 14 and len(set(alnum.lower())) <= 4:
+            removed = True
+            continue
+        tokens = [t for t in re.split(r"[\s,\-\.!\?~]+", text.lower()) if t]
+        if len(tokens) >= 6 and len(set(tokens)) <= 2:
+            removed = True
+            continue
+        cleaned.append(seg)
+    return cleaned, removed
+
+
 def pipeline(
-
-
-
     url: str,
-
-
-
     *,
-
-
-
     channel=None,
-
-
-
     mode="voiceover",
-
-
-
     source_file=None,
-
-
-
     force=False,
-
-
-
     preview_seconds=None,
-
-
-
-    original_volume=0.15,
-
-
-
+    original_volume=1.0,
     voice_volume=1.0,
-
     config=None,
-
-
-
 ):
-
-
-
     url = normalize_video_url(url)
 
     require_command("ffmpeg")
@@ -3164,7 +3170,7 @@ def pipeline(
     # luôn render lại thành phẩm nhưng vẫn tái sử dụng video/subtitle trung gian.
     render_force = bool(force or config)
     preview_seconds = config.get("preview_seconds", preview_seconds)
-    default_original_volume = 1.0 if mode == "subtitle" else float(original_volume)
+    default_original_volume = 1.0 if original_volume is None else float(original_volume)
     raw_original_volume = config.get("original_volume")
     original_volume = float(default_original_volume if raw_original_volume is None else raw_original_volume)
     voice_volume = float(config.get("voice_volume", voice_volume))
@@ -3786,6 +3792,39 @@ def pipeline(
 
         )
         _record_stage_checkpoint(job_dir, "source", {"source_video": rel(source_video)})
+        if bool(config.get("clean_video_ai", False)):
+            try:
+                from services.video_cleaner import clean_video_all_text_ai, get_clean_video_status
+                clean_st = get_clean_video_status(job_dir)
+                if not clean_st.get("cleaned"):
+                    def _on_clean_prog(pct, msg):
+                        write_progress(
+                            job_dir,
+                            stage="download",
+                            percent=min(14, max(10, int(10 + pct * 0.04))),
+                            status="running",
+                            message=msg,
+                            mode=mode,
+                        )
+                    clean_video_all_text_ai(
+                        source_video,
+                        job_dir,
+                        mode=str(config.get("clean_video_mode") or config.get("blur_mode") or "inpaint"),
+                        scope=str(config.get("clean_video_scope") or "all"),
+                        on_progress=_on_clean_prog,
+                    )
+            except Exception as clean_err:
+                print(f"[AI VIDEO CLEANER WARN] {clean_err}")
+
+        raw_backup_video = job_dir / "source_raw.mp4"
+        ocr_source_video = (
+            raw_backup_video
+            if (raw_backup_video.is_file() and raw_backup_video.stat().st_size > 1024)
+            else source_video
+        )
+        if (job_dir / "video_clean_manifest.json").is_file() and not isinstance(config.get("blur_region"), dict) and not config.get("blur_preset"):
+            config = {**config, "disable_main_blur": True}
+
         from services.final_renderer import _probe_media_duration as _probe_video_duration_seconds
         source_duration_seconds = _probe_video_duration_seconds(source_video)
         if source_duration_seconds >= 10800 and not voice_wav.is_file():
@@ -3945,7 +3984,7 @@ def pipeline(
                 from services.subtitle_ocr import extract_subtitle_srt
 
                 extract_subtitle_srt(
-                    source_video,
+                    ocr_source_video,
                     chinese_srt,
                     language=config.get("ocr_language", "auto"),
                     fps=config.get("ocr_fps", 2.0),
@@ -3973,61 +4012,84 @@ def pipeline(
                 vietnamese_srt.write_text("", encoding="utf-8")
 
             # Auto OCR Fallback / Gap-Filler:
-            # Only auto-scan burned-in subtitles when Whisper found NO speech at all
-            # (e.g. BGM-only videos with hardcoded captions) OR when ocr_gap_fill is
-            # explicitly enabled. Scanning 14,000+ frames on normal speech videos just
-            # because of a 3.5s dramatic pause wasted 30-60 minutes of CPU time.
+            # Scan burned-in subtitles when Whisper found NO speech at all, when
+            # Whisper hallucinated long BGM/noise segments (e.g. meme videos with
+            # hardcoded captions and only BGM/SFX), or when ocr_gap_fill is requested.
             ocr_gap_fill_requested = bool(config.get("ocr_gap_fill", False))
-            if config.get("source_subtitle_mode", "auto") != "none" and (no_speech or ocr_gap_fill_requested):
+            if config.get("source_subtitle_mode", "auto") != "none":
                 try:
                     from services import transcriber as _tr_gap
-                    from services.subtitle_ocr import extract_subtitle_srt
                     existing_segs = _tr_gap.read_srt(rel(chinese_srt)) if file_ok(chinese_srt) else []
-                    from services.tts import get_video_duration_ms
-                    vid_ms = get_video_duration_ms(rel(source_video))
-                    vid_sec = (vid_ms / 1000.0) if vid_ms else (existing_segs[-1]["end"] + 5.0 if existing_segs else 0.0)
-                    has_large_gap = no_speech or not existing_segs
-                    if not has_large_gap and existing_segs:
-                        if existing_segs[0]["start"] > 5.0:
-                            has_large_gap = True
-                        elif vid_sec > 0 and (vid_sec - existing_segs[-1]["end"]) > 5.0:
-                            has_large_gap = True
-                        else:
-                            for i in range(1, len(existing_segs)):
-                                if (existing_segs[i]["start"] - existing_segs[i - 1]["end"]) > 5.0:
-                                    has_large_gap = True
-                                    break
-                    if has_large_gap:
-                        gap_ocr_srt = chinese_srt.with_suffix(".gap_ocr.srt")
-                        extract_subtitle_srt(
-                            source_video,
-                            gap_ocr_srt,
-                            language=config.get("ocr_language", "auto"),
-                            fps=max(1.0, float(config.get("ocr_fps", 1.5))),
-                            min_confidence=min(0.38, float(config.get("ocr_min_confidence", 0.45))),
-                            parallelism=int(config.get("ocr_parallelism", 2)),
-                            use_gpu=bool(config.get("ocr_use_gpu", False)),
-                            merge_similar=bool(config.get("ocr_merge_similar", True)),
-                            similarity_threshold=float(config.get("ocr_similarity_threshold", 0.82)),
+                    sanitized_segs, had_hallucinations = _sanitize_whisper_hallucinations(existing_segs)
+                    if had_hallucinations:
+                        print(
+                            f"[WHISPER SANITIZER] Stripped {len(existing_segs) - len(sanitized_segs)} "
+                            f"BGM/noise hallucination segment(s) from {chinese_srt.name}."
                         )
-                        ocr_segs = _tr_gap.read_srt(rel(gap_ocr_srt)) if file_ok(gap_ocr_srt) else []
-                        if ocr_segs:
-                            merged = list(existing_segs)
-                            added_count = 0
-                            for oseg in ocr_segs:
-                                o_mid = (oseg["start"] + oseg["end"]) / 2.0
-                                overlaps = any(
-                                    (es["start"] - 0.3) <= o_mid <= (es["end"] + 0.3)
-                                    for es in existing_segs
-                                )
-                                if not overlaps:
-                                    merged.append(oseg)
-                                    added_count += 1
-                            if added_count > 0:
-                                merged.sort(key=lambda s: (s["start"], s["end"]))
-                                _tr_gap.save_srt(merged, rel(chinese_srt))
-                                no_speech = False
-                                print(f"[OCR GAP-FILLER] Merged {added_count} missed on-screen subtitle line(s) into {chinese_srt.name}.")
+                        existing_segs = sanitized_segs
+                        _tr_gap.save_srt(existing_segs, rel(chinese_srt))
+                        translation_force = True
+                        if not existing_segs:
+                            no_speech = True
+                    from services.tts import get_video_duration_ms
+                    vid_ms = get_video_duration_ms(rel(ocr_source_video))
+                    vid_sec = (vid_ms / 1000.0) if vid_ms else (existing_segs[-1]["end"] + 5.0 if existing_segs else 0.0)
+                    is_real_video = (
+                        vid_sec >= 15.0
+                        and ocr_source_video.is_file()
+                        and ocr_source_video.stat().st_size > 32768
+                    )
+                    sparse_hallucinated = bool(
+                        is_real_video
+                        and had_hallucinations
+                        and (len(existing_segs) / max(1.0, vid_sec / 60.0)) < 3.5
+                    )
+                    if no_speech or ocr_gap_fill_requested or sparse_hallucinated:
+                        from services.subtitle_ocr import extract_subtitle_srt
+                        has_large_gap = no_speech or not existing_segs or sparse_hallucinated
+                        if not has_large_gap and existing_segs:
+                            if existing_segs[0]["start"] > 5.0:
+                                has_large_gap = True
+                            elif vid_sec > 0 and (vid_sec - existing_segs[-1]["end"]) > 5.0:
+                                has_large_gap = True
+                            else:
+                                for i in range(1, len(existing_segs)):
+                                    if (existing_segs[i]["start"] - existing_segs[i - 1]["end"]) > 5.0:
+                                        has_large_gap = True
+                                        break
+                        if has_large_gap:
+                            gap_ocr_srt = chinese_srt.with_suffix(".gap_ocr.srt")
+                            extract_subtitle_srt(
+                                ocr_source_video,
+                                gap_ocr_srt,
+                                language=config.get("ocr_language", "auto"),
+                                fps=max(1.0, float(config.get("ocr_fps", 1.5))),
+                                min_confidence=min(0.38, float(config.get("ocr_min_confidence", 0.45))),
+                                parallelism=int(config.get("ocr_parallelism", 2)),
+                                use_gpu=bool(config.get("ocr_use_gpu", False)),
+                                merge_similar=bool(config.get("ocr_merge_similar", True)),
+                                similarity_threshold=float(config.get("ocr_similarity_threshold", 0.82)),
+                            )
+                            ocr_segs = _tr_gap.read_srt(rel(gap_ocr_srt)) if file_ok(gap_ocr_srt) else []
+                            if ocr_segs:
+                                base_segs = [] if sparse_hallucinated and len(ocr_segs) >= len(existing_segs) else list(existing_segs)
+                                merged = list(base_segs)
+                                added_count = 0
+                                for oseg in ocr_segs:
+                                    o_mid = (oseg["start"] + oseg["end"]) / 2.0
+                                    overlaps = any(
+                                        (es["start"] - 0.3) <= o_mid <= (es["end"] + 0.3)
+                                        for es in base_segs
+                                    )
+                                    if not overlaps:
+                                        merged.append(oseg)
+                                        added_count += 1
+                                if added_count > 0:
+                                    merged.sort(key=lambda s: (s["start"], s["end"]))
+                                    _tr_gap.save_srt(merged, rel(chinese_srt))
+                                    no_speech = False
+                                    translation_force = True
+                                    print(f"[OCR GAP-FILLER] Merged {added_count} missed on-screen subtitle line(s) into {chinese_srt.name}.")
                 except Exception as gap_err:
                     print(f"[OCR GAP-FILLER WARN] {gap_err}")
 
@@ -4558,6 +4620,8 @@ def pipeline(
                 blur_mode=effective_blur_mode,
                 outro_cta_enabled=bool(config.get("outro_cta_enabled", False)),
                 outro_cta_text=config.get("outro_cta_text"),
+                floating_tag_enabled=bool(config.get("floating_tag_enabled", False)),
+                floating_tag_text=config.get("floating_tag_text"),
                 original_audio_path=effective_original_audio_path,
                 on_render_progress=on_render_progress,
 
@@ -4621,6 +4685,8 @@ def pipeline(
                 blur_mode=effective_blur_mode,
                 outro_cta_enabled=bool(config.get("outro_cta_enabled", False)),
                 outro_cta_text=config.get("outro_cta_text"),
+                floating_tag_enabled=bool(config.get("floating_tag_enabled", False)),
+                floating_tag_text=config.get("floating_tag_text"),
                 original_volume=effective_original_volume,
                 original_audio_path=effective_original_audio_path,
                 on_render_progress=on_render_progress,
@@ -4629,7 +4695,12 @@ def pipeline(
 
             )
 
-        if bool(config.get("trim_silence", False)) and output_path.is_file():
+        skip_silence_trim_for_muted_bg = (
+            mode == "voiceover"
+            and effective_original_volume <= 0.001
+            and not effective_music_path
+        )
+        if bool(config.get("trim_silence", False)) and output_path.is_file() and not skip_silence_trim_for_muted_bg:
             try:
                 from services.silence_trimmer import trim_video_silence
                 write_progress(
@@ -5152,11 +5223,11 @@ def parse_args():
 
 
 
-        default=0.15,
+        default=1.0,
 
 
 
-        help="Am luong audio goc o mode voiceover. Mac dinh 0.15",
+        help="Am luong audio goc o mode voiceover/subtitle. Mac dinh 1.0 (100%)",
 
 
 

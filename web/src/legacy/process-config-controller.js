@@ -482,7 +482,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         renderSubtitlePreview();
     };
     bindSubtitleStylePreview();
-    const defaultOrigVolume = mode === 'subtitle' ? 1 : 0.15;
+    const defaultOrigVolume = 1;
     set('processOriginalVolume', defaults.original_volume ?? defaultOrigVolume);
     set('processVoiceVolume', defaults.voice_volume ?? 1);
     set('processTtsSpeed', defaults.tts_speed ?? 1.00);
@@ -846,6 +846,143 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     };
     bindVoicePreviewButton(dialog.querySelector('#processVoicePreviewBtn'), voiceSelect);
     bindVoicePreviewButton(dialog.querySelector('#processSummaryVoicePreviewBtn'), summaryVoiceSelect);
+
+    // Nghe thử nhạc nền Mood trong tab Âm thanh.
+    const bgmPreviewBtn = dialog.querySelector('#processBgmPreviewBtn');
+    if (bgmPreviewBtn) {
+        let bgmAudio = null;
+        bgmPreviewBtn.onclick = async () => {
+            const mood = dialog.querySelector('#processBgmMood')?.value || '';
+            if (!mood) { window.alert?.('Hãy chọn một Mood nhạc nền trước khi nghe thử.'); return; }
+            if (bgmAudio) { bgmAudio.pause(); bgmAudio = null; }
+            const originalLabel = bgmPreviewBtn.textContent;
+            bgmPreviewBtn.disabled = true;
+            bgmPreviewBtn.textContent = 'Đang tạo nhạc…';
+            try {
+                const response = await window.reupEngineClient.request('/api/bgm/preview', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mood }),
+                    signal,
+                });
+                if (!response.ok) throw new Error('Không tạo được nhạc nghe thử.');
+                const url = URL.createObjectURL(await response.blob());
+                bgmAudio = new window.Audio(url);
+                bgmAudio.onended = () => URL.revokeObjectURL(url);
+                await bgmAudio.play();
+            } catch (error) {
+                window.alert?.(error?.message || 'Không phát được nhạc nghe thử.');
+            } finally {
+                bgmPreviewBtn.disabled = false;
+                bgmPreviewBtn.textContent = originalLabel;
+            }
+        };
+        signal.addEventListener('abort', () => { bgmAudio?.pause(); }, { once: true });
+    }
+
+    // Lọc video nhiều sub / vùng mờ: AI làm sạch toàn bộ rồi mới xử lý như bình thường.
+    const cleanBtn = dialog.querySelector('#processCleanVideoBtn');
+    const cleanRestoreBtn = dialog.querySelector('#processCleanVideoRestoreBtn');
+    const cleanStatus = dialog.querySelector('#processCleanVideoStatus');
+    const cleanProgress = dialog.querySelector('#processCleanVideoProgress');
+    const cleanFill = dialog.querySelector('#processCleanVideoProgressFill');
+    if (cleanBtn) {
+        const cleanChannel = () => card.querySelector('.channel')?.value || video.active_channel || 'default';
+        const showCleanState = state => {
+            if (!isCurrent()) return;
+            const status = state?.status || 'idle';
+            const pct = Math.max(0, Math.min(100, Number(state?.progress) || 0));
+            if (cleanProgress) cleanProgress.hidden = status !== 'processing';
+            if (cleanFill) cleanFill.style.width = `${pct}%`;
+            if (cleanStatus) cleanStatus.textContent = state?.message || (status === 'completed' ? 'Video đã được làm sạch bằng AI.' : cleanStatus.textContent);
+            cleanBtn.disabled = status === 'processing';
+            if (cleanRestoreBtn) cleanRestoreBtn.hidden = !(state?.cleaned || state?.has_raw_backup && state?.status === 'completed');
+        };
+        const pollClean = async () => {
+            for (let i = 0; i < 1800 && isCurrent(); i += 1) {
+                let state;
+                try {
+                    state = await requestJson(`/api/video/clean-status/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(cleanChannel())}`);
+                } catch { state = null; }
+                if (state) showCleanState(state);
+                if (state && state.status !== 'processing') return state;
+                await new Promise(resolve => setTimeout(resolve, 1500));
+            }
+            return null;
+        };
+        cleanBtn.onclick = async () => {
+            if (!video.downloaded) {
+                window.alert?.('Hãy bấm “Tải video để xem trước” trước khi làm sạch bằng AI.');
+                return;
+            }
+            cleanBtn.disabled = true;
+            if (cleanStatus) cleanStatus.textContent = 'Đang khởi động AI quét toàn bộ video…';
+            try {
+                const started = await requestJson(`/api/video/clean-all/${encodeURIComponent(video.video_id)}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        channel: cleanChannel(),
+                        mode: dialog.querySelector('#processCleanVideoMode')?.value || 'inpaint',
+                        scope: dialog.querySelector('#processCleanVideoScope')?.value || 'all',
+                    }),
+                });
+                showCleanState(started);
+                const finalState = await pollClean();
+                if (finalState?.status === 'completed') {
+                    // Sub/vùng mờ đã được xóa sạch: không làm mờ chồng lần nữa.
+                    const noSub = dialog.querySelector('#processSourceNoSub');
+                    if (noSub && finalState.zones_count > 0) noSub.checked = true;
+                    const brand = dialog.querySelector('#processAutoBrandBlur');
+                    if (brand && finalState.zones_count > 0) brand.checked = false;
+                    outputSummary.refresh?.();
+                    dialog._scheduleSaveLastConfig?.();
+                    const preview = dialog.querySelector('#processConfigPreview');
+                    if (preview?.src) { const t = preview.currentTime; preview.load(); preview.currentTime = t; }
+                } else if (finalState?.status === 'error') {
+                    window.alert?.(finalState.error || 'AI chưa làm sạch được video.');
+                }
+            } catch (error) {
+                if (cleanStatus) cleanStatus.textContent = error?.message || 'Không làm sạch được video.';
+                window.alert?.(error?.message || 'Không làm sạch được video bằng AI.');
+            } finally {
+                if (isCurrent()) cleanBtn.disabled = false;
+            }
+        };
+        if (cleanRestoreBtn) {
+            cleanRestoreBtn.onclick = async () => {
+                cleanRestoreBtn.disabled = true;
+                try {
+                    await requestJson(`/api/video/restore-raw/${encodeURIComponent(video.video_id)}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ channel: cleanChannel() }),
+                    });
+                    const noSub = dialog.querySelector('#processSourceNoSub');
+                    if (noSub) noSub.checked = false;
+                    if (cleanStatus) cleanStatus.textContent = 'Đã khôi phục video gốc chưa làm sạch.';
+                    cleanRestoreBtn.hidden = true;
+                    outputSummary.refresh?.();
+                } catch (error) {
+                    window.alert?.(error?.message || 'Không khôi phục được video gốc.');
+                } finally {
+                    cleanRestoreBtn.disabled = false;
+                }
+            };
+        }
+        if (video.downloaded) {
+            requestJson(`/api/video/clean-status/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(cleanChannel())}`)
+                .then(state => {
+                    if (!state) return;
+                    if (state.status === 'processing') { showCleanState(state); void pollClean(); }
+                    else if (state.cleaned) {
+                        if (cleanRestoreBtn) cleanRestoreBtn.hidden = false;
+                        if (cleanStatus) cleanStatus.textContent = state.message || 'Video này đã được AI làm sạch trước đó.';
+                    }
+                })
+                .catch(() => {});
+        }
+    }
     set('processAspectRatio', defaults.aspect_ratio || '');
     set('processMusicUrl', defaults.music_url || '');
     set('processMusicVolume', defaults.music_volume ?? 0.25);
@@ -2152,6 +2289,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             if (dialog.querySelector('#processOutroCtaEnabled')) dialog.querySelector('#processOutroCtaEnabled').checked = false;
             set('processSecondaryVoice', 'Nam Minh');
             set('processBgmMood', '');
+            set('processFloatingTagText', '');
             set('processOutroCtaText', '');
             set('processEraseMode', 'blur');
             set('processGlossary', '');
@@ -2214,7 +2352,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             'processBlurWidth', 'processBlurHeight',
             'processSecondarySubX', 'processSecondarySubY', 'processSecondarySubWidth', 'processSecondarySubHeight',
             'processSecondarySubStyle', 'processSecondarySubFontSize', 'processEraseMode', 'processGlossary',
-            'processSecondaryVoice', 'processBgmMood', 'processOutroCtaText',
+            'processSecondaryVoice', 'processBgmMood', 'processOutroCtaText', 'processFloatingTagText',
+            'processCleanVideoMode', 'processCleanVideoScope',
         ];
         return {
             ...Object.fromEntries(fields.map(id => [id, value(id)])),
@@ -3425,6 +3564,10 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             bgm_mood: value('processBgmMood') || null,
             outro_cta_enabled: !!dialog.querySelector('#processOutroCtaEnabled')?.checked,
             outro_cta_text: value('processOutroCtaText')?.trim() || null,
+            floating_tag_enabled: Boolean(value('processFloatingTagText')?.trim()),
+            floating_tag_text: value('processFloatingTagText')?.trim() || null,
+            clean_video_mode: value('processCleanVideoMode') || 'inpaint',
+            clean_video_scope: value('processCleanVideoScope') || 'all',
             blur_mode: value('processEraseMode') || 'blur',
             glossary: value('processGlossary')?.trim() || null,
             source_subtitle_mode: dialog.querySelector('#processSourceNoSub')?.checked ? 'none' : 'auto',
