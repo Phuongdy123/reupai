@@ -415,7 +415,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     <div class="process-config-grid">
                         <label>Kiểu làm sạch
                             <select id="processCleanVideoMode">
-                                <option value="inpaint">Xóa sạch AI (Inpaint — khuyên dùng)</option>
+                                <option value="inpaint">Xóa sạch AI (tái tạo nền)</option>
                                 <option value="delogo">Xóa không mờ (Delogo)</option>
                                 <option value="blur">Làm mờ (Boxblur)</option>
                             </select>

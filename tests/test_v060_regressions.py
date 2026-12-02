@@ -1092,15 +1092,240 @@ class V060RegressionTests(unittest.TestCase):
     def test_video_cleaner_consolidates_zones_into_timed_and_static(self):
         from services import video_cleaner
 
-        obs = [(float(t), [{"x1": 100, "y1": 600, "x2": 800, "y2": 650, "score": 0.9}]) for t in (2, 3, 4)]
-        obs += [(float(t), [{"x1": 20, "y1": 30, "x2": 300, "y2": 80, "score": 0.9}]) for t in range(0, 60, 2)]
-        zones = video_cleaner._consolidate_clean_zones(obs, [], 960, 720, 60.0, 1.0)
-        self.assertGreaterEqual(len(zones), 2)
+        corner = {"x": 20, "y": 30, "width": 160, "height": 32}
+        subtitle = {"x1": 100, "y1": 600, "x2": 800, "y2": 650, "score": 0.9}
+        obs = [(float(t), [subtitle]) for t in (*range(2, 45), *range(48, 59))]
+        zones = video_cleaner._consolidate_clean_zones(obs, [corner], 960, 720, 60.0, 1.0)
         static_zones = [z for z in zones if z["static"]]
         timed_zones = [z for z in zones if not z["static"]]
-        self.assertTrue(static_zones)
-        self.assertTrue(timed_zones)
-        self.assertIn("between(t,", timed_zones[0]["enable_expr"])
+        self.assertEqual(len(static_zones), 1)
+        self.assertEqual(len(timed_zones), 1)
+        self.assertEqual(timed_zones[0]["intervals"], [[1.5, 44.5], [47.5, 58.5]])
+
+    def test_video_cleaner_drops_unconfirmed_and_excess_regions_without_spreading(self):
+        from services.video_cleaner import _consolidate_clean_zones
+
+        left = {"x1": 38, "y1": 100, "x2": 178, "y2": 130, "score": 0.9}
+        nearby = {**left, "x1": 42, "x2": 182}
+        right = {**left, "x1": 222, "x2": 362}
+        large = {**left, "x1": 0, "x2": 640, "y2": 220}
+        one_frame = {**right, "y1": 250, "y2": 280}
+        observations = [(1, [left, large]), (2, [nearby]), (7, [right, one_frame]), (8, [right])]
+        zones = _consolidate_clean_zones(observations, [], 640, 480, 10.0, 1.0)
+        self.assertEqual([(zone["x"], zone["width"], zone["height"]) for zone in zones], [(38, 144, 30), (222, 140, 30)])
+        limited = _consolidate_clean_zones(observations, [], 640, 480, 10.0, 1.0, max_zones=1)
+        self.assertEqual(limited, zones[:1])
+
+    def test_video_cleaner_limits_coverage_from_simultaneous_regions(self):
+        from services.video_cleaner import _consolidate_clean_zones
+
+        boxes = [
+            {"x1": 20, "x2": 620, "y1": y, "y2": y + 44, "score": 0.95}
+            for y in (32, 160, 300)
+        ]
+        zones = _consolidate_clean_zones([(1.0, boxes), (2.0, boxes)], [], 640, 480, 10.0, 1.0)
+        self.assertEqual(len(zones), 2)
+        self.assertLessEqual(sum(z["width"] * z["height"] for z in zones), 640 * 480 * 0.22)
+
+    def test_neural_inpaint_preserves_pixels_outside_mask_and_respects_timing(self):
+        import numpy as np
+        from unittest.mock import Mock
+        from services.video_inpainter import _VideoInpaintFrames
+
+        zone = {"x": 12, "y": 8, "width": 24, "height": 12, "static": False, "intervals": [[1.0, 2.0]]}
+        original = np.full((32, 48, 3), 30, dtype=np.uint8)
+        session = Mock()
+        session.run.return_value = [np.full((1, 3, 32, 48), 180, dtype=np.uint8)]
+        processor = _VideoInpaintFrames(session, [zone], 48, 32)
+
+        preceding_shot = np.full_like(original, 220)
+        self.assertIs(processor.process(preceding_shot, 0.9), preceding_shot)
+        repaired = processor.process(original, 1.0)
+        np.testing.assert_array_equal(repaired[14, 20], [180, 180, 180])
+        outside = np.ones(original.shape[:2], dtype=bool)
+        outside[8:20, 12:36] = False
+        np.testing.assert_array_equal(repaired[outside], original[outside])
+        input_mask = session.run.call_args.args[1]["mask"]
+        self.assertEqual(input_mask[0, 0, 14, 20], 0)
+        self.assertEqual(input_mask[0, 0, 4, 4], 255)
+        np.testing.assert_array_equal(processor.process(original, 1.2), repaired)
+        session.run.assert_called_once()
+        self.assertIs(processor.process(original, 2.0), original)
+
+    def test_background_recovery_rejects_changed_shots_and_covered_donors(self):
+        import numpy as np
+        from services.video_inpainter import _recover_visible_background
+
+        y, x = np.indices((32, 48))
+        donor = np.repeat(((2*x + y) % 140).astype(np.uint8)[:, :, None], 3, axis=2)
+        mask = np.zeros(donor.shape[:2], np.uint8)
+        mask[12:18, 12:30] = 255
+        covered = np.zeros_like(mask)
+        covered[:, 24:] = 255
+        frame = donor.copy()
+        frame[mask != 0] = 250
+        prediction = np.zeros_like(frame)
+        repaired = _recover_visible_background(frame, mask, prediction.copy(), [(donor, covered)])
+        np.testing.assert_array_equal(repaired[14, 16], donor[14, 16])
+        np.testing.assert_array_equal(repaired[14, 26], prediction[14, 26])
+        cut = np.full_like(frame, 244)
+        repaired = _recover_visible_background(cut, mask, prediction.copy(), [(donor, covered)])
+        np.testing.assert_array_equal(repaired, prediction)
+
+    def test_neural_scan_keeps_first_short_caption_and_single_character(self):
+        import cv2
+        import numpy as np
+        from unittest.mock import Mock, patch
+        from services import video_cleaner
+
+        single = dict(x1=40, y1=60, x2=58, y2=82, score=.96)
+        self.assertTrue(video_cleaner._is_compact_text_box(single, 400, 240))
+        frames = [np.zeros((240, 400, 3), np.uint8) for _ in range(2)]
+        cv2.putText(frames[0], "A", (50, 100), cv2.FONT_HERSHEY_SIMPLEX, 2, (255, 255, 255), 4)
+        cap = Mock()
+        cap.read.side_effect = [(True, f) for f in frames] + [(False, None)]
+        cap.get.side_effect = [0, 200]
+        with patch.object(video_cleaner, "_detect_frame_text_boxes", side_effect=[[single], []]):
+            zones, hits = video_cleaner._scan_neural_zones(cap, 400, 240, 1., 5, "all", 1.5, None)
+        self.assertEqual(hits, 1)
+        self.assertEqual(zones[0]["intervals"], [[0., .2]])
+
+    def test_migan_splits_distant_masks_into_bucketed_crops(self):
+        import numpy as np
+        from services import migan
+
+        mask = np.zeros((1080, 1440), dtype=np.uint8)
+        mask[30:70, 40:220] = 255       # top-left watermark
+        mask[940:1000, 320:1120] = 255  # bottom subtitle
+        clusters = migan._split_mask_clusters(mask)
+        self.assertEqual(len(clusters), 2)
+        wx1, wy1, wx2, wy2 = migan._fixed_crop_window(*clusters[0], 1440, 1080)
+        self.assertEqual((wx2 - wx1, wy2 - wy1), (384, 128))
+        sx1, sy1, sx2, sy2 = migan._fixed_crop_window(*clusters[1], 1440, 1080)
+        self.assertEqual((sx2 - sx1, sy2 - sy1), (1280, 192))
+
+    def test_migan_uses_compact_bucket_for_small_text(self):
+        from services.migan import _fixed_crop_window
+
+        x1, y1, x2, y2 = _fixed_crop_window(240, 620, 340, 660, 1280, 720)
+        self.assertEqual((x2 - x1, y2 - y1), (256, 128))
+        self.assertLessEqual(x1, 240)
+        self.assertGreaterEqual(x2, 340)
+        self.assertLessEqual(y1, 620)
+        self.assertGreaterEqual(y2, 660)
+
+    def test_neural_inpaint_reuses_reference_when_next_caption_is_a_subset(self):
+        import numpy as np
+        from unittest.mock import Mock
+        from services.video_inpainter import _VideoInpaintFrames
+
+        zones = [
+            {"x": 12, "y": 8, "width": 24, "height": 12, "static": False, "intervals": [[1.0, 1.5]]},
+            {"x": 16, "y": 10, "width": 16, "height": 8, "static": False, "intervals": [[1.5, 2.0]]},
+        ]
+        frame = np.full((48, 64, 3), 40, np.uint8)
+        session = Mock()
+        session.run.return_value = [np.full((1, 3, 48, 64), 160, dtype=np.uint8)]
+        processor = _VideoInpaintFrames(session, zones, 64, 48)
+
+        processor.process(frame.copy(), 1.0)
+        processor.process(frame.copy(), 1.5)
+        session.run.assert_called_once()
+
+    def test_prefetched_decode_preserves_audio_video_order_and_propagates_errors(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from services.video_inpainter import _iter_prefetched_packets
+
+        class Packet:
+            def __init__(self, kind, dts=0, frames=()):
+                self.stream = SimpleNamespace(type=kind, index=0)
+                self.dts = dts
+                self._frames = frames
+
+            def decode(self):
+                return self._frames
+
+        video_frame = object()
+        audio_packet = Packet("audio")
+        video_packet = Packet("video", frames=(video_frame,))
+        source = Mock()
+        source.demux.return_value = iter((audio_packet, video_packet))
+        items = list(_iter_prefetched_packets(source, object(), ()))
+        self.assertEqual([item.stream.type for item in items], ["audio", "video"])
+        self.assertIs(items[1].decode()[0], video_frame)
+
+        def fail_demux(*_args):
+            raise RuntimeError("decode failed")
+
+        source.demux.side_effect = fail_demux
+        with self.assertRaisesRegex(RuntimeError, "decode failed"):
+            list(_iter_prefetched_packets(source, object(), ()))
+
+    def test_donor_first_bypass_skips_migan_when_same_shot_background_is_clean(self):
+        import numpy as np
+        from unittest.mock import Mock
+        from services.video_inpainter import _VideoInpaintFrames
+
+        y, x = np.indices((128, 192))
+        clean_bg = np.repeat(((3 * x + 2 * y) % 180).astype(np.uint8)[:, :, None], 3, axis=2)
+        captioned = clean_bg.copy()
+        captioned[88:108, 40:152] = 250
+        zone = {"x": 40, "y": 88, "width": 112, "height": 20, "static": False, "intervals": [[1.0, 2.0]]}
+
+        session = Mock()
+        processor = _VideoInpaintFrames(session, [zone], 192, 128)
+        processor.record_clean_donor(clean_bg, 0.8)
+        repaired = processor.process(captioned, 1.0)
+        session.run.assert_not_called()
+        np.testing.assert_array_equal(repaired[96, 80], clean_bg[96, 80])
+
+    def test_fast_neural_scan_skips_frames_via_grab_and_reuses_static_caption_without_ocr(self):
+        import cv2
+        import numpy as np
+        from unittest.mock import Mock, patch
+        from services import video_cleaner
+
+        box = {"x1": 110, "y1": 280, "x2": 310, "y2": 320, "score": 0.96}
+        caption_frame = np.zeros((360, 480, 3), dtype=np.uint8)
+        cv2.putText(caption_frame, "HELLO WORLD", (115, 312), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 3)
+        blank_frame = np.zeros((360, 480, 3), dtype=np.uint8)
+
+        # 30 fps -> step_frames = 9; simulate 36 frames (27 with identical caption, 9 blank)
+        raw_frames = [caption_frame.copy() for _ in range(27)] + [blank_frame.copy() for _ in range(9)]
+        idx = {"pos": -1}
+
+        def fake_grab():
+            if idx["pos"] + 1 >= len(raw_frames):
+                return False
+            idx["pos"] += 1
+            return True
+
+        def fake_retrieve():
+            return True, raw_frames[idx["pos"]]
+
+        def fake_read():
+            if not fake_grab():
+                return False, None
+            return fake_retrieve()
+
+        def fake_get(_prop):
+            return (max(0, idx["pos"]) / 30.0) * 1000.0
+
+        cap = Mock()
+        cap.grab.side_effect = fake_grab
+        cap.retrieve.side_effect = fake_retrieve
+        cap.read.side_effect = fake_read
+        cap.get.side_effect = fake_get
+
+        with patch.object(video_cleaner, "_detect_frame_text_boxes", side_effect=[[box], []]) as ocr_mock:
+            zones, hits = video_cleaner._scan_neural_zones(cap, 480, 360, 1.2, 30.0, "all", 1.5, None)
+        # Sampled frames: 0 (OCR->box), 9 (reused!), 18 (reused!), 27 (stroke gone -> OCR->[])
+        self.assertEqual(ocr_mock.call_count, 2)
+        self.assertEqual(hits, 1)
+        self.assertEqual(len(zones), 1)
+        self.assertEqual(zones[0]["intervals"], [[0.0, 0.9]])
+        self.assertGreater(cap.grab.call_count, 20)
 
 
 if __name__ == "__main__":

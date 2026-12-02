@@ -6109,6 +6109,7 @@ def _append_erase_region_ops(
     format_first_input: bool = False,
     enable_between: tuple[float, float] | None = None,
     enable_expr: str | None = None,
+    patch_input: str | None = None,
 ) -> str:
     """Apply blur, delogo, or clean padded-inpaint removal uniformly for any region."""
     timed_non_permanent = enable_between is not None and not (enable_between[0] <= 0.05 and enable_between[1] >= 86000)
@@ -6124,8 +6125,9 @@ def _append_erase_region_ops(
             parts.append(f"[{current}]{fmt}{dl}[{out_label}]")
             return out_label
 
-    src_label = f"{prefix}_src"
-    crop_label = f"{prefix}_crop"
+    src_label = current if patch_input else f"{prefix}_src"
+    crop_label = patch_input or f"{prefix}_crop"
+    split = [] if patch_input else [f"[{current}]split=2[{src_label}][{crop_label}]"]
     patch_label = f"{prefix}_patch"
     if custom_enable:
         enable_opt = f":enable='{custom_enable}'"
@@ -6148,18 +6150,19 @@ def _append_erase_region_ops(
             sigma_h = 9.0 if bw > bh * 2.5 else 5.5
             sigma_v = 3.0 if bw > bh * 2.5 else 2.5
             parts.extend([
-                f"[{current}]split=2[{src_label}][{crop_label}]",
+                *split,
                 f"[{crop_label}]crop={crop_w}:{crop_h}:{crop_x}:{crop_y},"
-                f"{inner_dl},gblur=sigma={sigma_h:.1f}:sigmaV={sigma_v:.1f},crop={bw}:{bh}:{pad_l}:{pad_t},format=yuv420p[{patch_label}]",
+                f"{inner_dl}{enable_opt},gblur=sigma={sigma_h:.1f}:sigmaV={sigma_v:.1f}{enable_opt},"
+                f"crop={bw}:{bh}:{pad_l}:{pad_t},format=yuv420p[{patch_label}]",
                 f"[{src_label}]format=yuv420p[{src_label}_420]",
                 f"[{src_label}_420][{patch_label}]overlay={bx}:{by}:format=yuv420{enable_opt}[{out_label}]",
             ])
             return out_label
 
     parts.extend([
-        f"[{current}]split=2[{src_label}][{crop_label}]",
+        *split,
         f"[{crop_label}]crop={bw}:{bh}:{bx}:{by},"
-        f"{_safe_boxblur_filter(bw, bh, blur_radius, blur_power)},format=yuv420p[{patch_label}]",
+        f"{_safe_boxblur_filter(bw, bh, blur_radius, blur_power)}{enable_opt},format=yuv420p[{patch_label}]",
         f"[{src_label}]format=yuv420p[{src_label}_420]",
         f"[{src_label}_420][{patch_label}]overlay={bx}:{by}:format=yuv420{enable_opt}[{out_label}]",
     ])

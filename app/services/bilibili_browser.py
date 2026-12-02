@@ -392,9 +392,14 @@ def _download(url: str, destination: Path, referer: str, *, user_agent: str = US
     try:
         for attempt in range(max_attempts):
             offset = partial.stat().st_size if partial.exists() else 0
-            headers = {"User-Agent": user_agent, "Referer": referer}
-            if offset:
-                headers["Range"] = f"bytes={offset}-"
+            # Some Bilibili CDN nodes (notably Tencent-backed mirrors) reject
+            # full-file requests with HTTP 567 unless they carry a byte range.
+            # Send Range from the first request as well as for resume attempts.
+            headers = {
+                "User-Agent": user_agent,
+                "Referer": referer,
+                "Range": f"bytes={offset}-",
+            }
             try:
                 request = Request(url, headers=headers)
                 with urlopen(request, timeout=120) as response:

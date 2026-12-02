@@ -1,18 +1,18 @@
 {
   "release": {
     "format": 1,
-    "version": "0.2.66",
+    "version": "0.2.70",
     "minimumVersion": "0.2.26",
     "platform": "windows-x64",
-    "downloadUrl": "https://github.com/Phuongdy123/reupai/releases/download/v0.2.66/ReupAI-Setup-0.2.66.exe",
-    "sha256": "236403aae114c48d5f8a0a80cb9b089eccc5e26e2bbde9a2329be8bc38957c60",
-    "size": 937868449,
+    "downloadUrl": "https://github.com/Phuongdy123/reupai/releases/download/v0.2.70/ReupAI-Setup-0.2.70.exe",
+    "sha256": "1856f4a9dc68af00af7f753c823438f340959f14e1cbcf63ffb874d2ed526c30",
+    "size": 964564697,
     "notes": [
-      "Thêm AI Làm sạch video theo vùng chữ, phụ đề và watermark, có thể khôi phục video gốc.",
-      "Thêm Tag bay chống Reup trong tab Nâng cao, dùng để chèn tên kênh chuyển động trên video.",
-      "Đưa nhạc nền và nghe thử vào tab Âm thanh. Sửa trộn âm gốc, nhận diện nhầm nhạc thành lời và cắt khoảng lặng."
+      "Tăng tốc làm sạch nền bằng cache MI-GAN xuyên các câu phụ đề cùng vùng.",
+      "Thêm crop nhỏ 256×128 và 384×192 cho chữ nhỏ.",
+      "Chồng lấp giải mã video với xử lý và mã hóa qua hàng đợi giới hạn."
     ],
-    "publishedAt": "2026-11-29T15:28:01+00:00"
+    "publishedAt": "2026-12-02T16:50:38+00:00"
   },
-  "signature": "8Fr8S6hMbbdtfvv1z+JgAIud5hjk03CF68RZfUtO0nhOvdMCkuMnjxWSbhuRd8I/ua8Xvc+Hk09sVkLjQkbsDA=="
+  "signature": "oww2koJEDaqGG6op5IxnAvNcV6sJW73L86P0bWwTCOSWI2UvYKseDwOb70MVhZcVsgNDlQ8ASggFpxmuzCJBAg=="
 }

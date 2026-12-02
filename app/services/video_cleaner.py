@@ -7,10 +7,14 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Callable
 
 import cv2
 import numpy as np
+
+
+CLEAN_PLAN_VERSION = 4
 
 
 def _find_binary(name: str) -> str:
@@ -62,14 +66,38 @@ def restore_raw_source_video(video_path: Path, job_dir: Path) -> dict:
     }
 
 
-def _detect_frame_text_boxes(frame: np.ndarray, width: int, height: int, *, min_score: float = 0.44) -> list[dict]:
+def _is_compact_text_box(box: dict, width: int, height: int) -> bool:
+    bw = box["x2"] - box["x1"]
+    bh = box["y2"] - box["y1"]
+    return (
+        12 <= bw <= width * 0.94
+        and 8 <= bh <= height * 0.12
+        and (bw >= bh * 1.35 or (box.get("score", 0) >= .88 and bw >= bh * .75))
+        and bw * bh <= width * height * 0.09
+    )
+
+
+def _union_box(left: dict, right: dict) -> dict:
+    return {
+        "x1": min(left["x1"], right["x1"]),
+        "y1": min(left["y1"], right["y1"]),
+        "x2": max(left["x2"], right["x2"]),
+        "y2": max(left["y2"], right["y2"]),
+    }
+
+
+def _box_area(box: dict) -> int:
+    return (box["x2"] - box["x1"]) * (box["y2"] - box["y1"])
+
+
+def _detect_frame_text_boxes(frame: np.ndarray, width: int, height: int, *, min_score: float = 0.58) -> list[dict]:
     """Detect all text boxes on a full video frame using PaddleOCR mobile detector."""
     from services.subtitle_detector import get_detector, parse_result, resize_for_ocr
 
-    resized, scale = resize_for_ocr(frame, 768)
+    resized, scale = resize_for_ocr(frame, 640)
     raw_boxes: list[dict] = []
-    pad_x = max(8, int(round(width * 0.015)))
-    pad_y = max(6, int(round(height * 0.014)))
+    pad_x = max(4, int(round(width * 0.010)))
+    pad_y = max(4, int(round(height * 0.010)))
 
     for result in get_detector().predict(resized):
         polygons, scores = parse_result(result)
@@ -84,30 +112,27 @@ def _detect_frame_text_boxes(frame: np.ndarray, width: int, height: int, *, min_
             bh = float(bottom - top)
             if bw < max(12.0, width * 0.015) or bh < max(8.0, height * 0.012):
                 continue
-            if bh > height * 0.28 or (bw * bh) > (width * height * 0.32):
-                continue
             x1 = max(0, int(math.floor(left - pad_x)))
             y1 = max(0, int(math.floor(top - pad_y)))
             x2 = min(width, int(math.ceil(right + pad_x)))
             y2 = min(height, int(math.ceil(bottom + pad_y)))
-            if x2 - x1 >= 12 and y2 - y1 >= 8:
-                raw_boxes.append({"x1": x1, "y1": y1, "x2": x2, "y2": y2, "score": score})
+            box = {"x1": x1, "y1": y1, "x2": x2, "y2": y2, "score": score}
+            if _is_compact_text_box(box, width, height):
+                raw_boxes.append(box)
 
     # Merge same-row horizontally adjacent or overlapping boxes on the same frame
     raw_boxes.sort(key=lambda b: (b["y1"], b["x1"]))
     merged: list[dict] = []
-    max_h_gap = max(24, int(round(width * 0.08)))
+    max_h_gap = max(6, int(round(width * 0.02)))
     for box in raw_boxes:
         placed = False
         for cur in merged:
             v_overlap = min(box["y2"], cur["y2"]) - max(box["y1"], cur["y1"])
             min_h = max(1, min(box["y2"] - box["y1"], cur["y2"] - cur["y1"]))
             h_gap = max(0, max(box["x1"], cur["x1"]) - min(box["x2"], cur["x2"]))
-            if v_overlap >= min_h * 0.35 and h_gap <= max_h_gap:
-                cur["x1"] = min(cur["x1"], box["x1"])
-                cur["y1"] = min(cur["y1"], box["y1"])
-                cur["x2"] = max(cur["x2"], box["x2"])
-                cur["y2"] = max(cur["y2"], box["y2"])
+            combined = _union_box(cur, box)
+            if v_overlap >= min_h * 0.65 and h_gap <= max_h_gap and _is_compact_text_box(combined, width, height):
+                cur.update(combined)
                 cur["score"] = max(cur["score"], box["score"])
                 placed = True
                 break
@@ -128,6 +153,43 @@ def _is_corner_badge(box: dict, width: int, height: int) -> bool:
     return (in_top or in_bot) and (in_left or in_right)
 
 
+def _same_text_position(box: dict, anchor: dict) -> float:
+    """Compare to the first observation so a chain of nearby boxes cannot drift."""
+    bw, bh = box["x2"] - box["x1"], box["y2"] - box["y1"]
+    aw, ah = anchor["x2"] - anchor["x1"], anchor["y2"] - anchor["y1"]
+    x_overlap = min(box["x2"], anchor["x2"]) - max(box["x1"], anchor["x1"])
+    y_overlap = min(box["y2"], anchor["y2"]) - max(box["y1"], anchor["y1"])
+    if x_overlap < 0.72 * max(bw, aw) or y_overlap < 0.62 * max(bh, ah):
+        return 0.0
+    intersection = x_overlap * y_overlap
+    return intersection / (bw * bh + aw * ah - intersection)
+
+
+def _covered_by_watermark(box: dict, watermark: dict) -> bool:
+    # A watermark can be detected as separate words or rows in the full frame.
+    return (
+        box["x1"] >= watermark["x1"] - 2
+        and box["y1"] >= watermark["y1"] - 2
+        and box["x2"] <= watermark["x2"] + 2
+        and box["y2"] <= watermark["y2"] + 2
+    )
+
+
+def _observed_intervals(times: list[float], duration: float, step_sec: float) -> list[list[float]]:
+    """Keep only runs with evidence in successive samples and leave gaps intact."""
+    runs: list[list[float]] = []
+    for timestamp in times:
+        if runs and timestamp - runs[-1][-1] <= step_sec * 1.05:
+            runs[-1].append(timestamp)
+        else:
+            runs.append([timestamp])
+    return [
+        [round(max(0.0, run[0] - step_sec / 2), 3), round(min(duration, run[-1] + step_sec / 2), 3)]
+        for run in runs
+        if len(run) >= 2
+    ]
+
+
 def _consolidate_clean_zones(
     frame_observations: list[tuple[float, list[dict]]],
     static_watermarks: list[dict],
@@ -135,159 +197,230 @@ def _consolidate_clean_zones(
     height: int,
     duration: float,
     step_sec: float,
-    max_zones: int = 10,
+    max_zones: int = 40,
 ) -> list[dict]:
     """Consolidate per-frame text boxes into compact spatial zones with merged time intervals."""
-    zones: list[dict] = []
+    static_zones: list[dict] = []
 
     for wm in static_watermarks:
         wx = max(0, int(wm.get("x", 0)) - 4)
         wy = max(0, int(wm.get("y", 0)) - 4)
         ww = min(width - wx, int(wm.get("width", 0)) + 8)
         wh = min(height - wy, int(wm.get("height", 0)) + 8)
-        if ww >= 12 and wh >= 8:
-            zones.append({
-                "x1": wx,
-                "y1": wy,
-                "x2": wx + ww,
-                "y2": wy + wh,
-                "times": [],
-                "static": True,
-            })
+        box = {"x1": wx, "y1": wy, "x2": wx + ww, "y2": wy + wh}
+        if _is_compact_text_box(box, width, height) and _is_corner_badge(box, width, height):
+            static_zones.append(box)
 
-    time_pad = max(0.30, step_sec * 0.65)
+    tracks: list[dict] = []
     for ts, boxes in frame_observations:
-        for box in boxes:
-            bx1, by1, bx2, by2 = box["x1"], box["y1"], box["x2"], box["y2"]
-            # Check if covered by an existing static zone
-            covered_static = False
-            for z in zones:
-                if z["static"]:
-                    if bx1 >= z["x1"] - 8 and by1 >= z["y1"] - 8 and bx2 <= z["x2"] + 8 and by2 <= z["y2"] + 8:
-                        covered_static = True
-                        break
-            if covered_static:
+        for box in sorted(boxes, key=lambda item: item["score"], reverse=True):
+            if not _is_compact_text_box(box, width, height):
                 continue
-
-            best_zone = None
-            best_score = -1.0
-            bh = max(1, by2 - by1)
-            by_center = (by1 + by2) / 2.0
-            for z in zones:
-                if z["static"]:
+            if any(_covered_by_watermark(box, corner) for corner in static_zones):
+                continue
+            matched = None
+            best_overlap = 0.46
+            for track in tracks:
+                if track["times"][-1] == ts:
                     continue
-                zh = max(1, z["y2"] - z["y1"])
-                zy_center = (z["y1"] + z["y2"]) / 2.0
-                v_overlap = min(by2, z["y2"]) - max(by1, z["y1"])
-                h_overlap = min(bx2, z["x2"]) - max(bx1, z["x1"])
-                # Same vertical band & overlapping or nearby horizontally
-                if (v_overlap >= min(bh, zh) * 0.30 or abs(by_center - zy_center) <= max(24, height * 0.045)) and h_overlap >= -width * 0.15:
-                    new_y1 = min(z["y1"], by1)
-                    new_y2 = max(z["y2"], by2)
-                    if (new_y2 - new_y1) <= height * 0.24:
-                        score = v_overlap + max(0, h_overlap) * 0.25
-                        if score > best_score:
-                            best_score = score
-                            best_zone = z
+                anchor = track["anchor"]
+                overlap = _same_text_position(box, anchor)
+                if overlap <= best_overlap:
+                    continue
+                bounds = _union_box(track["box"], box)
+                if (
+                    _is_compact_text_box(bounds, width, height)
+                    and bounds["x2"] - bounds["x1"] <= 1.28 * (anchor["x2"] - anchor["x1"])
+                    and bounds["y2"] - bounds["y1"] <= 1.30 * (anchor["y2"] - anchor["y1"])
+                ):
+                    matched = track
+                    best_overlap = overlap
 
-            if best_zone is not None:
-                best_zone["x1"] = min(best_zone["x1"], bx1)
-                best_zone["y1"] = min(best_zone["y1"], by1)
-                best_zone["x2"] = max(best_zone["x2"], bx2)
-                best_zone["y2"] = max(best_zone["y2"], by2)
-                best_zone["times"].append(ts)
+            if matched is not None:
+                matched["box"] = _union_box(matched["box"], box)
+                matched["times"].append(ts)
             else:
-                zones.append({
-                    "x1": bx1,
-                    "y1": by1,
-                    "x2": bx2,
-                    "y2": by2,
-                    "times": [ts],
-                    "static": False,
-                })
+                tracks.append({"anchor": box, "box": box, "times": [ts]})
 
-    # If dynamic zones exceed max_zones, merge closest vertical neighbors
-    dynamic_zones = [z for z in zones if not z["static"]]
-    static_zones = [z for z in zones if z["static"]]
-    while len(static_zones) + len(dynamic_zones) > max_zones and len(dynamic_zones) >= 2:
-        dynamic_zones.sort(key=lambda z: (z["y1"] + z["y2"]) / 2.0)
-        best_idx = min(
-            range(len(dynamic_zones) - 1),
-            key=lambda i: max(dynamic_zones[i + 1]["y2"], dynamic_zones[i]["y2"]) - min(dynamic_zones[i + 1]["y1"], dynamic_zones[i]["y1"]),
-        )
-        a = dynamic_zones[best_idx]
-        b = dynamic_zones[best_idx + 1]
-        a["x1"] = min(a["x1"], b["x1"])
-        a["y1"] = min(a["y1"], b["y1"])
-        a["x2"] = max(a["x2"], b["x2"])
-        a["y2"] = max(a["y2"], b["y2"])
-        a["times"].extend(b["times"])
-        del dynamic_zones[best_idx + 1]
+    timed_zones = []
+    for track in tracks:
+        intervals = _observed_intervals(track["times"], duration, step_sec)
+        if intervals:
+            supported_duration = sum(end - start for start, end in intervals)
+            timed_zones.append((supported_duration, track))
+    timed_zones.sort(key=lambda item: item[0], reverse=True)
+
+    # Bound the combined area too: even individually small text hits should not
+    # cover most of a shot when OCR finds lots of unrelated details.
+    available_area = width * height * 0.22
+    selected: list[tuple[dict, list[list[float]]]] = []
+    for box in static_zones[:max_zones]:
+        area = _box_area(box)
+        if area <= available_area:
+            selected.append((box, []))
+            available_area -= area
+
+    area_by_sample: dict[float, int] = {}
+    for _, track in timed_zones:
+        if len(selected) >= max_zones:
+            break
+        box = track["box"]
+        area = _box_area(box)
+        times = [t for t in track["times"] if area_by_sample.get(t, 0) + area <= available_area]
+        intervals = _observed_intervals(times, duration, step_sec)
+        if not intervals:
+            continue
+        for timestamp in times:
+            if any(start <= timestamp < end for start, end in intervals):
+                area_by_sample[timestamp] = area_by_sample.get(timestamp, 0) + area
+        selected.append((box, intervals))
 
     final_zones: list[dict] = []
-    merge_gap = max(1.35, step_sec * 1.85)
-    for z in static_zones + dynamic_zones:
+    for z, intervals in selected:
         x = max(0, int(z["x1"]) & ~1)
         y = max(0, int(z["y1"]) & ~1)
         w = max(4, min(width - x, (int(z["x2"] - x) + 1) & ~1))
         h = max(4, min(height - y, (int(z["y2"] - y) + 1) & ~1))
-        if z["static"]:
-            final_zones.append({
-                "x": x,
-                "y": y,
-                "width": w,
-                "height": h,
-                "static": True,
-                "intervals": [],
-                "enable_expr": None,
-            })
-            continue
-
-        times = sorted(set(float(t) for t in z["times"]))
-        if not times:
-            continue
-        intervals: list[list[float]] = []
-        for t in times:
-            s = max(0.0, round(t - time_pad, 2))
-            e = min(max(duration, t + time_pad), round(t + time_pad, 2))
-            if intervals and s - intervals[-1][1] <= merge_gap:
-                intervals[-1][1] = max(intervals[-1][1], e)
-            else:
-                intervals.append([s, e])
-
-        covered_dur = sum(e - s for s, e in intervals)
-        if duration > 0 and covered_dur >= duration * 0.52:
-            final_zones.append({
-                "x": x,
-                "y": y,
-                "width": w,
-                "height": h,
-                "static": True,
-                "intervals": [],
-                "enable_expr": None,
-            })
-            continue
-
-        while len(intervals) > 24:
-            idx = min(
-                range(len(intervals) - 1),
-                key=lambda i: intervals[i + 1][0] - intervals[i][1],
-            )
-            intervals[idx][1] = intervals[idx + 1][1]
-            del intervals[idx + 1]
-
-        enable_expr = "+".join(f"between(t,{s:.2f},{e:.2f})" for s, e in intervals)
         final_zones.append({
             "x": x,
             "y": y,
             "width": w,
             "height": h,
-            "static": False,
-            "intervals": [[round(s, 2), round(e, 2)] for s, e in intervals],
-            "enable_expr": enable_expr,
+            "static": not intervals,
+            "intervals": intervals,
+            "enable_expr": "+".join(f"between(t,{s:.3f},{e:.3f})" for s, e in intervals) or None,
         })
 
     return final_zones
+
+
+def _scan_neural_zones(cap, width, height, duration, fps, scope, sample_fps, on_progress):
+    """Locate overlay changes quickly using C++ frame skipping and text-band stroke gating."""
+    zones = []
+    previous = []
+    signature = None
+    last_scan = -1.0
+    first_pts = None
+    frame_number = 0
+    detections = 0
+    report = -1
+    eff_fps = max(0.5, float(sample_fps or 1.5))
+    # Decode at ~3.5 fps instead of all 30-60 fps; keep step=1 on low-fps streams / synthetic unit tests.
+    step_frames = max(1, int(round(fps / 3.5))) if fps > 6.0 else 1
+    lead_in = ((step_frames - 1) / max(1.0, float(fps))) if step_frames > 1 else 0.0
+    min_ocr_gap = 0.0 if (duration <= 2.5 and fps <= 6.0) else max(0.32, 0.50 / eff_fps)
+    max_idle_gap = max(1.10, 1.50 / eff_fps)
+    jitter_tol = max(8, int(round(min(width, height) * 0.015)))
+
+    scale = min(1.0, 320.0 / max(width, height))
+    size = (max(1, round(width * scale)), max(1, round(height * scale)))
+    neighborhood = np.ones((5, 5), np.uint8)
+    first_read = True
+
+    while True:
+        if not first_read and step_frames > 1:
+            grabbed_ok = True
+            for _ in range(step_frames - 1):
+                if not cap.grab():
+                    grabbed_ok = False
+                    break
+                frame_number += 1
+            if not grabbed_ok:
+                break
+        first_read = False
+
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            break
+        pts = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+        if first_pts is None:
+            first_pts = pts
+        ts = pts - first_pts if pts > first_pts else frame_number / max(1.0, float(fps))
+        frame_number += 1
+
+        small = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        dark = cv2.erode(gray, neighborhood)
+        strokes = ((gray >= 150) & (dark < 76) & (cv2.subtract(gray, dark) > 88)).astype(np.uint8) * 255
+
+        if signature is not None and (ts - last_scan) < max_idle_gap:
+            change = cv2.absdiff(signature, strokes)
+            # Check if strokes inside active boxes changed (text disappeared or switched line)
+            prev_changed = False
+            for z in previous:
+                sx1 = max(0, int(z["x"] * scale))
+                sy1 = max(0, int(z["y"] * scale))
+                sx2 = min(size[0], max(sx1 + 1, int(math.ceil((z["x"] + z["width"]) * scale))))
+                sy2 = min(size[1], max(sy1 + 1, int(math.ceil((z["y"] + z["height"]) * scale))))
+                if float(change[sy1:sy2, sx1:sx2].mean()) > 6.0:
+                    prev_changed = True
+                    break
+            # Measure newly appearing horizontal text-row strokes (or disappearing strokes while a zone is active)
+            relevant = change if previous else cv2.subtract(strokes, signature)
+            band_score = float(cv2.boxFilter(relevant, -1, (22, 8) if previous else (28, 6)).max())
+            if (ts - last_scan) < min_ocr_gap:
+                if not prev_changed and band_score < (60.0 if previous else 92.0):
+                    continue
+            elif not prev_changed and band_score < (52.0 if previous else 76.0):
+                continue
+
+        last_scan, signature = ts, strokes
+        boxes = _detect_frame_text_boxes(frame, width, height)
+        detections += len(boxes)
+        current = []
+        area = 0
+        for box in sorted(boxes, key=lambda b: b["score"], reverse=True):
+            if scope == "subtitles" and _is_corner_badge(box, width, height):
+                continue
+            if area + _box_area(box) > width * height * 0.22:
+                continue
+            area += _box_area(box)
+            x, y = box["x1"], box["y1"]
+            w, h = box["x2"] - x, box["y2"] - y
+            # Match active zone with OCR jitter tolerance, or reopen a zone that blinked < 0.45s ago.
+            reuse = next(
+                (
+                    z for z in previous
+                    if max(abs(z["x"] - x), abs(z["y"] - y), abs(z["width"] - w), abs(z["height"] - h)) <= jitter_tol
+                ),
+                None,
+            )
+            if reuse is not None:
+                nx1 = min(reuse["x"], x)
+                ny1 = min(reuse["y"], y)
+                nx2 = max(reuse["x"] + reuse["width"], x + w)
+                ny2 = max(reuse["y"] + reuse["height"], y + h)
+                reuse["x"], reuse["y"] = nx1, ny1
+                reuse["width"], reuse["height"] = nx2 - nx1, ny2 - ny1
+            else:
+                reopen = next(
+                    (
+                        z for z in reversed(zones)
+                        if z not in previous
+                        and z["intervals"]
+                        and 0.0 <= (ts - z["intervals"][-1][1]) <= 0.45
+                        and max(abs(z["x"] - x), abs(z["y"] - y), abs(z["width"] - w), abs(z["height"] - h)) <= jitter_tol
+                    ),
+                    None,
+                )
+                if reopen is not None:
+                    reopen["intervals"][-1][1] = duration
+                    reuse = reopen
+                else:
+                    start_ts = max(0.0, ts - lead_in) if ts > 0.0 else 0.0
+                    reuse = dict(x=x, y=y, width=w, height=h, static=False, intervals=[[start_ts, duration]])
+                    zones.append(reuse)
+            if reuse not in current:
+                current.append(reuse)
+        for z in previous:
+            if z not in current:
+                z["intervals"][-1][1] = ts
+        previous = current
+        percent = min(60, 8 + int(52 * ts / max(0.1, duration)))
+        if on_progress and percent != report:
+            on_progress(percent, f"Đang quét nhanh vùng chữ · {ts:.0f}/{duration:.0f} giây")
+            report = percent
+    return zones, detections
 
 
 def clean_video_all_text_ai(
@@ -341,7 +474,12 @@ def clean_video_all_text_ai(
 
         frame_observations: list[tuple[float, list[dict]]] = []
         total_detections = 0
-        for idx in range(total_samples):
+        neural_zones = None
+        if erase_mode == "inpaint":
+            neural_zones, total_detections = _scan_neural_zones(
+                cap, width, height, duration, fps, clean_scope, eff_fps, on_progress,
+            )
+        for idx in range(total_samples if neural_zones is None else 0):
             ts = min(duration - 0.05, max(0.0, (idx + 0.5) * step_sec))
             cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
             ok, frame = cap.read()
@@ -367,20 +505,53 @@ def clean_video_all_text_ai(
         except Exception:
             static_watermarks = []
 
-    zones = _consolidate_clean_zones(
-        frame_observations,
-        static_watermarks,
-        width,
-        height,
-        duration,
-        step_sec,
-    )
+    if neural_zones is not None:
+        # Ensure persistent semi-transparent corner watermarks are included cleanly as static zones.
+        for wm in static_watermarks:
+            wx = max(0, int(wm.get("x", 0)) - 4)
+            wy = max(0, int(wm.get("y", 0)) - 4)
+            ww = min(width - wx, int(wm.get("width", 0)) + 8)
+            wh = min(height - wy, int(wm.get("height", 0)) + 8)
+            wbox = {"x1": wx, "y1": wy, "x2": wx + ww, "y2": wy + wh}
+            if not (_is_compact_text_box(wbox, width, height) and _is_corner_badge(wbox, width, height)):
+                continue
+            # Remove timed neural sub-boxes fully inside this persistent corner watermark
+            neural_zones = [
+                z for z in neural_zones
+                if not _covered_by_watermark(
+                    {"x1": z["x"], "y1": z["y"], "x2": z["x"] + z["width"], "y2": z["y"] + z["height"]},
+                    wbox,
+                )
+            ]
+            neural_zones.insert(0, {
+                "x": wx & ~1,
+                "y": wy & ~1,
+                "width": max(4, (ww + 1) & ~1),
+                "height": max(4, (wh + 1) & ~1),
+                "static": True,
+                "fast_static": True,
+                "intervals": [],
+                "enable_expr": None,
+            })
+        zones = neural_zones
+    else:
+        zones = _consolidate_clean_zones(
+            frame_observations,
+            static_watermarks,
+            width,
+            height,
+            duration,
+            step_sec,
+        )
 
     manifest_path = job_dir / "video_clean_manifest.json"
     if not zones:
+        if get_clean_video_status(job_dir).get("zones_count", 0):
+            restore_raw_source_video(video_path, job_dir)
         manifest = {
             "ok": True,
             "cleaned": True,
+            "plan_version": CLEAN_PLAN_VERSION,
             "mode": erase_mode,
             "scope": clean_scope,
             "zones_count": 0,
@@ -394,10 +565,73 @@ def clean_video_all_text_ai(
         return manifest
 
     if on_progress:
-        on_progress(65, f"Đang làm sạch {len(zones)} vùng sub & watermark trên toàn video bằng AI ({erase_mode.upper()})…")
+        on_progress(65, f"Đã tìm thấy {len(zones)} vùng chữ cần xử lý…")
+    cleaned_tmp = job_dir / ".source_cleaned.tmp.mp4"
+    cleaned_tmp.unlink(missing_ok=True)
+    try:
+        use_nvenc = bool(fr.ffmpeg_has_nvenc())
+    except Exception:
+        use_nvenc = False
+
+    try:
+        if erase_mode == "inpaint":
+            from services.video_inpainter import render_ai_inpaint_video
+
+            render_ai_inpaint_video(
+                scan_source, cleaned_tmp, zones, width=width, height=height, duration=duration,
+                use_nvenc=use_nvenc, on_progress=on_progress,
+            )
+        else:
+            _render_classic_cleanup(scan_source, cleaned_tmp, zones, erase_mode, width, height, use_nvenc)
+        if not cleaned_tmp.is_file() or cleaned_tmp.stat().st_size < 1024:
+            raise RuntimeError("AI Video Cleaner không tạo được tệp video đã làm sạch.")
+        os.replace(cleaned_tmp, video_path)
+    finally:
+        cleaned_tmp.unlink(missing_ok=True)
+    # Remove stale probe cache so downstream readers inspect the cleaned file.
+    job_dir.joinpath(".source.mp4.probe.json").unlink(missing_ok=True)
+
+    method = "migan" if erase_mode == "inpaint" else erase_mode
+    message = (
+        f"Đã tái tạo nền cho {len(zones)} vùng chữ bằng MI-GAN."
+        if erase_mode == "inpaint"
+        else f"Đã xử lý {len(zones)} vùng phụ đề/chữ bay & watermark."
+    )
+    manifest = {
+        "ok": True,
+        "cleaned": True,
+        "plan_version": CLEAN_PLAN_VERSION,
+        "mode": erase_mode,
+        "method": method,
+        "scope": clean_scope,
+        "zones_count": len(zones),
+        "detections_count": total_detections,
+        "zones": zones,
+        "source_raw": str(raw_backup),
+        "video_path": str(video_path),
+        "message": message,
+    }
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    if on_progress:
+        on_progress(100, manifest["message"])
+    return manifest
+
+
+def _render_classic_cleanup(
+    scan_source: Path, cleaned_tmp: Path, zones: list[dict], erase_mode: str,
+    width: int, height: int, use_nvenc: bool,
+) -> None:
+    from services import final_renderer as fr
 
     parts: list[str] = []
     current = "0:v"
+    share_patches = erase_mode == "blur"
+    if share_patches:
+        # Create each patch from the same source frame instead of nesting splits
+        # under every overlay. FFmpeg can request each input frame independently.
+        current = "clean_base"
+        labels = "".join(f"[clean_patch_{index}]" for index in range(1, len(zones) + 1))
+        parts.append(f"[0:v]format=yuv420p,split={len(zones) + 1}[{current}]{labels}")
     for z_idx, zone in enumerate(zones, start=1):
         current = fr._append_erase_region_ops(
             parts,
@@ -415,21 +649,13 @@ def clean_video_all_text_ai(
             out_label=f"ai_clean_out_{z_idx}",
             format_first_input=(z_idx == 1),
             enable_expr=zone.get("enable_expr"),
+            patch_input=f"clean_patch_{z_idx}" if share_patches else None,
         )
     parts.append(f"[{current}]null[vout]")
     filter_complex = ";".join(parts)
 
     ffmpeg_bin = _find_binary("ffmpeg")
-    cleaned_tmp = job_dir / ".source_cleaned.tmp.mp4"
-    cleaned_tmp.unlink(missing_ok=True)
-
-    use_nvenc = False
-    try:
-        use_nvenc = bool(fr.ffmpeg_has_nvenc())
-    except Exception:
-        use_nvenc = False
-
-    def _build_cmd(nvenc: bool) -> list[str]:
+    def _build_cmd(nvenc: bool, filter_path: Path) -> list[str]:
         v_args = (
             ["-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ll", "-rc", "constqp", "-qp", "21", "-bf", "0", "-pix_fmt", "yuv420p"]
             if nvenc
@@ -438,8 +664,8 @@ def clean_video_all_text_ai(
         return [
             ffmpeg_bin, "-nostdin", "-y", "-hide_banner", "-loglevel", "warning",
             "-i", str(scan_source),
-            "-filter_threads", "0",
-            "-filter_complex", filter_complex,
+            "-filter_complex_threads", "2",
+            "-/filter_complex", str(filter_path),
             "-map", "[vout]",
             "-map", "0:a?",
             *v_args,
@@ -448,48 +674,24 @@ def clean_video_all_text_ai(
             str(cleaned_tmp),
         ]
 
-    try:
-        subprocess.run(
-            _build_cmd(use_nvenc),
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=1800,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    except Exception:
-        if not use_nvenc:
-            raise
-        cleaned_tmp.unlink(missing_ok=True)
-        subprocess.run(
-            _build_cmd(False),
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=1800,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+    with TemporaryDirectory(prefix=".video-clean-", dir=cleaned_tmp.parent) as scratch:
+        filter_path = Path(scratch) / "filters.txt"
+        filter_path.write_text(filter_complex, encoding="utf-8")
 
-    if not cleaned_tmp.is_file() or cleaned_tmp.stat().st_size < 1024:
-        raise RuntimeError("AI Video Cleaner không tạo được tệp video đã làm sạch.")
+        def render(nvenc: bool) -> None:
+            subprocess.run(
+                _build_cmd(nvenc, filter_path),
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=1800,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
 
-    os.replace(cleaned_tmp, video_path)
-    # Remove stale probe cache so downstream readers inspect the cleaned file
-    job_dir.joinpath(".source.mp4.probe.json").unlink(missing_ok=True)
-
-    manifest = {
-        "ok": True,
-        "cleaned": True,
-        "mode": erase_mode,
-        "scope": clean_scope,
-        "zones_count": len(zones),
-        "detections_count": total_detections,
-        "zones": zones,
-        "source_raw": str(raw_backup),
-        "video_path": str(video_path),
-        "message": f"Đã làm sạch {len(zones)} vùng phụ đề/chữ bay & watermark ({total_detections} cụm chữ) bằng AI.",
-    }
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    if on_progress:
-        on_progress(100, manifest["message"])
-    return manifest
+        try:
+            render(use_nvenc)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if not use_nvenc:
+                raise
+            cleaned_tmp.unlink(missing_ok=True)
+            render(False)

@@ -102,11 +102,109 @@ class SubtitleRegionNotFound(RuntimeError):
 # BASIC HELPERS
 # =========================================================
 
+class _OnnxDetResult:
+    __slots__ = ("json",)
+
+    def __init__(self, payload: dict):
+        self.json = payload
+
+
+class _FastOnnxTextDetector:
+    """GPU DirectML / ONNXRuntime text detector compatible with PaddleOCR TextDetection.predict()."""
+
+    def __init__(self, model_path: Path):
+        from rapidocr_onnxruntime.ch_ppocr_v3_det.utils import DBPostProcess
+        from services.migan import _create_ort_session
+
+        self.session = _create_ort_session(model_path)
+        self.input_name = self.session.get_inputs()[0].name
+        self.providers = self.session.get_providers()
+        self.postprocess = DBPostProcess(
+            thresh=0.3,
+            box_thresh=0.48,
+            max_candidates=1000,
+            unclip_ratio=1.65,
+            score_mode="fast",
+            use_dilation=True,
+        )
+        self._mean = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(1, 1, 3)
+        self._inv_std = (1.0 / np.array([0.229, 0.224, 0.225], dtype=np.float32)).reshape(1, 1, 3)
+
+    def _predict_one(self, img: np.ndarray) -> _OnnxDetResult:
+        if img is None or img.size == 0:
+            return _OnnxDetResult({"dt_polys": [], "dt_scores": []})
+        orig_h, orig_w = img.shape[:2]
+        pad_bottom = max(0, 64 - orig_h)
+        pad_right = max(0, 64 - orig_w)
+        work = (
+            cv2.copyMakeBorder(img, 0, pad_bottom, 0, pad_right, cv2.BORDER_CONSTANT, value=(0, 0, 0))
+            if (pad_bottom or pad_right)
+            else img
+        )
+        work_h, work_w = work.shape[:2]
+        max_side = max(work_h, work_w)
+        ratio = (736.0 / max_side) if max_side > 736 else 1.0
+        resize_h = max(32, int(round((work_h * ratio) / 32.0) * 32))
+        resize_w = max(32, int(round((work_w * ratio) / 32.0) * 32))
+        resized = cv2.resize(work, (resize_w, resize_h)) if (resize_w != work_w or resize_h != work_h) else work
+
+        norm = (resized.astype(np.float32) * (1.0 / 255.0) - self._mean) * self._inv_std
+        tensor = np.ascontiguousarray(norm.transpose(2, 0, 1)[None])
+        preds = self.session.run(None, {self.input_name: tensor})[0]
+        prob = preds[0, 0]
+        seg = prob > self.postprocess.thresh
+        if self.postprocess.dilation_kernel is not None:
+            mask = cv2.dilate(seg.astype(np.uint8), self.postprocess.dilation_kernel)
+        else:
+            mask = seg
+        raw_boxes, raw_scores = self.postprocess.boxes_from_bitmap(prob, mask, work_w, work_h)
+
+        polys: list[np.ndarray] = []
+        scores: list[float] = []
+        for idx, box in enumerate(raw_boxes):
+            pts = np.asarray(box, dtype=np.float32).reshape(-1, 2)
+            pts[:, 0] = np.clip(pts[:, 0], 0, orig_w)
+            pts[:, 1] = np.clip(pts[:, 1], 0, orig_h)
+            bw = float(pts[:, 0].max() - pts[:, 0].min())
+            bh = float(pts[:, 1].max() - pts[:, 1].min())
+            if bw <= 3.0 or bh <= 3.0:
+                continue
+            polys.append(pts)
+            scores.append(float(raw_scores[idx]) if idx < len(raw_scores) else 0.85)
+        return _OnnxDetResult({"dt_polys": polys, "dt_scores": scores})
+
+    def predict(self, inputs, **_kwargs):
+        if isinstance(inputs, list):
+            return [self._predict_one(item) for item in inputs]
+        return [self._predict_one(inputs)]
+
+
+def _try_load_fast_onnx_detector():
+    if os.getenv("REUP_OCR_BACKEND", "").strip().lower() == "paddle":
+        return None
+    try:
+        import rapidocr_onnxruntime as rocr
+        model_path = Path(rocr.__file__).resolve().parent / "models" / "ch_PP-OCRv3_det_infer.onnx"
+        if not model_path.is_file():
+            return None
+        return _FastOnnxTextDetector(model_path)
+    except Exception:
+        return None
+
+
 def get_detector():
 
     global _DETECTOR
 
     if _DETECTOR is not None:
+        return _DETECTOR
+
+    load_start = time.perf_counter()
+    fast_det = _try_load_fast_onnx_detector()
+    if fast_det is not None:
+        _DETECTOR = fast_det
+        elapsed = time.perf_counter() - load_start
+        print(f"Fast ONNX TextDetection ready: {fast_det.providers[0]} ({elapsed:.2f}s)")
         return _DETECTOR
 
     print(

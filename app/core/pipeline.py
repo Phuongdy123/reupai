@@ -3794,9 +3794,9 @@ def pipeline(
         _record_stage_checkpoint(job_dir, "source", {"source_video": rel(source_video)})
         if bool(config.get("clean_video_ai", False)):
             try:
-                from services.video_cleaner import clean_video_all_text_ai, get_clean_video_status
+                from services.video_cleaner import CLEAN_PLAN_VERSION, clean_video_all_text_ai, get_clean_video_status
                 clean_st = get_clean_video_status(job_dir)
-                if not clean_st.get("cleaned"):
+                if not clean_st.get("cleaned") or clean_st.get("plan_version") != CLEAN_PLAN_VERSION:
                     def _on_clean_prog(pct, msg):
                         write_progress(
                             job_dir,
@@ -3822,8 +3822,11 @@ def pipeline(
             if (raw_backup_video.is_file() and raw_backup_video.stat().st_size > 1024)
             else source_video
         )
-        if (job_dir / "video_clean_manifest.json").is_file() and not isinstance(config.get("blur_region"), dict) and not config.get("blur_preset"):
-            config = {**config, "disable_main_blur": True}
+        if (job_dir / "video_clean_manifest.json").is_file():
+            from services.video_cleaner import get_clean_video_status
+            clean_st = get_clean_video_status(job_dir)
+            if clean_st.get("zones_count") and not isinstance(config.get("blur_region"), dict) and not config.get("blur_preset"):
+                config = {**config, "disable_main_blur": True}
 
         from services.final_renderer import _probe_media_duration as _probe_video_duration_seconds
         source_duration_seconds = _probe_video_duration_seconds(source_video)

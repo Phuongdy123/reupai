@@ -53,10 +53,12 @@ for distribution in (
     datas += copy_metadata(distribution)
 
 for package in (
+    "av",
     "faster_whisper",
     "ctranslate2",
     "tokenizers",
     "onnxruntime",
+    "rapidocr_onnxruntime",
     "vieneu",
     "vieneu_utils",
     "sea_g2p",

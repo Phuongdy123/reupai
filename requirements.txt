@@ -34,7 +34,8 @@ idna==3.19
 multidict==6.7.1
 numpy==2.5.3
 nvidia-cublas-cu12==12.9.2.10 ; sys_platform == "win32"
-onnxruntime==1.29.0
+onnxruntime-directml==1.24.4 ; sys_platform == "win32"
+onnxruntime==1.29.0 ; sys_platform != "win32"
 packaging==26.3
 propcache==0.5.2
 protobuf==7.36.1
