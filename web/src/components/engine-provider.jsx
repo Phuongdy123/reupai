@@ -2,12 +2,13 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { ConnectionManager } from "../lib/connection-manager";
+import { getClientMode, syncClientModeFromLocation } from "../lib/client-runtime";
 import { localEngineClient } from "../lib/local-engine-client";
 
 const EngineContext = createContext(null);
 
 const guestConnection = {
-  guest: true, preview: true, status: "disconnected", client: { baseUrl: "", hasPersistentGrant: false },
+  guest: true, preview: true, status: "disconnected", clientMode: "web", isDesktop: false, client: { baseUrl: "", hasPersistentGrant: false },
   check: async () => {}, connect: async () => {}, revoke: async () => {},
 };
 
@@ -17,10 +18,19 @@ export function EngineGuestProvider({ children }) {
 
 export function EngineProvider({ children }) {
   const [connection, setConnection] = useState(localEngineClient.connection);
+  const [clientMode, setClientMode] = useState("web");
   const manager = useMemo(
     () => new ConnectionManager(localEngineClient),
     [],
   );
+
+  useEffect(() => {
+    const mode = syncClientModeFromLocation();
+    setClientMode(mode);
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.reupClient = mode;
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -65,11 +75,13 @@ export function EngineProvider({ children }) {
 
   const value = useMemo(() => ({
     ...connection,
+    clientMode: clientMode || getClientMode(),
+    isDesktop: (clientMode || getClientMode()) === "desktop",
     client: localEngineClient,
     check,
     connect,
     revoke,
-  }), [connection, check, connect, revoke]);
+  }), [connection, clientMode, check, connect, revoke]);
 
   return <EngineContext.Provider value={value}>{children}</EngineContext.Provider>;
 }

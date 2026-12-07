@@ -45,14 +45,16 @@ export function SocialPublishDialog({
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [showConnectionEdit, setShowConnectionEdit] = useState(false);
+  const [storedInEngine, setStoredInEngine] = useState(false);
   const [previewUrl, setPreviewUrl] = useState(null);
   const [oauthConfig, setOauthConfig] = useState({ facebook: false, tiktok: false, redirectUri: "" });
 
   const working = Boolean(busy) || job?.state === "uploading";
   const supported = Boolean(client.health?.capabilities?.social_publish);
+  const engineStorageSupported = Boolean(client.health?.capabilities?.social_connection_storage);
   const label = labels[provider];
   const endpoint = `social/${provider}`;
-  const hasSavedAuth = Boolean(token && target);
+  const hasSavedAuth = Boolean((token || storedInEngine) && target);
 
   useEffect(() => {
     let active = true;
@@ -76,6 +78,7 @@ export function SocialPublishDialog({
     setProvider((prev) => {
       if (prev === initialProvider) return prev;
       setToken("");
+      setStoredInEngine(false);
       setFbPages([]);
       setTarget(null);
       setConfirmed(false);
@@ -88,20 +91,44 @@ export function SocialPublishDialog({
   }, [initialProvider]);
 
   useEffect(() => {
-    try {
-      const saved = JSON.parse(window.localStorage.getItem(`reupai:social-saved:${provider}`) || "null");
-      if (saved?.token) {
-        setToken(saved.token);
-        if (saved.target?.id) setTarget(saved.target);
-        if (Array.isArray(saved.pages)) setFbPages(saved.pages);
-        setShowConnectionEdit(false);
-      } else {
-        setToken("");
-        setTarget(null);
-        setFbPages([]);
+    let active = true;
+    const loadSaved = async () => {
+      if (engineStorageSupported) {
+        try {
+          const status = await youtubeRequest(client, `social/${provider}/connection`);
+          if (!active) return;
+          if (status?.connected && status?.target?.id) {
+            setStoredInEngine(true);
+            setToken("");
+            setTarget({ ...status.target, accountId: status.account_id });
+            setFbPages(Array.isArray(status.pages) ? status.pages : []);
+            setShowConnectionEdit(false);
+            return;
+          }
+          if (status?.needs_reauthorization && status?.error) {
+            setError(status.error);
+          }
+        } catch {}
       }
-    } catch {}
-  }, [provider]);
+      if (!active) return;
+      setStoredInEngine(false);
+      try {
+        const saved = JSON.parse(window.localStorage.getItem(`reupai:social-saved:${provider}`) || "null");
+        if (saved?.token) {
+          setToken(saved.token);
+          if (saved.target?.id) setTarget(saved.target);
+          if (Array.isArray(saved.pages)) setFbPages(saved.pages);
+          setShowConnectionEdit(false);
+        } else {
+          setToken("");
+          setTarget(null);
+          setFbPages([]);
+        }
+      } catch {}
+    };
+    void loadSaved();
+    return () => { active = false; };
+  }, [client, engineStorageSupported, provider]);
 
   useEffect(() => {
     const onMessage = async (event) => {
@@ -113,26 +140,62 @@ export function SocialPublishDialog({
         const accountId = await signedInAccount();
         if (data.provider === "facebook" && Array.isArray(data.pages) && data.pages.length) {
           const first = data.pages[0];
-          const nextTarget = { id: first.id, name: first.name, accountId };
-          setFbPages(data.pages);
-          setToken(first.token);
-          setTarget(nextTarget);
+          if (engineStorageSupported) {
+            const status = await youtubeRequest(client, "social/facebook/connection", {
+              method: "POST",
+              body: JSON.stringify({ token: first.token, pages: data.pages }),
+            });
+            setStoredInEngine(true);
+            setFbPages(Array.isArray(status.pages) ? status.pages : data.pages);
+            setToken("");
+            setTarget(status.target ? { ...status.target, accountId } : { id: first.id, name: first.name, accountId });
+            try {
+              window.localStorage.removeItem("reupai:social-saved:facebook");
+              window.dispatchEvent(new CustomEvent("reupai:social-updated", { detail: { provider: "facebook" } }));
+            } catch {}
+          } else {
+            const nextTarget = { id: first.id, name: first.name, accountId };
+            setStoredInEngine(false);
+            setFbPages(data.pages);
+            setToken(first.token);
+            setTarget(nextTarget);
+            try {
+              window.localStorage.setItem("reupai:social-saved:facebook", JSON.stringify({ token: first.token, target: nextTarget, pages: data.pages }));
+              window.dispatchEvent(new CustomEvent("reupai:social-updated", { detail: { provider: "facebook" } }));
+            } catch {}
+          }
           setShowConnectionEdit(false);
           setError("");
-          try {
-            window.localStorage.setItem("reupai:social-saved:facebook", JSON.stringify({ token: first.token, target: nextTarget, pages: data.pages }));
-            window.dispatchEvent(new CustomEvent("reupai:social-updated", { detail: { provider: "facebook" } }));
-          } catch {}
         } else if (data.provider === "tiktok" && data.token && data.target) {
-          const nextTarget = { ...data.target, accountId };
-          setToken(data.token);
-          setTarget(nextTarget);
+          if (engineStorageSupported) {
+            const status = await youtubeRequest(client, "social/tiktok/connection", {
+              method: "POST",
+              body: JSON.stringify({
+                token: data.token,
+                refresh_token: data.refresh_token || "",
+                expires_in: Number(data.expires_in) || 0,
+                target: data.target,
+              }),
+            });
+            setStoredInEngine(true);
+            setToken("");
+            setTarget(status.target ? { ...status.target, accountId } : { ...data.target, accountId });
+            try {
+              window.localStorage.removeItem("reupai:social-saved:tiktok");
+              window.dispatchEvent(new CustomEvent("reupai:social-updated", { detail: { provider: "tiktok" } }));
+            } catch {}
+          } else {
+            const nextTarget = { ...data.target, accountId };
+            setStoredInEngine(false);
+            setToken(data.token);
+            setTarget(nextTarget);
+            try {
+              window.localStorage.setItem("reupai:social-saved:tiktok", JSON.stringify({ token: data.token, target: nextTarget }));
+              window.dispatchEvent(new CustomEvent("reupai:social-updated", { detail: { provider: "tiktok" } }));
+            } catch {}
+          }
           setShowConnectionEdit(false);
           setError("");
-          try {
-            window.localStorage.setItem("reupai:social-saved:tiktok", JSON.stringify({ token: data.token, target: nextTarget }));
-            window.dispatchEvent(new CustomEvent("reupai:social-updated", { detail: { provider: "tiktok" } }));
-          } catch {}
         }
       } catch (err) {
         setError(err?.message || "Chưa xác minh được tài khoản ReupAI.");
@@ -140,7 +203,7 @@ export function SocialPublishDialog({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, []);
+  }, [client, engineStorageSupported]);
 
   useEffect(() => {
     if (target && (job?.state === "sent" || job?.state === "complete")) {
@@ -187,6 +250,26 @@ export function SocialPublishDialog({
     setBusy("check"); setError(""); setConfirmed(false); setTarget(null);
     try {
       const accountId = await signedInAccount();
+      if (engineStorageSupported) {
+        const status = await youtubeRequest(client, `social/${provider}/connection`, {
+          method: "POST",
+          body: JSON.stringify({ token: token.trim() }),
+        });
+        if (live.current) {
+          const nextTarget = status.target ? { ...status.target, accountId } : null;
+          setStoredInEngine(true);
+          setToken("");
+          setTarget(nextTarget);
+          setFbPages(Array.isArray(status.pages) ? status.pages : []);
+          setShowConnectionEdit(false);
+          try {
+            window.localStorage.removeItem(`reupai:social-saved:${provider}`);
+            window.dispatchEvent(new CustomEvent("reupai:social-updated", { detail: { provider } }));
+          } catch {}
+          if (status.target) recordChannelActivity(accountId, provider, status.target);
+        }
+        return;
+      }
       const result = await youtubeRequest(client, `${endpoint}/destination`, { method: "POST", body: JSON.stringify({ token: token.trim() }) });
       if (live.current) {
         const nextTarget = { ...result, accountId };
@@ -233,24 +316,25 @@ export function SocialPublishDialog({
 
   const publish = async (event) => {
     event.preventDefault();
-    if (working || !confirmed || !token.trim() || !target?.id) return;
+    if (working || !confirmed || (!token.trim() && !storedInEngine) || !target?.id) return;
     requestId.current ||= crypto.randomUUID();
     setBusy("upload"); setError("");
     try {
       const accountId = await signedInAccount();
       if (target.accountId && target.accountId !== accountId) throw new Error("Tài khoản ReupAI đã đổi. Hãy mở lại cửa sổ đăng.");
+      const bodyPayload = {
+        target_id: target.id,
+        request_id: requestId.current,
+        confirmed: true,
+        account_id: accountId,
+        ...videoIdentity(item),
+        include_video: provider === "tiktok" || includeVideo,
+        message,
+      };
+      if (token.trim()) bodyPayload.token = token.trim();
       const result = await youtubeRequest(client, `${endpoint}/publish`, {
         method: "POST",
-        body: JSON.stringify({
-          token: token.trim(),
-          target_id: target.id,
-          request_id: requestId.current,
-          confirmed: true,
-          account_id: accountId,
-          ...videoIdentity(item),
-          include_video: provider === "tiktok" || includeVideo,
-          message,
-        }),
+        body: JSON.stringify(bodyPayload),
       });
       if (live.current) setJob(result);
     } catch (failure) {
@@ -378,6 +462,21 @@ export function SocialPublishDialog({
                                 const picked = fbPages.find((p) => p.id === e.target.value);
                                 if (!picked) return;
                                 const accountId = await signedInAccount().catch(() => target?.accountId || "");
+                                if (storedInEngine && engineStorageSupported) {
+                                  try {
+                                    const status = await youtubeRequest(client, "social/facebook/connection", {
+                                      method: "PATCH",
+                                      body: JSON.stringify({ page_id: picked.id }),
+                                    });
+                                    setTarget(status.target ? { ...status.target, accountId } : { id: picked.id, name: picked.name, accountId });
+                                    setConfirmed(false);
+                                    window.dispatchEvent(new CustomEvent("reupai:social-updated", { detail: { provider: "facebook" } }));
+                                  } catch (err) {
+                                    setError(err?.message || "Chưa đổi được Fanpage.");
+                                  }
+                                  return;
+                                }
+                                if (!picked.token) return;
                                 const nextTarget = { id: picked.id, name: picked.name, accountId };
                                 setToken(picked.token);
                                 setTarget(nextTarget);
@@ -416,11 +515,17 @@ export function SocialPublishDialog({
                                 Quay lại đăng bài
                               </button>
                             )}
-                            {token && (
+                            {(token || storedInEngine) && (
                               <button
                                 type="button"
                                 className="btn secondary"
-                                onClick={() => {
+                                onClick={async () => {
+                                  if (storedInEngine && engineStorageSupported) {
+                                    try {
+                                      await youtubeRequest(client, `social/${provider}/connection`, { method: "DELETE" });
+                                    } catch {}
+                                  }
+                                  setStoredInEngine(false);
                                   setToken("");
                                   setFbPages([]);
                                   resetTarget();

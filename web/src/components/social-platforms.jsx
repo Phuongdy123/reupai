@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createClient } from "../lib/supabase/client";
+import { localEngineClient } from "../lib/local-engine-client";
+import { youtubeRequest } from "../lib/youtube-client";
 import { YoutubePublishDialog } from "./youtube-publish-dialog";
 import { SocialPublishDialog } from "./social-publish-dialog";
 
@@ -89,6 +91,10 @@ export function ThreePlatformIcons({ size = 14, className = "" }) {
 
 export function useSocialConnections(enabled = true) {
   const [saved, setSaved] = useState({ facebook: null, tiktok: null });
+  const [engineSocial, setEngineSocial] = useState({ facebook: null, tiktok: null });
+  const [engineConnected, setEngineConnected] = useState(
+    localEngineClient.status === "connected" && Boolean(localEngineClient.health?.capabilities?.social_connection_storage)
+  );
   const [oauth, setOauth] = useState({ facebook: false, tiktok: false, redirectUri: "" });
   const [error, setError] = useState("");
 
@@ -99,17 +105,71 @@ export function useSocialConnections(enabled = true) {
     });
   }, []);
 
+  const syncFromEngine = useCallback(async () => {
+    if (!enabled) return;
+    if (localEngineClient.status !== "connected" || !localEngineClient.health?.capabilities?.social_connection_storage) {
+      setEngineConnected(false);
+      return;
+    }
+    setEngineConnected(true);
+    try {
+      const { data: sessionData } = await createClient().auth.getSession();
+      if (!sessionData.session?.access_token) return;
+      const results = await Promise.all(["facebook", "tiktok"].map(async (provider) => {
+        try {
+          let status = await youtubeRequest(localEngineClient, `social/${provider}/connection`);
+          if (!status?.connected) {
+            const legacy = readSavedSocial(provider);
+            if (legacy?.token && (!legacy.target?.accountId || legacy.target.accountId === sessionData.session.user.id)) {
+              try {
+                status = await youtubeRequest(localEngineClient, `social/${provider}/connection`, {
+                  method: "POST",
+                  body: JSON.stringify({
+                    token: legacy.token,
+                    pages: legacy.pages,
+                    target: legacy.target,
+                  }),
+                });
+                writeSavedSocial(provider, null);
+              } catch {}
+            }
+          }
+          return [provider, status];
+        } catch {
+          return [provider, null];
+        }
+      }));
+      setEngineSocial((prev) => {
+        const next = { ...prev };
+        for (const [provider, status] of results) {
+          if (status) next[provider] = status;
+        }
+        return next;
+      });
+    } catch {}
+  }, [enabled]);
+
   useEffect(() => {
     if (!enabled) return;
     syncFromStorage();
-    const onSync = () => syncFromStorage();
+    void syncFromEngine();
+    const onSync = () => {
+      syncFromStorage();
+      void syncFromEngine();
+    };
+    const unsubscribe = localEngineClient.onChange((conn) => {
+      const ready = conn.status === "connected" && Boolean(conn.capabilities?.social_connection_storage);
+      setEngineConnected(ready);
+      if (ready) void syncFromEngine();
+    });
     window.addEventListener(SOCIAL_EVENT, onSync);
     window.addEventListener("storage", onSync);
     return () => {
+      unsubscribe();
       window.removeEventListener(SOCIAL_EVENT, onSync);
       window.removeEventListener("storage", onSync);
     };
-  }, [enabled, syncFromStorage]);
+  }, [enabled, syncFromStorage, syncFromEngine]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -132,14 +192,38 @@ export function useSocialConnections(enabled = true) {
         const { data: sessionData } = await createClient().auth.getSession();
         const accountId = sessionData.session?.user?.id;
         if (!accountId) { setError("Hãy đăng nhập ReupAI trước khi liên kết MXH."); return; }
+        const canUseEngine = localEngineClient.status === "connected" && Boolean(localEngineClient.health?.capabilities?.social_connection_storage);
         if (data.provider === "facebook" && Array.isArray(data.pages) && data.pages.length) {
           const first = data.pages[0];
-          const nextTarget = { id: first.id, name: first.name, accountId };
-          writeSavedSocial("facebook", { token: first.token, target: nextTarget, pages: data.pages });
+          if (canUseEngine) {
+            const status = await youtubeRequest(localEngineClient, "social/facebook/connection", {
+              method: "POST",
+              body: JSON.stringify({ token: first.token, pages: data.pages }),
+            });
+            setEngineSocial((prev) => ({ ...prev, facebook: status }));
+            writeSavedSocial("facebook", null);
+          } else {
+            const nextTarget = { id: first.id, name: first.name, accountId };
+            writeSavedSocial("facebook", { token: first.token, target: nextTarget, pages: data.pages });
+          }
           setError("");
         } else if (data.provider === "tiktok" && data.token && data.target) {
-          const nextTarget = { ...data.target, accountId };
-          writeSavedSocial("tiktok", { token: data.token, target: nextTarget });
+          if (canUseEngine) {
+            const status = await youtubeRequest(localEngineClient, "social/tiktok/connection", {
+              method: "POST",
+              body: JSON.stringify({
+                token: data.token,
+                refresh_token: data.refresh_token || "",
+                expires_in: Number(data.expires_in) || 0,
+                target: data.target,
+              }),
+            });
+            setEngineSocial((prev) => ({ ...prev, tiktok: status }));
+            writeSavedSocial("tiktok", null);
+          } else {
+            const nextTarget = { ...data.target, accountId };
+            writeSavedSocial("tiktok", { token: data.token, target: nextTarget });
+          }
           setError("");
         }
       } catch (err) {
@@ -160,12 +244,39 @@ export function useSocialConnections(enabled = true) {
     return false;
   }, [oauth]);
 
-  const disconnect = useCallback((provider) => {
-    writeSavedSocial(provider, null);
+  const disconnect = useCallback(async (provider) => {
     setError("");
+    if (localEngineClient.status === "connected" && localEngineClient.health?.capabilities?.social_connection_storage) {
+      try {
+        await youtubeRequest(localEngineClient, `social/${provider}/connection`, { method: "DELETE" });
+        setEngineSocial((prev) => ({
+          ...prev,
+          [provider]: { account_id: "", provider, connected: false, needs_reauthorization: false, target: null, pages: [] },
+        }));
+      } catch (err) {
+        setError(err?.message || "Chưa ngắt được kết nối MXH.");
+      }
+    }
+    writeSavedSocial(provider, null);
   }, []);
 
-  const selectFacebookPage = useCallback((page) => {
+  const selectFacebookPage = useCallback(async (page) => {
+    if (!page?.id) return;
+    if (localEngineClient.status === "connected" && localEngineClient.health?.capabilities?.social_connection_storage && engineSocial.facebook?.connected) {
+      try {
+        const status = await youtubeRequest(localEngineClient, "social/facebook/connection", {
+          method: "PATCH",
+          body: JSON.stringify({ page_id: page.id }),
+        });
+        setEngineSocial((prev) => ({ ...prev, facebook: status }));
+        window.dispatchEvent(new CustomEvent(SOCIAL_EVENT, { detail: { provider: "facebook" } }));
+        setError("");
+        return;
+      } catch (err) {
+        setError(err?.message || "Chưa đổi được Fanpage.");
+        return;
+      }
+    }
     const current = readSavedSocial("facebook");
     if (!current || !page?.token) return;
     writeSavedSocial("facebook", {
@@ -173,20 +284,44 @@ export function useSocialConnections(enabled = true) {
       token: page.token,
       target: { id: page.id, name: page.name, accountId: current.target?.accountId },
     });
-  }, []);
+  }, [engineSocial.facebook?.connected]);
+
+  const fbEngine = engineConnected ? engineSocial.facebook : null;
+  const ttEngine = engineConnected ? engineSocial.tiktok : null;
 
   return {
-    facebook: {
-      connected: Boolean(saved.facebook?.token),
-      token: saved.facebook?.token || "",
-      target: saved.facebook?.target || null,
-      pages: saved.facebook?.pages || [],
-    },
-    tiktok: {
-      connected: Boolean(saved.tiktok?.token),
-      token: saved.tiktok?.token || "",
-      target: saved.tiktok?.target || null,
-    },
+    facebook: fbEngine?.connected
+      ? {
+          connected: true,
+          token: "",
+          target: fbEngine.target ? { ...fbEngine.target, accountId: fbEngine.account_id } : null,
+          pages: fbEngine.pages || [],
+          storedInEngine: true,
+          needsReauthorization: Boolean(fbEngine.needs_reauthorization),
+        }
+      : {
+          connected: Boolean(saved.facebook?.token),
+          token: saved.facebook?.token || "",
+          target: saved.facebook?.target || null,
+          pages: saved.facebook?.pages || [],
+          storedInEngine: false,
+          needsReauthorization: Boolean(fbEngine?.needs_reauthorization),
+        },
+    tiktok: ttEngine?.connected
+      ? {
+          connected: true,
+          token: "",
+          target: ttEngine.target ? { ...ttEngine.target, accountId: ttEngine.account_id } : null,
+          storedInEngine: true,
+          needsReauthorization: Boolean(ttEngine.needs_reauthorization),
+        }
+      : {
+          connected: Boolean(saved.tiktok?.token),
+          token: saved.tiktok?.token || "",
+          target: saved.tiktok?.target || null,
+          storedInEngine: false,
+          needsReauthorization: Boolean(ttEngine?.needs_reauthorization),
+        },
     oauth,
     error,
     setError,

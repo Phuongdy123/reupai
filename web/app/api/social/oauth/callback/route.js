@@ -80,6 +80,8 @@ export async function GET(request) {
         type: "reupai:social-oauth",
         provider: "tiktok",
         token: String(tokenData.access_token),
+        refresh_token: tokenData.refresh_token ? String(tokenData.refresh_token) : "",
+        expires_in: Number(tokenData.expires_in) || 0,
         target: { id: String(tokenData.open_id || "tiktok"), name: String(displayName) },
       });
     }

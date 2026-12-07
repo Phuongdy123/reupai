@@ -42,12 +42,13 @@ const pages = {
 const labels = { checking: "Đang kiểm tra", connected: "Đã kết nối", disconnected: "Chưa kết nối", authorization_required: "Cần kết nối", authorizing: "Đang kết nối", permission_denied: "Cần cấp quyền", update_required: "Cần cập nhật", error: "Lỗi kết nối" };
 
 function StatusControl() {
-  const { status, error, check, connect, client, preview } = useEngine();
+  const { status, error, check, connect, client, preview, isDesktop } = useEngine();
   if (preview) return null;
   const busy = status === "checking" || status === "authorizing";
   const visual = status === "checking" && client.hasPersistentGrant ? "reconnecting" : status;
+  const modeLabel = isDesktop ? "Desktop App" : "Web";
   return <div className="topbar-user engine-status-control">
-    <span className="local-engine-indicator" id="localEngineIndicator" data-state={visual} title={client.baseUrl}>
+    <span className="local-engine-indicator" id="localEngineIndicator" data-state={visual} data-client={isDesktop ? "desktop" : "web"} title={`${modeLabel} · ${client.baseUrl}`}>
       <span className="local-engine-dot" /><span id="localEngineLabel">{visual === "reconnecting" ? "Đang kết nối lại" : labels[status]}</span>
     </span>
     {status !== "connected" && <button id="localEngineConnect" className="local-engine-action" disabled={busy} onClick={status === "authorization_required" || status === "permission_denied" ? connect : check}>{busy ? "Đang kết nối…" : status === "authorization_required" || status === "permission_denied" ? "Kết nối ReupAI" : "Thử lại"}</button>}

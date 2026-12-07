@@ -147,6 +147,7 @@ def _prepare_environment() -> None:
             "REUP_MAX_PARALLEL_PIPELINES=1\n"
             "REUP_MIN_FREE_DISK_BYTES=2147483648\n"
             "# REUP_BROWSER_CHANNEL=auto\n"
+            "# REUP_UI_MODE=desktop\n"
             "# Gemini: Google OAuth is preferred for customers.\n"
             "# REUP_GOOGLE_OAUTH_CLIENT_ID=\n"
             "# REUP_GOOGLE_OAUTH_CLIENT_SECRET=\n"
@@ -381,8 +382,15 @@ def run_desktop() -> int:
 
     icon: Icon
 
+    def open_desktop(_icon=None, _item=None):
+        from services.desktop_client import desktop_controller
+
+        desktop_controller.open_desktop()
+
     def open_web(_icon=None, _item=None):
-        webbrowser.open("https://www.reupai.cloud")
+        from services.desktop_client import desktop_controller
+
+        desktop_controller.open_web()
 
     def open_engine(_icon=None, _item=None):
         webbrowser.open("http://127.0.0.1:17888/")
@@ -411,7 +419,8 @@ def run_desktop() -> int:
         stop_app()
 
     menu = Menu(
-        MenuItem("Mở ReupAI", open_web, default=True),
+        MenuItem("Mở ứng dụng ReupAI", open_desktop, default=True),
+        MenuItem("Mở bản Web trên trình duyệt", open_web),
         MenuItem("Trạng thái Local Engine", open_engine),
         MenuItem("Kiểm tra bản cập nhật", open_updates),
         MenuItem("Mở thư mục log", open_logs),
@@ -435,7 +444,7 @@ def run_desktop() -> int:
         def open_when_ready():
             for _ in range(80):
                 if server.started:
-                    open_web()
+                    open_desktop()
                     return
                 if not server_thread.is_alive():
                     return
@@ -448,18 +457,47 @@ def run_desktop() -> int:
     finally:
         server.should_exit = True
         server_thread.join(timeout=15)
+        if not restart_requested.is_set():
+            from services.desktop_client import desktop_controller
+
+            desktop_controller.close()
 
     if restart_requested.is_set():
         subprocess.Popen([sys.executable, "--background"], close_fds=True)
     return 0
 
 
+def _focus_running_engine_desktop() -> bool:
+    try:
+        from runtime_paths import get_local_token_path
+
+        token_path = get_local_token_path()
+        if not token_path.is_file():
+            return False
+        token = token_path.read_text(encoding="utf-8").strip()
+        if not token:
+            return False
+        req = urllib.request.Request(
+            "http://127.0.0.1:17888/api/desktop/focus",
+            data=b"{}",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=2.0) as response:
+            return response.status == 200
+    except Exception:
+        return False
+
+
 def main() -> int:
     multiprocessing.freeze_support()
-    # Double-clicking the executable while it is already running should open
-    # the workspace, not start a second tray process or fail on the port.
+    # Double-clicking the executable while it is already running should focus or
+    # open the Desktop App window, not start a second tray process or fail on the port.
     if not _is_child_mode() and _running_engine():
-        webbrowser.open("https://www.reupai.cloud")
+        if not _focus_running_engine_desktop():
+            from services.desktop_client import desktop_controller
+
+            desktop_controller.open_desktop()
         return 0
     _prepare_environment()
     if _dispatch_child_mode():

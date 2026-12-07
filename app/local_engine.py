@@ -118,7 +118,7 @@ from services.library_api import (
 from services.windows_distribution import distribution_info
 
 
-ENGINE_VERSION = "0.2.70"
+ENGINE_VERSION = "0.2.71"
 ENGINE_CAPABILITIES = {
     "verified_updates": not distribution_info()["managedUpdates"],
     "store_updates": distribution_info()["channel"] == "msix",
@@ -145,6 +145,8 @@ ENGINE_CAPABILITIES = {
     "translation_model_selection": True,
     "social_publish": True,
     "subtitle_styles": True,
+    "desktop_client": True,
+    "social_connection_storage": True,
 }
 LOCAL_TOKEN_PATH = get_local_token_path()
 ensure_runtime_dirs()
@@ -338,6 +340,115 @@ def engine_root():
         f"<p>status: running</p><p>version: {ENGINE_VERSION}</p><p>port: 17888</p>"
         "</body></html>"
     )
+
+
+@app.get("/desktop", response_class=HTMLResponse)
+def desktop_bootloader():
+    from services.desktop_client import get_desktop_target_url, get_web_app_url
+
+    target_url = get_desktop_target_url()
+    web_url = get_web_app_url()
+    safe_target = json.dumps(target_url)
+    safe_web = json.dumps(web_url)
+    safe_probe = json.dumps(f"{web_url}/api/engine/release")
+    safe_version = html.escape(ENGINE_VERSION)
+    return HTMLResponse(
+        f"""<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ReupAI</title>
+  <style>
+    :root {{ color-scheme: dark; }}
+    body {{
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top, #171c28 0%, #0b0d13 65%);
+      color: #f3f5f8;
+    }}
+    .card {{
+      width: min(440px, calc(100vw - 32px)); padding: 28px; border-radius: 18px;
+      background: rgba(18, 22, 32, 0.92); border: 1px solid rgba(255,255,255,0.1);
+      box-shadow: 0 24px 60px rgba(0,0,0,0.45); text-align: center;
+    }}
+    .badge {{
+      display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px;
+      background: rgba(255,255,255,0.08); color: #cbd5e1; margin-bottom: 14px;
+    }}
+    h1 {{ margin: 0 0 8px; font-size: 22px; }}
+    p {{ margin: 0 0 20px; font-size: 14px; line-height: 1.5; color: #94a3b8; }}
+    .actions {{ display: none; gap: 10px; flex-wrap: wrap; justify-content: center; }}
+    .actions.is-visible {{ display: flex; }}
+    button, a.btn {{
+      cursor: pointer; border-radius: 10px; padding: 10px 14px; font-size: 13px;
+      font-weight: 600; text-decoration: none; border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(255,255,255,0.06); color: #f8fafc;
+    }}
+    button.primary {{ background: #f8fafc; color: #0b0d13; border-color: #f8fafc; }}
+  </style>
+</head>
+<body>
+  <main class="card">
+    <span class="badge">ReupAI Desktop · Engine v{safe_version}</span>
+    <h1 id="title">Đang mở ReupAI…</h1>
+    <p id="message">Local Engine đã sẵn sàng. Đang kết nối vào không gian làm việc của bạn.</p>
+    <div id="actions" class="actions">
+      <button type="button" class="primary" id="retryBtn">Thử kết nối lại</button>
+      <a class="btn" id="webBtn" href="{html.escape(web_url)}" target="_blank" rel="noopener noreferrer">Mở bản Web</a>
+      <a class="btn" href="/">Trạng thái Engine</a>
+    </div>
+  </main>
+  <script>
+    const TARGET_URL = {safe_target};
+    const PROBE_URL = {safe_probe};
+    const titleEl = document.getElementById("title");
+    const msgEl = document.getElementById("message");
+    const actionsEl = document.getElementById("actions");
+    const retryBtn = document.getElementById("retryBtn");
+    async function boot() {{
+      actionsEl.classList.remove("is-visible");
+      titleEl.textContent = "Đang mở ReupAI…";
+      msgEl.textContent = "Local Engine đã sẵn sàng. Đang kết nối vào không gian làm việc của bạn.";
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {{
+        await fetch(PROBE_URL, {{ mode: "no-cors", cache: "no-store", signal: controller.signal }});
+        clearTimeout(timer);
+        window.location.replace(TARGET_URL);
+      }} catch (_err) {{
+        clearTimeout(timer);
+        titleEl.textContent = "Chưa kết nối được máy chủ ReupAI";
+        msgEl.textContent = "Local Engine trên máy vẫn hoạt động bình thường, nhưng không thể tải giao diện lúc này. Kiểm tra Internet rồi thử lại.";
+        actionsEl.classList.add("is-visible");
+      }}
+    }}
+    retryBtn.addEventListener("click", boot);
+    boot();
+  </script>
+</body>
+</html>""",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/desktop/focus")
+def desktop_focus(
+    authorization: Annotated[str | None, Header()] = None,
+    origin: Annotated[str | None, Header()] = None,
+):
+    # Only the local desktop launcher (with LOCAL_TOKEN and no browser Origin)
+    # may focus or launch the desktop window.
+    if origin:
+        raise HTTPException(status_code=403, detail="Chỉ tiến trình desktop nội bộ mới có quyền điều khiển cửa sổ.")
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Local Engine token không hợp lệ.")
+    token = authorization.removeprefix("Bearer ").strip()
+    if not secrets.compare_digest(token, LOCAL_TOKEN):
+        raise HTTPException(status_code=401, detail="Local Engine token không hợp lệ.")
+    from services.desktop_client import desktop_controller
+
+    return desktop_controller.open_desktop()
 
 
 def require_token(
@@ -682,6 +793,35 @@ def youtube_suggest(payload: dict, owner: str = Depends(youtube_owner)):
                          str(payload.get("instructions", "")), images)
 
 
+@app.get("/api/youtube/social/{provider}/connection")
+def social_connection_get(
+    provider: str,
+    owner: str = Depends(youtube_owner),
+    x_reupai_account: Annotated[str | None, Header()] = None,
+):
+    from services.social_publishing import connection_status
+    return _youtube_call(connection_status, owner, provider, account_token=x_reupai_account)
+
+
+@app.post("/api/youtube/social/{provider}/connection")
+def social_connection_save(provider: str, payload: dict, owner: str = Depends(youtube_owner)):
+    from services.social_publishing import save_connection
+    return _youtube_call(save_connection, owner, provider, payload)
+
+
+@app.patch("/api/youtube/social/{provider}/connection")
+def social_connection_select_page(provider: str, payload: dict, owner: str = Depends(youtube_owner)):
+    from services.social_publishing import select_page
+    return _youtube_call(select_page, owner, provider, str(payload.get("page_id") or ""))
+
+
+@app.delete("/api/youtube/social/{provider}/connection")
+def social_connection_delete(provider: str, owner: str = Depends(youtube_owner)):
+    from services.social_publishing import disconnect
+    _youtube_call(disconnect, owner, provider)
+    return {"ok": True}
+
+
 @app.post("/api/youtube/social/{provider}/destination")
 def social_destination(provider: str, payload: dict, owner: str = Depends(youtube_owner)):
     from services.social_publishing import destination
@@ -689,10 +829,15 @@ def social_destination(provider: str, payload: dict, owner: str = Depends(youtub
 
 
 @app.post("/api/youtube/social/{provider}/publish")
-def social_publish(provider: str, payload: dict, owner: str = Depends(youtube_owner)):
+def social_publish(
+    provider: str,
+    payload: dict,
+    owner: str = Depends(youtube_owner),
+    x_reupai_account: Annotated[str | None, Header()] = None,
+):
     from services.social_publishing import start
     video = _youtube_video(payload, owner) if provider == "tiktok" or payload.get("include_video") is True else None
-    return _youtube_call(start, owner, provider, payload, video)
+    return _youtube_call(start, owner, provider, payload, video, account_token=x_reupai_account)
 
 
 @app.get("/api/youtube/social/{provider}/publish/{request_id}")

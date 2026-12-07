@@ -7733,7 +7733,10 @@ def _render_segmented_long_video(
 
     concat_list = chunk_dir / "concat.txt"
     concat_list.write_text(
-        "".join(f"file '{path.resolve().as_posix()}'\n" for path in seg_files),
+        "".join(
+            f"file '{path.resolve().as_posix().replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'\n"
+            for path in seg_files
+        ),
         encoding="utf-8",
     )
     final_tmp = output_path.with_name(f"{output_path.stem}.concat.tmp{output_path.suffix}")
