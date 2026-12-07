@@ -1,18 +1,18 @@
 {
   "release": {
     "format": 1,
-    "version": "0.2.70",
+    "version": "0.2.71",
     "minimumVersion": "0.2.26",
     "platform": "windows-x64",
-    "downloadUrl": "https://github.com/Phuongdy123/reupai/releases/download/v0.2.70/ReupAI-Setup-0.2.70.exe",
-    "sha256": "1856f4a9dc68af00af7f753c823438f340959f14e1cbcf63ffb874d2ed526c30",
-    "size": 964564697,
+    "downloadUrl": "https://github.com/Phuongdy123/reupai/releases/download/v0.2.71/ReupAI-Setup-0.2.71.exe",
+    "sha256": "59e2dfdd9d63758a46099e5b418f43c47ff9224ebc8ca5f9a2fd6f5761e2cb38",
+    "size": 965291173,
     "notes": [
-      "Tăng tốc làm sạch nền bằng cache MI-GAN xuyên các câu phụ đề cùng vùng.",
-      "Thêm crop nhỏ 256×128 và 384×192 cho chữ nhỏ.",
-      "Chồng lấp giải mã video với xử lý và mã hóa qua hàng đợi giới hạn."
+      "Mở ReupAI trong cửa sổ Desktop App tách biệt, chống ngủ nền và giữ bản Web làm nền tảng thứ 2.",
+      "Lưu kết nối TikTok/Facebook bằng Windows DPAPI dùng chung giữa Desktop App và Web, tự động làm mới token TikTok.",
+      "Tăng độ ổn định render FFmpeg và bổ sung bộ kiểm thử hồi quy render."
     ],
-    "publishedAt": "2026-12-02T16:50:38+00:00"
+    "publishedAt": "2026-12-07T04:59:33+00:00"
   },
-  "signature": "oww2koJEDaqGG6op5IxnAvNcV6sJW73L86P0bWwTCOSWI2UvYKseDwOb70MVhZcVsgNDlQ8ASggFpxmuzCJBAg=="
+  "signature": "y810y3po6mURHkHyFxRk3OTWR7O12/3GOoPSryA6fS0r4xOqmvj5jVcAeO4jatd2oSg74jWL2InH+fIahHISDw=="
 }
