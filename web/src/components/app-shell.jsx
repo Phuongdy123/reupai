@@ -17,7 +17,7 @@ import { PublicFooter } from "./public-footer";
 import { useWorkspaceTheme } from "./workspace-theme";
 
 const groups = [
-  ["WORKSPACE", [["/app", "home", "Trang chủ"], ["/sources", "video", "Nguồn video"]]],
+  ["WORKSPACE", [["/app", "home", "Trang chủ"], ["/sources", "video", "Nguồn video"], ["/discover", "radio", "Khám phá & CC"]]],
   ["STUDIO CHUYÊN NGHIỆP", [["/studio/youtube", "play", "YouTube Studio"], ["/studio/shorts", "spark", "Shorts Studio"]]],
   ["THƯ VIỆN", [["/downloads", "download", "Video đã tải"], ["/outputs", "sparkles", "Thành phẩm"], ["/favorites", "heart", "Video yêu thích", "sidebarFavorites"], ["/collections", "folder", "Collections"], ["/series", "folder", "Series"], ["/history", "history", "Lịch sử"], ["/sources?view=tracked", "radio", "Nguồn theo dõi", "trackedSourcesNav"]]],
   ["TÀI KHOẢN", [["/profile", "user", "Hồ sơ"], ["/plans", "sparkles", "Gói dịch vụ"], ["/settings", "settings", "Cài đặt"], ["/help", "check", "Trợ giúp"], ["/feedback", "mail", "Gửi phản hồi"]]],
@@ -25,6 +25,7 @@ const groups = [
 const pages = {
   "/app": ["Trang chủ", "Trò chuyện với trợ lý và theo dõi công việc xử lý video"],
   "/sources": ["Nguồn video", "Tìm video nguồn, tải xuống và chạy Vietsub / Voice AI"],
+  "/discover": ["Khám phá & Nguồn CC", "Tìm video YouTube hot, lọc nguồn Creative Commons (CC BY) & phát hiện video đột biến"],
   "/studio/youtube": ["YouTube Studio", "Chọn lọc video ngang (16:9) & dài phù hợp để reup chuẩn YouTube"],
   "/studio/shorts": ["Shorts Studio", "Chọn lọc video ngắn & khung dọc (9:16) phù hợp làm YouTube Shorts"],
   "/downloads": ["Video đã tải", "Quản lý video nguồn đã tải và tiếp tục xử lý"],

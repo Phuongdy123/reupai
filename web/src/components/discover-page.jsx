@@ -1,0 +1,532 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEngine } from "./engine-provider";
+
+function formatViews(n) {
+  const num = Number(n || 0);
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, "")} Tr`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, "")} N`;
+  return String(num);
+}
+
+function formatDuration(sec) {
+  const s = Math.max(0, Math.round(Number(sec || 0)));
+  if (!s) return "";
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`
+    : `${m}:${String(rem).padStart(2, "0")}`;
+}
+
+const SOURCE_TABS = [
+  { key: "cn", label: "Kho Trung Quốc (Bilibili · Douyin · RedNote)", desc: "Gõ tiếng Việt tự dịch tiếng Trung · ưu tiên video dài tập" },
+  { key: "cn_series", label: "Tìm nguyên Bộ Series (Nhiều tập)", desc: "Quét danh sách bộ thật (合集) 5–50 tập kèm ảnh bìa & kéo cả bộ" },
+  { key: "youtube", label: "YouTube & Nguồn CC BY", desc: "Tìm video YouTube hot, lọc Creative Commons & check bản quyền" },
+  { key: "all_platforms", label: "Tất cả nền tảng (Gom chung)", desc: "Quét đồng thời Bilibili · Douyin · RedNote · YouTube" },
+];
+
+const QUICK_TOPICS = {
+  cn: ["tổng tài", "hoạt hình tiên hiệp", "xuyên không", "truyện tranh động", "chiến thần", "báo thù", "tận thế"],
+  cn_series: ["tổng tài", "hoạt hình tiên hiệp", "xuyên không", "hoạt hình vẽ tay", "truyện tranh động", "tận thế"],
+  youtube: ["review phim", "tóm tắt anime", "review phim tổng tài", "kiến thức thú vị"],
+  all_platforms: ["tổng tài", "hoạt hình tiên hiệp", "review phim", "xuyên không", "truyện tranh động"],
+};
+
+const PLATFORM_BADGE_STYLE = {
+  bilibili: { bg: "#00aeec", color: "#041b26", label: "Bilibili" },
+  douyin: { bg: "#fe2c55", color: "#ffffff", label: "Douyin" },
+  rednote: { bg: "#ff2442", color: "#ffffff", label: "RedNote" },
+  youtube: { bg: "#ef4444", color: "#ffffff", label: "YouTube" },
+};
+
+const SAFETY_STYLE = {
+  safe: { bg: "rgb(16 185 129 / 16%)", border: "rgb(16 185 129 / 45%)", color: "#6ee7b7" },
+  caution: { bg: "rgb(245 158 11 / 16%)", border: "rgb(245 158 11 / 45%)", color: "#fde68a" },
+  risk: { bg: "rgb(239 68 68 / 16%)", border: "rgb(239 68 68 / 45%)", color: "#fca5a5" },
+};
+
+export function DiscoverPage() {
+  const router = useRouter();
+  const { status, client } = useEngine();
+  const connected = status === "connected";
+
+  const [source, setSource] = useState("cn");
+  const [query, setQuery] = useState("tổng tài");
+  const [cnPlatforms, setCnPlatforms] = useState(["bilibili", "douyin", "rednote"]);
+  const [preferSeries, setPreferSeries] = useState(true);
+  const [searchLang, setSearchLang] = useState("vi");
+  const [sort, setSort] = useState("views");
+  const [timeFilter, setTimeFilter] = useState("month");
+  const [licenseFilter, setLicenseFilter] = useState("all");
+  const [durationFilter, setDurationFilter] = useState("all");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [result, setResult] = useState(null);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [queuing, setQueuing] = useState(false);
+  const [verifiedMap, setVerifiedMap] = useState({});
+  const [verifyingId, setVerifyingId] = useState("");
+
+  const toggleCnPlatform = (plat) => {
+    setCnPlatforms((prev) => {
+      if (prev.includes(plat)) {
+        return prev.length > 1 ? prev.filter((x) => x !== plat) : prev;
+      }
+      return [...prev, plat];
+    });
+  };
+
+  const resolveCovers = async (vids) => {
+    if (!client) return;
+    const toProxy = (vids || []).filter((v) => v.cover_path).slice(0, 36);
+    if (!toProxy.length) return;
+    const pairs = await Promise.all(
+      toProxy.map(async (v) => {
+        try {
+          const tk = await client.json("/api/media/tickets", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: v.cover_path, filename: "cover.jpg", download: "0" }),
+          });
+          return tk?.url ? [v.video_id, `${client.baseUrl}${tk.url}`] : null;
+        } catch {
+          return null;
+        }
+      })
+    );
+    const next = {};
+    pairs.forEach((p) => { if (p) next[p[0]] = p[1]; });
+    setCoverMap((prev) => ({ ...prev, ...next }));
+  };
+
+  const runSearch = async (overrideQuery = null, overrideOpts = {}) => {
+    const q = (overrideQuery !== null ? overrideQuery : query).trim();
+    if (!q) return;
+    if (!connected || !client) {
+      setError("Hãy kết nối Local Engine trước khi tìm video.");
+      return;
+    }
+    const targetSource = overrideOpts.source ?? source;
+    if (overrideQuery !== null) setQuery(q);
+    setLoading(true);
+    setError("");
+    setNotice("");
+    setSelectedIds(new Set());
+    try {
+      const data = await client.json("/api/discovery/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: targetSource,
+          query: q,
+          cn_platforms: overrideOpts.cnPlatforms ?? cnPlatforms,
+          prefer_series: overrideOpts.preferSeries ?? preferSeries,
+          search_lang: overrideOpts.searchLang ?? searchLang,
+          sort: overrideOpts.sort ?? sort,
+          time_filter: overrideOpts.timeFilter ?? timeFilter,
+          license_filter: overrideOpts.licenseFilter ?? licenseFilter,
+          duration_filter: overrideOpts.durationFilter ?? durationFilter,
+          limit: 24,
+        }),
+      });
+      setResult(data);
+    } catch (err) {
+      setError(err?.message || "Không tìm kiếm được nguồn video.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const switchSource = (nextSource) => {
+    setSource(nextSource);
+    const defaultQ = QUICK_TOPICS[nextSource]?.[0] || query;
+    setQuery(defaultQ);
+    setResult(null);
+    setError("");
+    setNotice("");
+  };
+
+  const verifyCopyright = async (videoId) => {
+    if (!client || !videoId) return;
+    setVerifyingId(videoId);
+    try {
+      const report = await client.json("/api/discovery/verify-license", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ video_id: videoId }),
+      });
+      setVerifiedMap((prev) => ({ ...prev, [videoId]: report }));
+    } catch (err) {
+      setError(err?.message || "Không kiểm tra được giấy phép video này.");
+    } finally {
+      setVerifyingId("");
+    }
+  };
+
+  const toggleSelect = (vid) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(vid)) next.delete(vid);
+      else next.add(vid);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    const vids = result?.videos || [];
+    if (!vids.length) return;
+    if (selectedIds.size === vids.length) setSelectedIds(new Set());
+    else setSelectedIds(new Set(vids.map((v) => v.video_id)));
+  };
+
+  const enqueueSelected = async () => {
+    const vids = (result?.videos || []).filter((v) => selectedIds.has(v.video_id));
+    if (!vids.length || !client) return;
+    setQueuing(true);
+    setNotice("");
+    setError("");
+    try {
+      const res = await client.json("/api/desktop/queue/enqueue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: vids.map((v) => ({
+            video_id: v.video_id,
+            title: v.title,
+            channel: `${v.platform || source}_discover`,
+            mode: "voice",
+            boost_level: 50,
+            config: {
+              gpu_boost_level: 50,
+              boost_gpu: true,
+              vocal_separation: Boolean(verifiedMap[v.video_id]?.needs_vocal_separation),
+            },
+          })),
+        }),
+      });
+      setNotice(`Đã đẩy ${res.added || vids.length} video vào Hàng đợi hàng loạt!`);
+      setSelectedIds(new Set());
+    } catch (err) {
+      setError(err?.message || "Không đẩy được vào hàng đợi.");
+    } finally {
+      setQueuing(false);
+    }
+  };
+
+  const openInSources = (videoUrl) => {
+    try {
+      window.sessionStorage.setItem("reupai:pending-source-url", videoUrl);
+    } catch {}
+    router.push(`/sources?url=${encodeURIComponent(videoUrl)}`);
+  };
+
+  const openSeriesList = (series) => {
+    const seriesUrl = String(series?.url || "").trim();
+    if (!seriesUrl || !/^https:\/\/space\.bilibili\.com\/\d+\/channel\/(?:collectiondetail|seriesdetail)\?sid=\d+/i.test(seriesUrl)) {
+      setError("Link danh sách tập Bilibili không hợp lệ.");
+      return;
+    }
+    window.open(seriesUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const videos = result?.videos || [];
+  const seriesCount = videos.filter((v) => v.is_series).length;
+  const outlierCount = videos.filter((v) => v.is_outlier).length;
+
+  const pillBtn = (active) => ({
+    padding: "4px 10px",
+    borderRadius: "7px",
+    border: `1px solid ${active ? "rgb(16 185 129 / 55%)" : "rgb(255 255 255 / 11%)"}`,
+    background: active ? "rgb(16 185 129 / 15%)" : "rgb(255 255 255 / 4%)",
+    color: active ? "#a7f3d0" : "#cbd5e1",
+    fontSize: "11.5px",
+    fontWeight: active ? 700 : 500,
+    cursor: "pointer",
+  });
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+      {/* Source Tabs + Search Box */}
+      <section className="panel" style={{ padding: "16px 18px" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: "8px", marginBottom: "14px" }}>
+          {SOURCE_TABS.map((tab) => {
+            const active = source === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => switchSource(tab.key)}
+                style={{
+                  textAlign: "left",
+                  padding: "10px 12px",
+                  borderRadius: "10px",
+                  border: `1px solid ${active ? "rgb(16 185 129 / 55%)" : "rgb(255 255 255 / 9%)"}`,
+                  background: active ? "rgb(16 185 129 / 11%)" : "rgb(255 255 255 / 2%)",
+                  color: "#f1f5f9",
+                  cursor: "pointer",
+                }}
+              >
+                <strong style={{ display: "block", fontSize: "12.5px", color: active ? "#6ee7b7" : "#f8fafc" }}>{tab.label}</strong>
+                <small className="muted" style={{ display: "block", fontSize: "11px", marginTop: "2px", lineHeight: 1.35 }}>{tab.desc}</small>
+              </button>
+            );
+          })}
+        </div>
+
+        <form
+          onSubmit={(e) => { e.preventDefault(); runSearch(); }}
+          style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "10px" }}
+        >
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Nhập chủ đề tiếng Việt (VD: tổng tài, hoạt hình tiên hiệp, xuyên không…)"
+            style={{
+              flex: "1 1 260px",
+              minHeight: "38px",
+              padding: "0 12px",
+              borderRadius: "8px",
+              border: "1px solid rgb(255 255 255 / 14%)",
+              background: "#0f1219",
+              color: "#f8fafc",
+              fontSize: "13px",
+            }}
+          />
+          {source === "youtube" && (
+            <select
+              value={searchLang}
+              onChange={(e) => setSearchLang(e.target.value)}
+              style={{ minHeight: "38px", padding: "0 10px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#e2e8f0", fontSize: "12px" }}
+            >
+              <option value="vi">Tìm tiếng Việt</option>
+              <option value="en">Dịch → Tiếng Anh</option>
+              <option value="zh">Dịch → Tiếng Trung</option>
+              <option value="ja">Dịch → Tiếng Nhật</option>
+              <option value="ko">Dịch → Tiếng Hàn</option>
+            </select>
+          )}
+          <button type="submit" className="btn primary" disabled={loading || !connected} style={{ minHeight: "38px", padding: "0 18px" }}>
+            {loading ? "Đang quét nguồn…" : "Tìm video"}
+          </button>
+          {source === "youtube" && (
+            <button
+              type="button"
+              className="btn"
+              disabled={loading || !connected}
+              onClick={() => { setLicenseFilter("cc"); runSearch(null, { licenseFilter: "cc" }); }}
+              style={{ minHeight: "38px", borderColor: "rgb(16 185 129 / 40%)", color: "#6ee7b7" }}
+            >
+              Lọc CC BY sạch
+            </button>
+          )}
+        </form>
+
+        {/* Quick Topic Chips */}
+        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "12px" }}>
+          {(QUICK_TOPICS[source] || []).map((t) => (
+            <button key={t} type="button" onClick={() => runSearch(t)} style={{ ...pillBtn(query === t), borderRadius: "999px", fontSize: "11px" }}>
+              {t}
+            </button>
+          ))}
+        </div>
+
+        {/* CN Platform Filters + Series Priority */}
+        {(source === "cn" || source === "all_platforms") && (
+          <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", fontSize: "12px" }}>
+            {source === "cn" && (
+              <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                <span className="muted">Nguồn TQ:</span>
+                {[["bilibili", "Bilibili"], ["douyin", "Douyin"], ["rednote", "RedNote"]].map(([k, lbl]) => (
+                  <button key={k} type="button" style={pillBtn(cnPlatforms.includes(k))} onClick={() => toggleCnPlatform(k)}>
+                    {cnPlatforms.includes(k) ? "✓ " : ""}{lbl}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              style={pillBtn(preferSeries)}
+              onClick={() => setPreferSeries((v) => !v)}
+              title="Đẩy các bộ dài tập / hợp tuyển (合集 / 全集) lên đầu"
+            >
+              {preferSeries ? "✓ " : ""}Ưu tiên Series dài tập
+            </button>
+            <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+              <span className="muted">Sắp xếp:</span>
+              {[["views", "Nhiều view nhất"], ["relevance", "Liên quan"], ["date", "Mới đăng"]].map(([k, lbl]) => (
+                <button key={k} type="button" style={pillBtn(sort === k)} onClick={() => setSort(k)}>{lbl}</button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* YouTube-specific filter rows */}
+        {source === "youtube" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "12px" }}>
+            <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+              <span className="muted" style={{ minWidth: "70px" }}>Sắp xếp:</span>
+              {[["relevance", "Liên quan"], ["views", "Nhiều view nhất"], ["date", "Mới đăng"]].map(([k, lbl]) => (
+                <button key={k} type="button" style={pillBtn(sort === k)} onClick={() => setSort(k)}>{lbl}</button>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+              <span className="muted" style={{ minWidth: "70px" }}>Thời gian:</span>
+              {[["all", "Mọi lúc"], ["today", "Hôm nay"], ["week", "7 ngày"], ["month", "30 ngày"], ["year", "1 năm"]].map(([k, lbl]) => (
+                <button key={k} type="button" style={pillBtn(timeFilter === k)} onClick={() => setTimeFilter(k)}>{lbl}</button>
+              ))}
+            </div>
+            <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+              <span className="muted" style={{ minWidth: "70px" }}>Loại nguồn:</span>
+              <button type="button" style={pillBtn(licenseFilter === "all" && durationFilter === "all")} onClick={() => { setLicenseFilter("all"); setDurationFilter("all"); }}>Tất cả</button>
+              <button type="button" style={pillBtn(licenseFilter === "cc")} onClick={() => setLicenseFilter(licenseFilter === "cc" ? "all" : "cc")}>Creative Commons (CC BY)</button>
+              <button type="button" style={pillBtn(durationFilter === "long")} onClick={() => setDurationFilter(durationFilter === "long" ? "all" : "long")}>Dài &gt; 20 phút</button>
+              <button type="button" style={pillBtn(durationFilter === "short")} onClick={() => setDurationFilter(durationFilter === "short" ? "all" : "short")}>Ngắn &lt; 4 phút</button>
+            </div>
+          </div>
+        )}
+
+        {result?.translated_query && (
+          <p className="muted" style={{ fontSize: "11.5px", marginTop: "10px", color: "#7dd3fc" }}>
+            Đã tự dịch từ khóa sang tiếng Trung: <strong>“{result.original_query}”</strong> → <strong>“{result.translated_query}”</strong>
+          </p>
+        )}
+        {error && <p role="alert" style={{ color: "#fda4af", marginTop: "8px", fontSize: "12.5px" }}>{error}</p>}
+        {notice && <p role="status" style={{ color: "#6ee7b7", marginTop: "8px", fontSize: "12.5px" }}>{notice}</p>}
+      </section>
+
+      {/* Results Grid */}
+      {result && (
+        <section className="panel" style={{ padding: "16px 18px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap", marginBottom: "12px" }}>
+            <div style={{ display: "flex", gap: "14px", flexWrap: "wrap", fontSize: "12.5px" }}>
+              <span>Tìm thấy: <strong>{videos.length}</strong> video</span>
+              <span>Series dài tập: <strong style={{ color: "#6ee7b7" }}>{seriesCount}</strong></span>
+              {result.median_views > 0 && <span>Trung vị: <strong>{formatViews(result.median_views)} view</strong></span>}
+              {outlierCount > 0 && <span>Đột biến (≥2×): <strong style={{ color: "#fcd34d" }}>{outlierCount}</strong></span>}
+            </div>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <button type="button" className="btn" onClick={toggleSelectAll} disabled={!videos.length}>
+                {selectedIds.size === videos.length && videos.length > 0 ? "Bỏ chọn hết" : "Chọn hết"}
+              </button>
+              <button type="button" className="btn primary" onClick={enqueueSelected} disabled={!selectedIds.size || queuing}>
+                {queuing ? "Đang đẩy hàng đợi…" : `+ Đẩy vào hàng đợi (${selectedIds.size})`}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(265px, 1fr))", gap: "12px" }}>
+            {videos.map((v, idx) => {
+              const checked = selectedIds.has(v.video_id);
+              const verified = verifiedMap[v.video_id];
+              const safetyScore = verified?.safety_score ?? v.safety_score;
+              const safetyLevel = verified?.safety_level ?? v.safety_level;
+              const safetyLabel = verified?.safety_label ?? v.safety_label;
+              const sStyle = SAFETY_STYLE[safetyLevel] || SAFETY_STYLE.safe;
+              const pKey = (v.platform || (source === "youtube" ? "youtube" : "bilibili")).toLowerCase();
+              const pBadge = PLATFORM_BADGE_STYLE[pKey] || PLATFORM_BADGE_STYLE.bilibili;
+              const imgSrc = v.thumbnail || "";
+
+              return (
+                <article
+                  key={v.video_id}
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    borderRadius: "12px",
+                    overflow: "hidden",
+                    border: `1px solid ${checked ? "rgb(16 185 129 / 60%)" : "rgb(255 255 255 / 9%)"}`,
+                    background: "#13161f",
+                  }}
+                >
+                  <div style={{ position: "relative", aspectRatio: "16 / 9", background: "#090b10", cursor: "pointer" }} onClick={() => toggleSelect(v.video_id)}>
+                    {imgSrc ? (
+                      <img src={imgSrc} alt={v.title} loading="lazy" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                    ) : (
+                      <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "#64748b", fontSize: "12px" }}>{pBadge.label}</div>
+                    )}
+                    {/* TOP-LEFT PLATFORM SOURCE BADGE + SERIES + OUTLIER */}
+                    <span style={{ position: "absolute", left: "8px", top: "8px", display: "inline-flex", gap: "5px", alignItems: "center", flexWrap: "wrap", maxWidth: "calc(100% - 16px)" }}>
+                      <input type="checkbox" checked={checked} onChange={() => {}} aria-label={`Chọn ${v.title}`} style={{ width: "15px", height: "15px", cursor: "pointer" }} />
+                      <span style={{ padding: "2px 7px", borderRadius: "5px", background: pBadge.bg, color: pBadge.color, fontSize: "10.5px", fontWeight: 800, boxShadow: "0 2px 6px rgba(0,0,0,0.45)" }}>
+                        {v.platform_label || pBadge.label}
+                      </span>
+                      {v.is_series_collection ? (
+                        <span style={{ padding: "2px 7px", borderRadius: "5px", background: "rgba(16, 185, 129, 0.94)", color: "#052e16", fontSize: "10.5px", fontWeight: 800 }}>
+                          {v.episodes_count} tập
+                        </span>
+                      ) : v.is_series ? (
+                        <span style={{ padding: "2px 7px", borderRadius: "5px", background: "rgba(16, 185, 129, 0.92)", color: "#052e16", fontSize: "10px", fontWeight: 800 }}>
+                          Series dài tập
+                        </span>
+                      ) : null}
+                      {v.is_outlier && (
+                        <span style={{ padding: "2px 7px", borderRadius: "999px", background: "rgba(245, 158, 11, 0.94)", color: "#0b0d13", fontSize: "10px", fontWeight: 800 }}>
+                          ×{v.outlier_ratio} trung vị
+                        </span>
+                      )}
+                      {v.is_cc && (
+                        <span style={{ padding: "2px 6px", borderRadius: "5px", background: "rgba(16, 185, 129, 0.92)", color: "#052e16", fontSize: "10px", fontWeight: 800 }}>
+                          CC BY
+                        </span>
+                      )}
+                    </span>
+                    {v.duration > 0 && (
+                      <span style={{ position: "absolute", right: "8px", bottom: "8px", padding: "2px 6px", borderRadius: "5px", background: "rgba(0,0,0,0.82)", color: "#f8fafc", fontSize: "10.5px", fontWeight: 700 }}>
+                        {formatDuration(v.duration)}
+                      </span>
+                    )}
+                    <span style={{ position: "absolute", left: "8px", bottom: "8px", padding: "1px 6px", borderRadius: "5px", background: "rgba(0,0,0,0.72)", color: "#cbd5e1", fontSize: "10px", fontWeight: 700 }}>
+                      #{idx + 1}
+                    </span>
+                  </div>
+                  <div style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: "6px", flex: 1 }}>
+                    <strong style={{ fontSize: "12.5px", lineHeight: 1.35, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                      {v.title}
+                    </strong>
+                    <small className="muted" style={{ fontSize: "11px" }}>
+                      {v.is_series_collection
+                        ? `Trọn bộ ${v.episodes_count} tập · Kênh ${v.channel || pBadge.label}`
+                        : `${v.view_count > 0 ? `${formatViews(v.view_count)} lượt xem · ` : ""}${v.channel || pBadge.label}`}
+                    </small>
+
+                    {safetyScore !== undefined && (
+                      <div style={{ padding: "5px 8px", borderRadius: "7px", background: sStyle.bg, border: `1px solid ${sStyle.border}`, color: sStyle.color, fontSize: "11px", lineHeight: 1.35 }}>
+                        <strong>Điểm sạch: {safetyScore}/100 · {safetyLabel}</strong>
+                        {verified?.recommendation && <div style={{ color: "#e2e8f0", marginTop: "2px", fontSize: "10.5px" }}>{verified.recommendation}</div>}
+                      </div>
+                    )}
+
+                    <div style={{ display: "flex", gap: "6px", marginTop: "auto", paddingTop: "6px", flexWrap: "wrap" }}>
+                      <button type="button" className="btn primary" style={{ flex: 1, fontSize: "11.5px", minHeight: "30px" }} onClick={() => v.is_series_collection ? openSeriesList(v) : openInSources(v.url)}>
+                        {v.is_series_collection ? "Xem danh sách tập ↗" : "Làm Vietsub / Voice"}
+                      </button>
+                      {pKey === "youtube" && (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ fontSize: "11px", minHeight: "30px", padding: "0 9px" }}
+                          disabled={verifyingId === v.video_id}
+                          onClick={() => verifyCopyright(v.video_id)}
+                        >
+                          {verifyingId === v.video_id ? "Đang check…" : "Check bản quyền"}
+                        </button>
+                      )}
+                      <a href={v.url} target="_blank" rel="noreferrer" className="btn" style={{ fontSize: "11.5px", minHeight: "30px", padding: "0 9px" }} title="Mở link gốc">
+                        ↗
+                      </a>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
