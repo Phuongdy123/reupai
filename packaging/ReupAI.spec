@@ -108,6 +108,23 @@ for tool in ("ffmpeg", "ffprobe"):
 
 icon_path = ROOT / "packaging" / "reupai.ico"
 
+hiddenimports += [
+    "local_engine",
+    "services.youtube_discovery",
+    "services.auto_pipeline",
+    "services.ai_recap_studio",
+    "services.voice_cloning",
+    "services.shorts_highlighter",
+    "services.batch_queue",
+    "services.desktop_telemetry",
+    "services.desktop_notifications",
+    "services.desktop_client",
+    "services.storage_manager",
+    "services.lama_inpainter",
+    "services.cloud_inpainter",
+    "services.migan",
+]
+
 a = Analysis(
     [str(APP / "desktop_entry.py")],
     pathex=[str(APP), str(ROOT)],

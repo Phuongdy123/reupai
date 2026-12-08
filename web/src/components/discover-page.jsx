@@ -215,11 +215,13 @@ export function DiscoverPage() {
         body: JSON.stringify({
           items: vids.map((v) => ({
             video_id: v.video_id,
+            url: v.url || "",
             title: v.title,
             channel: `${v.platform || source}_discover`,
-            mode: "voice",
+            mode: "voiceover",
             boost_level: 50,
             config: {
+              url: v.url || "",
               gpu_boost_level: 50,
               boost_gpu: true,
               vocal_separation: Boolean(verifiedMap[v.video_id]?.needs_vocal_separation),
@@ -301,11 +303,12 @@ export function DiscoverPage() {
         body: JSON.stringify({
           items: eps.map((e) => ({
             video_id: e.video_id,
+            url: e.url || "",
             title: e.title,
             channel: "bilibili_series",
-            mode: "voice",
+            mode: "voiceover",
             boost_level: 50,
-            config: { gpu_boost_level: 50, boost_gpu: true },
+            config: { url: e.url || "", gpu_boost_level: 50, boost_gpu: true },
           })),
         }),
       });

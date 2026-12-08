@@ -362,6 +362,50 @@ class DesktopPowerSuiteTests(unittest.TestCase):
         self.assertEqual(res["episodes"][0]["video_id"], "BV1ep1111111")
         self.assertIn("/api/cover?url=", res["episodes"][0]["cover_path"])
 
+    def test_batch_queue_runner_and_recap_apply_normalize_mode_and_url(self):
+        import local_engine
+
+        self.assertEqual(local_engine._normalize_process_modes("voice"), ["voiceover"])
+        self.assertEqual(local_engine._normalize_process_modes("voiceover"), ["voiceover"])
+        self.assertEqual(local_engine._normalize_process_modes("subtitle"), ["subtitle"])
+        self.assertEqual(local_engine._normalize_process_modes("both"), ["subtitle", "voiceover"])
+
+        captured_bodies = []
+
+        def _fake_api_process(body, _req):
+            captured_bodies.append(body)
+            return {"ok": True}
+
+        with (
+            patch.object(local_engine, "api_process", side_effect=_fake_api_process),
+            patch.object(local_engine, "api_process_status", return_value={"status": "completed", "percent": 100}),
+            patch.object(local_engine, "local_source_for_process", return_value=Path("dummy.mp4")),
+            patch.object(local_engine.time, "sleep", return_value=None),
+        ):
+            local_engine._run_queued_batch_item({
+                "video_id": "BV1test999",
+                "url": "https://www.bilibili.com/video/BV1test999",
+                "channel": "bilibili_discover",
+                "mode": "voice",
+                "config": {"gpu_boost_level": 50, "boost_gpu": True},
+            })
+            applied = local_engine.studio_recap_apply(
+                {
+                    "video_id": "BV1test999",
+                    "channel": "default",
+                    "mode": "voice",
+                    "voice": "Trúc Ly",
+                    "scenes": [{"time_range": "00:00 - 00:10", "narration": "Lời bình mới"}],
+                },
+                True,
+            )
+
+        self.assertEqual(len(captured_bodies), 2)
+        self.assertEqual(captured_bodies[0].mode, "voiceover")
+        self.assertEqual(captured_bodies[0].url, "https://www.bilibili.com/video/BV1test999")
+        self.assertEqual(captured_bodies[1].mode, "voiceover")
+        self.assertEqual(applied["mode"], "voiceover")
+
 
 if __name__ == "__main__":
     unittest.main()

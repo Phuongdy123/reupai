@@ -118,7 +118,7 @@ from services.library_api import (
 from services.windows_distribution import distribution_info
 
 
-ENGINE_VERSION = "0.2.73"
+ENGINE_VERSION = "0.2.74"
 ENGINE_CAPABILITIES = {
     "verified_updates": not distribution_info()["managedUpdates"],
     "store_updates": distribution_info()["channel"] == "msix",
@@ -149,6 +149,9 @@ ENGINE_CAPABILITIES = {
     "social_connection_storage": True,
     "ultra_clean_inpainting": True,
     "desktop_power_suite": True,
+    "discovery_suite": True,
+    "auto_pipeline_studio": True,
+    "recap_studio": True,
 }
 LOCAL_TOKEN_PATH = get_local_token_path()
 ensure_runtime_dirs()
@@ -2140,29 +2143,57 @@ from services.storage_manager import (
 )
 
 
+def _normalize_process_modes(raw_mode: str) -> list[str]:
+    m = str(raw_mode or "subtitle").strip().lower()
+    if m == "both":
+        return ["subtitle", "voiceover"]
+    if m in {"voice", "voiceover"}:
+        return ["voiceover"]
+    return ["subtitle"]
+
+
+def _ensure_source_ready(video_id: str, channel: str, raw_url: str = "") -> str:
+    url = str(raw_url or "").strip()
+    if url.startswith(("http://", "https://")) and local_source_for_process(channel, video_id) is None:
+        try:
+            api_download(DownloadRequest(video_id=video_id, url=url), local_only=True)
+        except Exception:
+            # Allow pipeline_worker to attempt direct URL download if api_download rejects platform
+            pass
+    return url
+
+
 def _run_queued_batch_item(item: dict[str, Any]) -> None:
     video_id = str(item.get("video_id") or "").strip()
     channel = str(item.get("channel") or "default")
-    mode = str(item.get("mode") or "subtitle")
     cfg = dict(item.get("config") or {})
-    body = ProcessRequest(
-        video_id=video_id,
-        channel=channel,
-        mode=mode,
-        **{k: v for k, v in cfg.items() if k in ProcessRequest.model_fields},
-    )
-    api_process(body, local_request())
-    deadline = time.time() + 6 * 3600
-    while time.time() < deadline:
-        time.sleep(2.0)
-        st = api_process_status(video_id=video_id, channel=channel, mode=mode)
-        status = str((st or {}).get("status") or "").lower()
-        if status in {"completed", "done"}:
-            return
-        if status in {"failed", "error", "stopped", "cancelled"}:
-            detail = str((st or {}).get("error") or (st or {}).get("message") or f"Job {status}")
-            raise RuntimeError(detail)
-    raise RuntimeError("Quá thời gian chờ xử lý video trong hàng đợi.")
+    raw_url = str(item.get("url") or cfg.get("url") or "").strip()
+    resolved_url = _ensure_source_ready(video_id, channel, raw_url)
+    modes = _normalize_process_modes(str(item.get("mode") or "subtitle"))
+    proc_kwargs = {k: v for k, v in cfg.items() if k in ProcessRequest.model_fields and k not in {"video_id", "channel", "mode", "url"}}
+    for mode in modes:
+        body = ProcessRequest(
+            url=resolved_url,
+            video_id=video_id,
+            channel=channel,
+            mode=mode,
+            **proc_kwargs,
+        )
+        api_process(body, local_request())
+        deadline = time.time() + 6 * 3600
+        finished = False
+        while time.time() < deadline:
+            time.sleep(2.0)
+            st = api_process_status(video_id=video_id, channel=channel, mode=mode)
+            status = str((st or {}).get("status") or "").lower()
+            if status in {"completed", "done"}:
+                finished = True
+                break
+            if status in {"failed", "error", "stopped", "cancelled"}:
+                detail = str((st or {}).get("error") or (st or {}).get("message") or f"Job {status}")
+                raise RuntimeError(detail)
+        if not finished:
+            raise RuntimeError("Quá thời gian chờ xử lý video trong hàng đợi.")
 
 
 @app.on_event("startup")
@@ -2399,7 +2430,7 @@ def studio_recap_sources(_: bool = Depends(require_token)):
         has_sub = bool(v.get("subtitle_done") or v.get("subtitle_url"))
         if not (has_voice or has_sub or v.get("downloaded")):
             continue
-        preferred_mode = "voice" if has_voice else "subtitle"
+        preferred_mode = "voiceover" if has_voice else "subtitle"
         raw_thumb = str(v.get("thumbnail") or v.get("cover") or v.get("poster") or "").strip()
         cover_path = f"/api/cover?url={quote(raw_thumb, safe='')}" if raw_thumb.startswith(("http://", "https://")) else ""
         seen.add(vid)
@@ -2429,9 +2460,10 @@ def studio_recap_source_script(
     """Load real SRT/subtitle transcript of an existing output video for rewriting."""
     vid = validate_video_id(video_id)
     ch = validate_channel(channel)
+    norm_mode = "voiceover" if str(mode or "").strip().lower() in {"voice", "voiceover"} else "subtitle"
     lines_out: list[str] = []
     try:
-        edit_data = api_output_edit(video_id=vid, channel=ch, mode=mode)
+        edit_data = api_output_edit(video_id=vid, channel=ch, mode=norm_mode)
         sub_lines = (edit_data or {}).get("lines") or []
         for ln in sub_lines:
             txt = str(ln.get("translated_text") or ln.get("text") or "").strip()
@@ -2502,9 +2534,9 @@ def studio_recap_apply(payload: dict[str, Any], _: bool = Depends(require_token)
     """Re-process the selected video using the newly rewritten AI Review script."""
     vid = validate_video_id(str(payload.get("video_id") or "").strip())
     ch = validate_channel(str(payload.get("channel") or "default"))
-    mode = str(payload.get("mode") or "voice").strip().lower()
-    if mode not in {"voice", "subtitle"}:
-        mode = "voice"
+    raw_mode = str(payload.get("mode") or "voiceover").strip().lower()
+    mode = "voiceover" if raw_mode in {"voice", "voiceover"} else "subtitle"
+    raw_url = str(payload.get("url") or "").strip()
     voice = str(payload.get("voice") or "Trúc Ly")
     boost_level = max(0, min(100, int(payload.get("gpu_boost_level", 50))))
     scenes = payload.get("scenes")
@@ -2538,8 +2570,8 @@ def studio_recap_apply(payload: dict[str, Any], _: bool = Depends(require_token)
         "gpu_boost_level": boost_level,
         "boost_gpu": boost_level > 0,
     }
-    filtered_kwargs = {k: v for k, v in req_kwargs.items() if k in ProcessRequest.model_fields}
-    body = ProcessRequest(video_id=vid, channel=ch, mode=mode, **filtered_kwargs)
+    filtered_kwargs = {k: v for k, v in req_kwargs.items() if k in ProcessRequest.model_fields and k not in {"url", "video_id", "channel", "mode"}}
+    body = ProcessRequest(url=raw_url, video_id=vid, channel=ch, mode=mode, **filtered_kwargs)
     api_process(body, local_request())
     return {
         "ok": True,
@@ -2691,21 +2723,25 @@ def studio_auto_pipeline_run(payload: dict[str, Any], _: bool = Depends(require_
     def _run_one_video(video: dict[str, Any], pcfg: dict[str, Any], on_prog) -> dict[str, Any]:
         vid = str(video.get("video_id") or "").strip()
         channel = str(video.get("active_channel") or video.get("channel") or "default")
-        mode = str(pcfg.get("mode") or "voice")
+        mode = _normalize_process_modes(str(pcfg.get("mode") or "voiceover"))[-1]
         title = str(video.get("title") or vid)
-        req_fields = {k: v for k, v in pcfg.items() if k in ProcessRequest.model_fields and k not in {"video_id", "channel", "mode"}}
-        body = ProcessRequest(video_id=vid, channel=channel, mode=mode, **req_fields)
+        raw_url = str(video.get("url") or pcfg.get("url") or "").strip()
+        resolved_url = _ensure_source_ready(vid, channel, raw_url)
+        req_fields = {k: v for k, v in pcfg.items() if k in ProcessRequest.model_fields and k not in {"video_id", "channel", "mode", "url"}}
+        body = ProcessRequest(url=resolved_url, video_id=vid, channel=channel, mode=mode, **req_fields)
         api_process(body, local_request())
         deadline = time.time() + 4 * 3600
         while time.time() < deadline:
             time.sleep(2.0)
             st = api_process_status(video_id=vid, channel=channel, mode=mode) or {}
             status = str(st.get("status") or "").lower()
-            pct = int(st.get("progress") or 0)
+            raw_pct = st.get("percent")
+            pct = int(raw_pct if raw_pct is not None else (st.get("progress") or 0))
             msg = str(st.get("message") or st.get("stage") or "Đang xử lý…")
             on_prog(pct, msg)
             if status in {"completed", "done"}:
-                out_path = str(st.get("output_path") or "")
+                res_file = find_result_file(channel, vid, mode)
+                out_path = str(res_file) if res_file else str(st.get("output_path") or "")
                 rel_path = ""
                 if out_path:
                     try:

@@ -154,6 +154,7 @@ class DesktopBatchQueue:
                 entry = {
                     "id": uuid.uuid4().hex[:10],
                     "video_id": video_id,
+                    "url": str(raw.get("url") or cfg.get("url") or "").strip(),
                     "title": str(raw.get("title") or video_id)[:140],
                     "channel": str(raw.get("channel") or "default"),
                     "mode": str(raw.get("mode") or "both"),

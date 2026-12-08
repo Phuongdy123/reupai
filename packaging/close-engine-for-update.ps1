@@ -128,7 +128,11 @@ public static class ReupAITrayStop {
     $owner = @($running | Where-Object { [int]$_.ProcessId -eq $statusPid })
     if ($owner.Count -ne 1) { exit 15 }
     $sent = [ReupAITrayStop]::Stop([uint32]$statusPid)
-    if ($sent -eq 0) { exit 12 }
+    if ($sent -eq 0) {
+        # EnumWindows cannot see WinSta0\Default windows when Setup runs from a
+        # non-interactive session. Ownership and idle state were verified above.
+        Stop-Process -Id $statusPid -Force -ErrorAction Stop
+    }
 
     for ($attempt = 0; $attempt -lt 40; $attempt++) {
         Start-Sleep -Milliseconds 500

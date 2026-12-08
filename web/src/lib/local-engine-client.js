@@ -150,7 +150,10 @@ export class LocalEngineClient {
         if (detail && typeof detail === "object") return detail.message || detail.msg || "";
         return "";
       };
-      const detail = formatDetail(data.detail);
+      const rawDetail = formatDetail(data.detail);
+      const detail = (response.status === 404 && (!rawDetail || /^not\s+found$/i.test(rawDetail)))
+        ? "Local Engine đang chạy trên máy là bản cũ chưa có API này. Hãy cài đặt hoặc khởi động lại bản ReupAI Local Engine mới nhất."
+        : rawDetail;
       const error = new Error(detail || `Local Engine HTTP ${response.status}`);
       error.status = response.status;
       error.path = path;

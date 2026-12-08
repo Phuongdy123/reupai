@@ -214,7 +214,7 @@ export function RecapStudioPage() {
     setError("");
     setApplyJob({ status: "processing", progress: 4, message: "Đang gửi kịch bản mới sang Local Engine để xử lý lại video…" });
     try {
-      await client.json("/api/studio/recap/apply", {
+      const applied = await client.json("/api/studio/recap/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -226,14 +226,15 @@ export function RecapStudioPage() {
           scenes: recap.scenes,
         }),
       });
+      const pollMode = applied?.mode || (applyMode === "voice" ? "voiceover" : applyMode);
       for (let i = 0; i < 900; i += 1) {
         await new Promise((r) => setTimeout(r, 2000));
-        const qs = new URLSearchParams({ channel: picked.channel || "default", mode: applyMode });
+        const qs = new URLSearchParams({ channel: picked.channel || "default", mode: pollMode });
         const st = await client.json(`/api/jobs/${encodeURIComponent(picked.video_id)}?${qs.toString()}`, { cache: "no-store" });
         const statusStr = String(st?.status || "").toLowerCase();
         setApplyJob({
           status: statusStr || "processing",
-          progress: Number(st?.progress || 0),
+          progress: Number(st?.percent ?? st?.progress ?? 0),
           message: st?.message || st?.stage || "Đang xử lý lại video theo kịch bản mới…",
         });
         if (statusStr === "completed" || statusStr === "done") {
