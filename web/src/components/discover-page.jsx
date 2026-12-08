@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useEngine } from "./engine-provider";
 
@@ -71,6 +71,14 @@ export function DiscoverPage() {
   const [queuing, setQueuing] = useState(false);
   const [verifiedMap, setVerifiedMap] = useState({});
   const [verifyingId, setVerifyingId] = useState("");
+  const [coverMap, setCoverMap] = useState({});
+  const coverObjectUrls = useRef(new Set());
+  const coverSearchId = useRef(0);
+
+  useEffect(() => () => {
+    coverObjectUrls.current.forEach((url) => URL.revokeObjectURL(url));
+    coverObjectUrls.current.clear();
+  }, []);
 
   const toggleCnPlatform = (plat) => {
     setCnPlatforms((prev) => {
@@ -81,27 +89,29 @@ export function DiscoverPage() {
     });
   };
 
-  const resolveCovers = async (vids) => {
+  const resolveCovers = async (vids, searchId) => {
     if (!client) return;
     const toProxy = (vids || []).filter((v) => v.cover_path).slice(0, 36);
     if (!toProxy.length) return;
-    const pairs = await Promise.all(
-      toProxy.map(async (v) => {
+    await Promise.all(toProxy.map(async (v) => {
         try {
-          const tk = await client.json("/api/media/tickets", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ path: v.cover_path, filename: "cover.jpg", download: "0" }),
+          const response = await client.request(v.cover_path, {
+            method: "GET",
+            headers: { Accept: "image/avif,image/webp,image/*,*/*" },
           });
-          return tk?.url ? [v.video_id, `${client.baseUrl}${tk.url}`] : null;
+          const type = response.headers.get("content-type") || "";
+          if (!response.ok || !type.toLowerCase().startsWith("image/")) return;
+          const url = URL.createObjectURL(await response.blob());
+          if (coverSearchId.current !== searchId) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+          coverObjectUrls.current.add(url);
+          setCoverMap((prev) => ({ ...prev, [v.video_id]: url }));
         } catch {
-          return null;
+          // Keep the direct thumbnail as a fallback if the local proxy fails.
         }
-      })
-    );
-    const next = {};
-    pairs.forEach((p) => { if (p) next[p[0]] = p[1]; });
-    setCoverMap((prev) => ({ ...prev, ...next }));
+      }));
   };
 
   const runSearch = async (overrideQuery = null, overrideOpts = {}) => {
@@ -112,6 +122,10 @@ export function DiscoverPage() {
       return;
     }
     const targetSource = overrideOpts.source ?? source;
+    const searchId = ++coverSearchId.current;
+    coverObjectUrls.current.forEach((url) => URL.revokeObjectURL(url));
+    coverObjectUrls.current.clear();
+    setCoverMap({});
     if (overrideQuery !== null) setQuery(q);
     setLoading(true);
     setError("");
@@ -135,6 +149,7 @@ export function DiscoverPage() {
         }),
       });
       setResult(data);
+      void resolveCovers(data.videos, searchId);
     } catch (err) {
       setError(err?.message || "Không tìm kiếm được nguồn video.");
     } finally {
@@ -350,11 +365,11 @@ export function DiscoverPage() {
             )}
             <button
               type="button"
-              style={pillBtn(preferSeries)}
+              style={{ ...pillBtn(preferSeries), padding: "3px 8px", borderRadius: "999px", fontSize: "10px", lineHeight: 1.1, whiteSpace: "nowrap" }}
               onClick={() => setPreferSeries((v) => !v)}
               title="Đẩy các bộ dài tập / hợp tuyển (合集 / 全集) lên đầu"
             >
-              {preferSeries ? "✓ " : ""}Ưu tiên Series dài tập
+              {preferSeries ? "✓ " : ""}Ưu tiên Series
             </button>
             <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
               <span className="muted">Sắp xếp:</span>
@@ -429,7 +444,7 @@ export function DiscoverPage() {
               const sStyle = SAFETY_STYLE[safetyLevel] || SAFETY_STYLE.safe;
               const pKey = (v.platform || (source === "youtube" ? "youtube" : "bilibili")).toLowerCase();
               const pBadge = PLATFORM_BADGE_STYLE[pKey] || PLATFORM_BADGE_STYLE.bilibili;
-              const imgSrc = v.thumbnail || "";
+              const imgSrc = coverMap[v.video_id] || v.thumbnail || "";
 
               return (
                 <article
