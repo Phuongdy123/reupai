@@ -6,6 +6,7 @@ REUP_DATA_DIR or REUP_ENV=production to use %LOCALAPPDATA%\ReupAI.
 
 import os
 import shutil
+import sys
 from pathlib import Path
 
 
@@ -24,6 +25,8 @@ def _production_root() -> Path:
 
 
 def is_production() -> bool:
+    if getattr(sys, "frozen", False):
+        return True
     return os.getenv("REUP_ENV", "development").strip().lower() in {
         "production",
         "prod",

@@ -74,6 +74,9 @@ export function DiscoverPage() {
   const [coverMap, setCoverMap] = useState({});
   const coverObjectUrls = useRef(new Set());
   const coverSearchId = useRef(0);
+  const [seriesModal, setSeriesModal] = useState(null);
+  const [seriesLoading, setSeriesLoading] = useState(false);
+  const [seriesSelected, setSeriesSelected] = useState(() => new Set());
 
   useEffect(() => () => {
     coverObjectUrls.current.forEach((url) => URL.revokeObjectURL(url));
@@ -240,13 +243,79 @@ export function DiscoverPage() {
     router.push(`/sources?url=${encodeURIComponent(videoUrl)}`);
   };
 
-  const openSeriesList = (series) => {
-    const seriesUrl = String(series?.url || "").trim();
-    if (!seriesUrl || !/^https:\/\/space\.bilibili\.com\/\d+\/channel\/(?:collectiondetail|seriesdetail)\?sid=\d+/i.test(seriesUrl)) {
-      setError("Link danh sách tập Bilibili không hợp lệ.");
-      return;
+  const openSeriesList = async (item) => {
+    if (!client) return;
+    setError("");
+    setSeriesSelected(new Set());
+    setSeriesModal({
+      series_title: item.title || "Danh sách tập Series",
+      channel: item.channel || "",
+      series_url: item.url || "",
+      channel_url: item.channel_url || "",
+      episodes: [],
+      collections: [],
+    });
+    setSeriesLoading(true);
+    try {
+      const data = await client.json("/api/discovery/series-episodes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          video_id: item.video_id || "",
+          url: item.url || "",
+          mid: item.mid || 0,
+          series_id: item.series_id || "",
+          series_kind: item.series_kind || "",
+        }),
+      });
+      setSeriesModal(data);
+      const allToProxy = [...(data.episodes || []), ...(data.collections || [])];
+      if (allToProxy.length) {
+        void resolveCovers(allToProxy, coverSearchId.current);
+      }
+    } catch (err) {
+      setError(err?.message || "Không tải được danh sách tập Series.");
+      setSeriesModal(null);
+    } finally {
+      setSeriesLoading(false);
     }
-    window.open(seriesUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const toggleSeriesEp = (vid) => {
+    setSeriesSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(vid)) next.delete(vid);
+      else next.add(vid);
+      return next;
+    });
+  };
+
+  const enqueueSeriesEpisodes = async () => {
+    const eps = (seriesModal?.episodes || []).filter((e) => seriesSelected.has(e.video_id));
+    if (!eps.length || !client) return;
+    setQueuing(true);
+    try {
+      const res = await client.json("/api/desktop/queue/enqueue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: eps.map((e) => ({
+            video_id: e.video_id,
+            title: e.title,
+            channel: "bilibili_series",
+            mode: "voice",
+            boost_level: 50,
+            config: { gpu_boost_level: 50, boost_gpu: true },
+          })),
+        }),
+      });
+      setNotice(`Đã đẩy ${res.added || eps.length} tập trong Series vào Hàng đợi!`);
+      setSeriesModal(null);
+    } catch (err) {
+      setError(err?.message || "Không đẩy được các tập Series vào hàng đợi.");
+    } finally {
+      setQueuing(false);
+    }
   };
 
   const videos = result?.videos || [];
@@ -471,13 +540,23 @@ export function DiscoverPage() {
                         {v.platform_label || pBadge.label}
                       </span>
                       {v.is_series_collection ? (
-                        <span style={{ padding: "2px 7px", borderRadius: "5px", background: "rgba(16, 185, 129, 0.94)", color: "#052e16", fontSize: "10.5px", fontWeight: 800 }}>
-                          {v.episodes_count} tập
-                        </span>
+                        <button
+                          type="button"
+                          onClick={(ev) => { ev.stopPropagation(); void openSeriesList(v); }}
+                          title="Bấm để mở danh sách tất cả các tập trong Series này"
+                          style={{ border: "none", padding: "2px 7px", borderRadius: "5px", background: "rgba(16, 185, 129, 0.94)", color: "#052e16", fontSize: "10.5px", fontWeight: 800, cursor: "pointer" }}
+                        >
+                          {v.episodes_count} tập ▾
+                        </button>
                       ) : v.is_series ? (
-                        <span style={{ padding: "2px 7px", borderRadius: "5px", background: "rgba(16, 185, 129, 0.92)", color: "#052e16", fontSize: "10px", fontWeight: 800 }}>
-                          Series dài tập
-                        </span>
+                        <button
+                          type="button"
+                          onClick={(ev) => { ev.stopPropagation(); void openSeriesList(v); }}
+                          title="Bấm để xem toàn bộ danh sách tập / bộ Series của video này"
+                          style={{ border: "none", padding: "2px 7px", borderRadius: "5px", background: "rgba(16, 185, 129, 0.92)", color: "#052e16", fontSize: "10px", fontWeight: 800, cursor: "pointer" }}
+                        >
+                          Series dài tập ▾
+                        </button>
                       ) : null}
                       {v.is_outlier && (
                         <span style={{ padding: "2px 7px", borderRadius: "999px", background: "rgba(245, 158, 11, 0.94)", color: "#0b0d13", fontSize: "10px", fontWeight: 800 }}>
@@ -518,8 +597,19 @@ export function DiscoverPage() {
 
                     <div style={{ display: "flex", gap: "6px", marginTop: "auto", paddingTop: "6px", flexWrap: "wrap" }}>
                       <button type="button" className="btn primary" style={{ flex: 1, fontSize: "11.5px", minHeight: "30px" }} onClick={() => v.is_series_collection ? openSeriesList(v) : openInSources(v.url)}>
-                        {v.is_series_collection ? "Xem danh sách tập ↗" : "Làm Vietsub / Voice"}
+                        {v.is_series_collection ? "Xem danh sách tập" : "Làm Vietsub / Voice"}
                       </button>
+                      {!v.is_series_collection && v.is_series && (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ fontSize: "11px", minHeight: "30px", padding: "0 9px", borderColor: "rgb(16 185 129 / 45%)", color: "#6ee7b7" }}
+                          onClick={() => openSeriesList(v)}
+                          title="Mở danh sách các tập trong Series của video này"
+                        >
+                          List Series
+                        </button>
+                      )}
                       {pKey === "youtube" && (
                         <button
                           type="button"
@@ -541,6 +631,130 @@ export function DiscoverPage() {
             })}
           </div>
         </section>
+      )}
+
+      {/* Series Episode List Modal */}
+      {seriesModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => { if (e.target === e.currentTarget) setSeriesModal(null); }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 80,
+            background: "rgba(6, 8, 14, 0.78)",
+            backdropFilter: "blur(6px)",
+            display: "grid",
+            placeItems: "center",
+            padding: "18px",
+          }}
+        >
+          <div style={{ width: "min(860px, 100%)", maxHeight: "88vh", display: "flex", flexDirection: "column", borderRadius: "14px", border: "1px solid rgb(255 255 255 / 14%)", background: "#11141c", color: "#f8fafc", overflow: "hidden" }}>
+            <div style={{ padding: "14px 18px", borderBottom: "1px solid rgb(255 255 255 / 9%)", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px" }}>
+              <div>
+                <span style={{ display: "inline-block", padding: "2px 8px", borderRadius: "999px", background: "rgb(16 185 129 / 18%)", color: "#6ee7b7", fontSize: "10.5px", fontWeight: 700, marginBottom: "4px" }}>
+                  DANH SÁCH SERIES / TẬP PHIM
+                </span>
+                <h3 style={{ margin: 0, fontSize: "16px" }}>{seriesModal.series_title}</h3>
+                {seriesModal.channel && <small className="muted">Kênh: {seriesModal.channel}</small>}
+              </div>
+              <button type="button" className="btn" onClick={() => setSeriesModal(null)}>Đóng</button>
+            </div>
+
+            <div style={{ padding: "12px 18px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "12px", flex: 1 }}>
+              {seriesLoading ? (
+                <p className="muted" style={{ padding: "24px 0", textAlign: "center" }}>Đang tải danh sách các tập từ Bilibili…</p>
+              ) : (
+                <>
+                  {seriesModal.collections?.length > 0 && (
+                    <div>
+                      <strong style={{ display: "block", fontSize: "12px", color: "#6ee7b7", marginBottom: "6px" }}>
+                        Các Bộ Series khác trên kênh này ({seriesModal.collections.length} bộ):
+                      </strong>
+                      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                        {seriesModal.collections.map((col) => (
+                          <button key={col.video_id} type="button" className="btn" style={{ fontSize: "11.5px", padding: "4px 10px" }} onClick={() => openSeriesList(col)}>
+                            {col.title} ({col.episodes_count} tập)
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: "12.5px" }}>Tổng cộng: {seriesModal.episodes?.length || 0} tập</strong>
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                      {seriesModal.episodes?.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => {
+                              const allIds = (seriesModal.episodes || []).map((e) => e.video_id);
+                              setSeriesSelected(seriesSelected.size === allIds.length ? new Set() : new Set(allIds));
+                            }}
+                          >
+                            {seriesSelected.size === (seriesModal.episodes?.length || 0) ? "Bỏ chọn tất cả" : "Chọn tất cả tập"}
+                          </button>
+                          <button type="button" className="btn primary" disabled={!seriesSelected.size || queuing} onClick={enqueueSeriesEpisodes}>
+                            + Đẩy vào hàng đợi ({seriesSelected.size})
+                          </button>
+                        </>
+                      )}
+                      {(seriesModal.channel_url || seriesModal.series_url) && (
+                        <button type="button" className="btn" onClick={() => openInSources(seriesModal.channel_url || seriesModal.series_url)}>
+                          Mở kênh trong Nguồn video
+                        </button>
+                      )}
+                      {seriesModal.series_url && (
+                        <a href={seriesModal.series_url} target="_blank" rel="noreferrer" className="btn">Mở gốc ↗</a>
+                      )}
+                    </div>
+                  </div>
+
+                  <div style={{ display: "flex", flexDirection: "column", gap: "7px" }}>
+                    {(seriesModal.episodes || []).map((ep) => {
+                      const epThumb = coverMap[ep.video_id] || ep.thumbnail || "";
+                      const isSel = seriesSelected.has(ep.video_id);
+                      return (
+                        <div
+                          key={ep.video_id}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "10px",
+                            padding: "7px 10px",
+                            borderRadius: "9px",
+                            border: `1px solid ${isSel ? "rgb(16 185 129 / 55%)" : "rgb(255 255 255 / 8%)"}`,
+                            background: isSel ? "rgb(16 185 129 / 10%)" : "rgb(255 255 255 / 2%)",
+                          }}
+                        >
+                          <input type="checkbox" checked={isSel} onChange={() => toggleSeriesEp(ep.video_id)} style={{ width: "15px", height: "15px", cursor: "pointer" }} />
+                          <span style={{ padding: "2px 7px", borderRadius: "5px", background: "#00aeec", color: "#041b26", fontSize: "10.5px", fontWeight: 800, flexShrink: 0 }}>
+                            Tập {ep.episode}
+                          </span>
+                          {epThumb ? (
+                            <img src={epThumb} alt="" referrerPolicy="no-referrer" style={{ width: "74px", height: "42px", objectFit: "cover", borderRadius: "5px", flexShrink: 0, background: "#000" }} />
+                          ) : null}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <strong style={{ display: "block", fontSize: "12.5px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{ep.title}</strong>
+                            <small className="muted" style={{ fontSize: "11px" }}>
+                              {ep.duration > 0 ? formatDuration(ep.duration) : ""}{ep.view_count > 0 ? ` · ${formatViews(ep.view_count)} view` : ""}
+                            </small>
+                          </div>
+                          <button type="button" className="btn primary" style={{ fontSize: "11px", minHeight: "28px", padding: "0 10px" }} onClick={() => openInSources(ep.url)}>
+                            Làm Vietsub / Voice
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

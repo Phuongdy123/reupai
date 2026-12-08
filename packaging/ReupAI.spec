@@ -90,12 +90,15 @@ if not sea_g2p_dictionary.is_file():
     raise SystemExit("Missing sea_g2p.bin required by VieNeu TTS.")
 datas.append((str(sea_g2p_dictionary), "sea_g2p"))
 
-# Bundle NVIDIA cuBLAS 12 runtime DLLs when present so CTranslate2/faster-whisper
-# runs natively on RTX/GTX GPUs out-of-the-box without requiring CUDA Toolkit.
-cublas_bin = ROOT / "venv" / "Lib" / "site-packages" / "nvidia" / "cublas" / "bin"
-if cublas_bin.is_dir():
-    for dll_file in cublas_bin.glob("*.dll"):
-        binaries.append((str(dll_file), "nvidia/cublas/bin"))
+# Bundle NVIDIA CUDA 12 runtime DLLs (cuBLAS, cuDNN, cuFFT, cudart, cuRAND, nvJitLink)
+# when present so CTranslate2/faster-whisper and LaMa/OCR ONNX run natively on RTX/GTX GPUs.
+nvidia_root = ROOT / "venv" / "Lib" / "site-packages" / "nvidia"
+if nvidia_root.is_dir():
+    for pkg_name in ("cublas", "cudnn", "cufft", "cuda_runtime", "curand", "nvjitlink"):
+        pkg_bin = nvidia_root / pkg_name / "bin"
+        if pkg_bin.is_dir():
+            for dll_file in pkg_bin.glob("*.dll"):
+                binaries.append((str(dll_file), f"nvidia/{pkg_name}/bin"))
 
 for tool in ("ffmpeg", "ffprobe"):
     executable = shutil.which(tool)

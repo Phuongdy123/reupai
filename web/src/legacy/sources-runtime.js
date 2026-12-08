@@ -1591,10 +1591,22 @@ function renderVideos() {
         return;
     }
 
+    const viewCounts = filtered
+        .map(v => Number(v.views ?? v.view_count ?? 0))
+        .filter(n => Number.isFinite(n) && n > 0)
+        .sort((a, b) => a - b);
+    const medianViews = viewCounts.length >= 3
+        ? viewCounts[Math.floor(viewCounts.length / 2)]
+        : 0;
+
     for (
         const video
         of filtered
     ) {
+        const vc = Number(video.views ?? video.view_count ?? 0);
+        video._outlierRatio = (medianViews >= 1000 && vc >= 5000)
+            ? Math.round((vc / medianViews) * 10) / 10
+            : 1;
 
         root.appendChild(
             buildCard(
@@ -1626,6 +1638,12 @@ function buildBadges(
 
         badges.push(
             '<span class="badge">Chưa tải</span>'
+        );
+    }
+
+    if (video._outlierRatio >= 2.0) {
+        badges.push(
+            `<span class="badge outlier" title="Video đột biến gấp ${video._outlierRatio} lần lượt xem trung vị của nguồn này">×${video._outlierRatio} trung vị</span>`
         );
     }
 
@@ -2206,7 +2224,7 @@ function renderCardResultRow(card, video) {
         publishBtn.type = 'button';
         publishBtn.className = 'result-youtube-btn';
         publishBtn.title = 'Đăng lên nền tảng liên kết (YouTube · Facebook · TikTok)';
-        publishBtn.innerHTML = `<span class="three-platform-icons" aria-hidden="true">${threePlatformSvgs(12)}</span><span>Đăng lên nền tảng liên kết</span>`;
+        publishBtn.innerHTML = `<span class="three-platform-icons" aria-hidden="true">${threePlatformSvgs(12)}</span><span>Đăng nền tảng</span>`;
         publishBtn.onclick = () => {
             window.dispatchEvent(new CustomEvent('reupai:publish-output', {
                 detail: {
@@ -3239,19 +3257,8 @@ async function pollProcess(
 
             const srtOnly = data.output_format === 'srt';
             dynamicResults.innerHTML = srtOnly ? `
-                <a class="secondary download-finished" href="/api/result/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(channel)}&mode=${encodeURIComponent(mode)}&output_format=srt">${uiIcon('download', 16)} Tải SRT tiếng Việt</a>
-            ` : `
-                <a
-                    class="secondary download-finished"
-                    style="
-                        display:inline-block;
-                        text-decoration:none;
-                    "
-                    href="/api/result/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(channel)}&mode=${encodeURIComponent(mode)}&v=${Date.now()}"
-                >
-                    ${uiIcon('download', 16)} Tải về
-                </a>
-            `;
+                <a class="secondary download-finished" href="/api/result/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(channel)}&mode=${encodeURIComponent(mode)}&output_format=srt">${uiIcon('download', 15)} Tải SRT tiếng Việt</a>
+            ` : '';
 
             renderCardResultRow(card, video);
 

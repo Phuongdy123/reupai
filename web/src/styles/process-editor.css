@@ -350,3 +350,491 @@ body.theme-xports #processConfigDialog .process-secondary-sub-list[hidden] { dis
 body.theme-xports #processConfigDialog .process-secondary-sub-row { display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: center; gap: 6px; }
 body.theme-xports #processConfigDialog .process-secondary-sub-row small { font-size: 10.5px; color: #8e8e96; font-variant-numeric: tabular-nums; }
 body.theme-xports #processConfigDialog .process-secondary-sub-row input { height: 26px !important; min-height: 26px !important; padding: 0 8px !important; font-size: 11.5px !important; border-radius: 5px !important; }
+
+/* =========================================================================
+   Unified Sources-Synced Workspace Polish for Video Setup Dialog
+   ========================================================================= */
+body.theme-xports #processConfigDialog {
+  border: 1px solid rgb(255 255 255 / 11%);
+  border-radius: 16px;
+  background: #0d0f14;
+  color: #f1f5f9;
+}
+body.theme-xports #processConfigDialog .process-config-head {
+  padding: 12px 20px;
+  border-bottom: 1px solid rgb(255 255 255 / 8%);
+  background: #11131a;
+}
+body.theme-xports #processConfigDialog .process-config-back,
+body.theme-xports #processConfigDialog .process-flow-switch .btn.secondary {
+  border: 1px solid rgb(255 255 255 / 13%) !important;
+  border-radius: 8px !important;
+  background: rgb(255 255 255 / 4%) !important;
+  color: #e2e8f0 !important;
+  min-height: 34px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+body.theme-xports #processConfigDialog .process-config-back:hover,
+body.theme-xports #processConfigDialog .process-flow-switch .btn.secondary:hover {
+  border-color: rgb(255 255 255 / 26%) !important;
+  background: rgb(255 255 255 / 9%) !important;
+  color: #ffffff !important;
+}
+body.theme-xports #processConfigDialog .process-flow-switch .btn.primary {
+  border-radius: 8px !important;
+  min-height: 34px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+body.theme-xports #processConfigDialog .process-editor-main {
+  padding: 16px 20px 26px;
+  background: #0d0f14;
+}
+body.theme-xports #processConfigDialog .process-config-showcase {
+  border: 1px solid rgb(255 255 255 / 9%);
+  border-radius: 14px;
+  background: #13161f;
+}
+body.theme-xports #processConfigDialog .process-stage-topbar {
+  margin-bottom: 0;
+  padding: 9px 12px;
+  border-bottom: 1px solid rgb(255 255 255 / 7%);
+  background: #161923;
+}
+body.theme-xports #processConfigDialog .process-preview-tools {
+  padding: 10px 12px;
+  border-top: 1px solid rgb(255 255 255 / 8%);
+  background: #151821;
+}
+body.theme-xports #processConfigDialog .process-region-tabs {
+  border-radius: 9px;
+  background: #0e1017;
+  border: 1px solid rgb(255 255 255 / 8%);
+  padding: 3px;
+}
+body.theme-xports #processConfigDialog .process-region-tabs .btn {
+  border-radius: 6px;
+  color: #94a3b8;
+}
+body.theme-xports #processConfigDialog .process-region-tabs .btn.active {
+  background: rgb(255 255 255 / 12%);
+  color: #ffffff;
+}
+body.theme-xports #processConfigDialog .process-preview-tools .process-region-actions .btn {
+  border-radius: 8px;
+  border-color: rgb(255 255 255 / 12%);
+  background: rgb(255 255 255 / 4%);
+}
+body.theme-xports #processConfigDialog .process-showcase-subbar {
+  gap: 8px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid rgb(255 255 255 / 8%);
+  background: #11141c;
+}
+body.theme-xports #processConfigDialog .process-showcase-subbar-row {
+  display: grid;
+  grid-template-columns: 162px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 10px;
+}
+body.theme-xports #processConfigDialog .process-showcase-subbar-label {
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+}
+body.theme-xports #processConfigDialog .process-sub-style-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+body.theme-xports #processConfigDialog .process-sub-style-chips button {
+  min-height: 27px;
+  padding: 3px 10px;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 7px;
+  background: rgb(255 255 255 / 4%);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+body.theme-xports #processConfigDialog .process-sub-style-chips button.is-active {
+  border-color: rgb(255 255 255 / 80%);
+  background: #f8fafc;
+  color: #0b0d13;
+  font-weight: 700;
+}
+
+/* Right inspector & Sources-style vertical rail */
+body.theme-xports #processConfigDialog .process-settings-sidebar {
+  padding: 16px 12px 16px 18px;
+  border-left: 1px solid rgb(255 255 255 / 8%);
+  background: #11131a;
+  gap: 12px;
+}
+body.theme-xports #processConfigDialog .process-inspector-heading {
+  margin: 0 0 12px;
+  color: #64748b;
+}
+body.theme-xports #processConfigDialog .process-inspector-rail {
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 1px solid rgb(255 255 255 / 8%);
+}
+body.theme-xports #processConfigDialog .process-inspector-tab {
+  min-height: 58px;
+  gap: 5px;
+  padding: 6px 4px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: #94a3b8;
+}
+body.theme-xports #processConfigDialog .process-inspector-tab:hover {
+  background: rgb(255 255 255 / 4%);
+  color: #e2e8f0;
+}
+body.theme-xports #processConfigDialog .process-inspector-tab-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 6%);
+  color: #94a3b8;
+}
+body.theme-xports #processConfigDialog .process-inspector-tab[aria-selected="true"] {
+  border-color: rgb(255 255 255 / 14%);
+  background: rgb(255 255 255 / 7%);
+  color: #ffffff;
+}
+body.theme-xports #processConfigDialog .process-inspector-tab[aria-selected="true"] .process-inspector-tab-icon {
+  background: #f8fafc;
+  color: #0b0d13;
+}
+
+/* Structured functional boxes inside inspector */
+body.theme-xports #processConfigDialog .process-settings-card > .process-section-heading {
+  margin: 0 0 14px;
+}
+body.theme-xports #processConfigDialog .process-panel-icon {
+  border-radius: 9px;
+  background: rgb(255 255 255 / 7%);
+  border: 1px solid rgb(255 255 255 / 10%);
+}
+body.theme-xports #processConfigDialog .process-group-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+body.theme-xports #processConfigDialog .process-group-box {
+  padding: 13px 14px;
+  border: 1px solid rgb(255 255 255 / 9%);
+  border-radius: 12px;
+  background: #161922;
+}
+body.theme-xports #processConfigDialog .process-group-box-title {
+  margin: 0 0 10px;
+  color: #94a3b8;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+body.theme-xports #processConfigDialog .process-group-box .process-config-grid {
+  gap: 12px 10px;
+}
+body.theme-xports #processConfigDialog .process-group-box select,
+body.theme-xports #processConfigDialog .process-group-box textarea {
+  min-height: 36px;
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: 8px;
+  background: #0f1219;
+  color: #f1f5f9;
+}
+body.theme-xports #processConfigDialog .process-group-box .process-check-option {
+  border: 1px solid rgb(255 255 255 / 8%);
+  border-radius: 9px;
+  background: #11141c;
+  min-height: 44px;
+  padding: 9px 11px;
+}
+
+/* 0-100% GPU Boost Speed Slider (compact by default, reveals smoothly on hover/click) */
+body.theme-xports #processConfigDialog .process-boost-slider-card {
+  display: flex;
+  flex-direction: column;
+  padding: 9px 11px;
+  border: 1px solid rgb(255 255 255 / 8%);
+  border-radius: 9px;
+  background: #11141c;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+body.theme-xports #processConfigDialog .process-boost-slider-card:hover,
+body.theme-xports #processConfigDialog .process-boost-slider-card:focus-within,
+body.theme-xports #processConfigDialog .process-boost-slider-card.is-open,
+body.theme-xports #processConfigDialog .process-boost-slider-card.is-dragging {
+  border-color: rgb(16 185 129 / 34%);
+  background: #131823;
+}
+body.theme-xports #processConfigDialog .process-boost-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+body.theme-xports #processConfigDialog .process-boost-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+body.theme-xports #processConfigDialog .process-boost-chevron {
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1;
+  transition: transform 180ms ease, color 160ms ease;
+}
+body.theme-xports #processConfigDialog .process-boost-slider-card:hover .process-boost-chevron,
+body.theme-xports #processConfigDialog .process-boost-slider-card:focus-within .process-boost-chevron,
+body.theme-xports #processConfigDialog .process-boost-slider-card.is-open .process-boost-chevron,
+body.theme-xports #processConfigDialog .process-boost-slider-card.is-dragging .process-boost-chevron {
+  transform: rotate(180deg);
+  color: #6ee7b7;
+}
+body.theme-xports #processConfigDialog .process-boost-slider-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease, margin-top 200ms ease;
+  margin-top: 0;
+}
+body.theme-xports #processConfigDialog .process-boost-slider-card:hover .process-boost-slider-drawer,
+body.theme-xports #processConfigDialog .process-boost-slider-card:focus-within .process-boost-slider-drawer,
+body.theme-xports #processConfigDialog .process-boost-slider-card.is-open .process-boost-slider-drawer,
+body.theme-xports #processConfigDialog .process-boost-slider-card.is-dragging .process-boost-slider-drawer {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-top: 10px;
+}
+body.theme-xports #processConfigDialog .process-boost-slider-drawer-inner {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+body.theme-xports #processConfigDialog .process-boost-slider-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+body.theme-xports #processConfigDialog .process-boost-slider-title strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: #f1f5f9;
+}
+body.theme-xports #processConfigDialog .process-boost-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  border: 1px solid rgb(16 185 129 / 28%);
+  background: rgb(16 185 129 / 12%);
+  color: #6ee7b7;
+}
+body.theme-xports #processConfigDialog .process-boost-tier-badge[data-tone="stable"] {
+  border-color: rgb(148 163 184 / 28%);
+  background: rgb(148 163 184 / 12%);
+  color: #cbd5e1;
+}
+body.theme-xports #processConfigDialog .process-boost-tier-badge[data-tone="gentle"] {
+  border-color: rgb(56 189 248 / 28%);
+  background: rgb(56 189 248 / 12%);
+  color: #7dd3fc;
+}
+body.theme-xports #processConfigDialog .process-boost-tier-badge[data-tone="turbo"] {
+  border-color: rgb(251 191 36 / 32%);
+  background: rgb(251 191 36 / 13%);
+  color: #fcd34d;
+}
+body.theme-xports #processConfigDialog .process-boost-percent {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid rgb(255 255 255 / 12%);
+  background: #0b0d13;
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+body.theme-xports #processConfigDialog .process-boost-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981 0%, #34d399 var(--boost-pct, 50%), rgb(255 255 255 / 12%) var(--boost-pct, 50%));
+  outline: none;
+  cursor: pointer;
+  margin: 2px 0;
+}
+body.theme-xports #processConfigDialog .process-boost-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 2px solid #10b981;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 50%);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+body.theme-xports #processConfigDialog .process-boost-range::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+}
+body.theme-xports #processConfigDialog .process-boost-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+body.theme-xports #processConfigDialog .process-boost-presets button {
+  min-height: 26px;
+  padding: 3px 5px;
+  border-radius: 7px;
+  border: 1px solid rgb(255 255 255 / 10%);
+  background: rgb(255 255 255 / 3%);
+  color: #94a3b8;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+body.theme-xports #processConfigDialog .process-boost-presets button:hover {
+  border-color: rgb(255 255 255 / 22%);
+  background: rgb(255 255 255 / 8%);
+  color: #f1f5f9;
+}
+body.theme-xports #processConfigDialog .process-boost-presets button.is-active {
+  border-color: rgb(16 185 129 / 55%);
+  background: rgb(16 185 129 / 16%);
+  color: #a7f3d0;
+}
+body.theme-xports #processConfigDialog #processBoostGpuHint {
+  color: #94a3b8;
+  font-size: 11px;
+  line-height: 1.4;
+}
+body.theme-xports #processConfigDialog .process-boost-telemetry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgb(255 255 255 / 8%);
+  background: #0b0d13;
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+body.theme-xports #processConfigDialog .process-boost-telemetry[hidden] {
+  display: none !important;
+}
+body.theme-xports #processConfigDialog .process-boost-telemetry button {
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid rgb(16 185 129 / 40%);
+  background: rgb(16 185 129 / 12%);
+  color: #6ee7b7;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* Dedicated AI Clean box with subtle emerald accent */
+body.theme-xports #processConfigDialog .process-ai-clean-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-color: rgb(16 185 129 / 24%);
+  background: linear-gradient(155deg, rgb(16 185 129 / 7%), #161922 46%);
+}
+body.theme-xports #processConfigDialog .process-ai-clean-card .process-group-box-title {
+  margin-bottom: 0;
+  color: #6ee7b7;
+}
+body.theme-xports #processConfigDialog .process-ai-clean-card .process-section-heading {
+  gap: 2px;
+}
+body.theme-xports #processConfigDialog .process-ai-clean-card .process-interval-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+body.theme-xports #processConfigDialog .process-ai-clean-card .process-interval-head .btn {
+  min-height: 35px;
+  padding: 0 13px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+body.theme-xports #processConfigDialog .process-ai-clean-card .process-interval-head .btn.primary {
+  border: 1px solid #f8fafc;
+  background: #f8fafc;
+  color: #0b0d13;
+}
+body.theme-xports #processConfigDialog .process-ai-clean-card .process-interval-head .btn.secondary {
+  border: 1px solid rgb(255 255 255 / 14%);
+  background: rgb(255 255 255 / 5%);
+  color: #e2e8f0;
+}
+body.theme-xports #processConfigDialog .process-ai-clean-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 8%);
+  overflow: hidden;
+}
+body.theme-xports #processConfigDialog .process-ai-clean-progress > span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #10b981, #34d399);
+  transition: width 180ms ease;
+}
+body.theme-xports #processConfigDialog #processCleanVideoStatus {
+  display: block;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid rgb(16 185 129 / 20%);
+  background: rgb(16 185 129 / 8%);
+  color: #a7f3d0;
+  font-size: 11px;
+  line-height: 1.45;
+}
+body.theme-xports #processConfigDialog .process-config-actions {
+  padding: 11px 20px;
+  border-top: 1px solid rgb(255 255 255 / 8%);
+  background: #11131a;
+}
+body.theme-xports #processConfigDialog .process-config-actions .btn {
+  border-radius: 8px;
+  min-height: 36px;
+}
+@media (max-width: 900px) {
+  body.theme-xports #processConfigDialog .process-showcase-subbar-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

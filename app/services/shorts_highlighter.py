@@ -61,7 +61,7 @@ def suggest_viral_highlights(
                 compact_lines = [f"[{b['start']}s-{b['end']}s] {b['text'][:120]}" for b in blocks[:160]]
                 prompt = (
                     f"Video: {title[:180]}\n"
-                    f"Chọn {max(1, min(5, max_clips))} đoạn cao trào, hài hước hoặc kịch tính nhất để cắt làm YouTube Shorts / TikTok (mỗi đoạn dài 15–55 giây).\n"
+                    f"Chọn {max(1, min(10, max_clips))} đoạn cao trào, hài hước hoặc kịch tính nhất để cắt làm YouTube Shorts / TikTok (mỗi đoạn dài 15–55 giây).\n"
                     "Trả về JSON array các object: [{start: number, end: number, hook_title: string (tiếng Việt ngắn giật tít <= 60 ký tự), reason: string}].\n\n"
                     + "\n".join(compact_lines)
                 )
@@ -111,11 +111,12 @@ def suggest_viral_highlights(
             pass
 
     # Deterministic fallback if transcript is short/unavailable
+    target_n = max(1, min(10, int(max_clips or 5)))
     total = max(30.0, float(duration_seconds or (blocks[-1]["end"] if blocks else 90.0)))
-    clip_len = min(45.0, max(18.0, total / max(1, min(3, max_clips))))
+    clip_len = min(45.0, max(15.0, total / target_n))
     results: list[dict[str, Any]] = []
-    step = max(clip_len, total / max(1, min(3, max_clips)))
-    for i in range(min(3, max_clips)):
+    step = max(clip_len * 0.85, total / target_n)
+    for i in range(target_n):
         s = round(min(max(0.0, total - clip_len), i * step), 2)
         e = round(min(total, s + clip_len), 2)
         if e - s < 8:
@@ -123,10 +124,51 @@ def suggest_viral_highlights(
         results.append({
             "start": s,
             "end": e,
+            "score": max(76, 94 - i * 2),
             "hook_title": f"Highlight #{i + 1}: {title[:36] or 'Khoảnh khắc đắt giá'}",
-            "reason": "Phân đoạn tự động tối ưu thời lượng Shorts (9:16).",
+            "reason": "Phân đoạn tự động tối ưu thời lượng Shorts (9:16) + Auto-Reframe.",
         })
     return results
+
+
+def detect_face_crop_center_ratio(source_video: Path, start: float, end: float) -> float:
+    """Detect median horizontal face center (0.0..1.0) across clip for Smart 9:16 Auto-Reframe."""
+    try:
+        import cv2
+        import statistics
+
+        cascade_path = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
+        if not cascade_path.is_file():
+            return 0.5
+        detector = cv2.CascadeClassifier(str(cascade_path))
+        cap = cv2.VideoCapture(str(source_video))
+        if not cap.isOpened():
+            return 0.5
+        centers: list[float] = []
+        try:
+            dur = max(1.0, float(end) - float(start))
+            for k in range(5):
+                t_ms = (float(start) + dur * (k + 0.5) / 5.0) * 1000.0
+                cap.set(cv2.CAP_PROP_POS_MSEC, t_ms)
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    continue
+                h, w = frame.shape[:2]
+                if w <= h:
+                    return 0.5
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                faces = detector.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=4, minSize=(40, 40))
+                if len(faces) > 0:
+                    # Pick largest detected face
+                    fx, _fy, fw, _fh = max(faces, key=lambda b: b[2] * b[3])
+                    centers.append((fx + fw / 2.0) / float(w))
+        finally:
+            cap.release()
+        if centers:
+            return max(0.18, min(0.82, float(statistics.median(centers))))
+    except Exception:
+        pass
+    return 0.5
 
 
 def cut_short_highlight_clip(
@@ -135,8 +177,9 @@ def cut_short_highlight_clip(
     output_path: Path,
     start: float,
     end: float,
+    auto_reframe: bool = True,
 ) -> Path:
-    """Cut [start, end] and format into crisp 1080x1920 (9:16) vertical Shorts with blurred backdrop."""
+    """Cut [start, end] into crisp 1080x1920 (9:16) Shorts with Face Auto-Reframe."""
     ffmpeg = _find_ffmpeg()
     if not ffmpeg:
         raise RuntimeError("Thiếu ffmpeg để cắt video Shorts.")
@@ -144,12 +187,21 @@ def cut_short_highlight_clip(
         raise FileNotFoundError("Không tìm thấy video nguồn/thành phẩm để cắt Shorts.")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     dur = max(5.0, min(59.0, float(end) - float(start)))
-    vf = (
-        "split=2[bg][fg];"
-        "[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=28:2[bgb];"
-        "[fg]scale=1080:1920:force_original_aspect_ratio=decrease[fgs];"
-        "[bgb][fgs]overlay=(W-w)/2:(H-h)/2,format=yuv420p"
-    )
+
+    if auto_reframe:
+        cx = detect_face_crop_center_ratio(source_video, start, end)
+        vf = (
+            f"crop='min(iw,ih*9/16)':'ih':"
+            f"'max(0,min(iw-min(iw,ih*9/16),iw*{cx:.3f}-min(iw,ih*9/16)/2))':0,"
+            "scale=1080:1920:flags=lanczos,format=yuv420p"
+        )
+    else:
+        vf = (
+            "split=2[bg][fg];"
+            "[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=28:2[bgb];"
+            "[fg]scale=1080:1920:force_original_aspect_ratio=decrease[fgs];"
+            "[bgb][fgs]overlay=(W-w)/2:(H-h)/2,format=yuv420p"
+        )
     res = subprocess.run(
         [
             ffmpeg, "-y",

@@ -1,0 +1,288 @@
+"""1-Click End-to-End Auto-Pipeline Orchestrator for Saved Sources & Series:
+Pick Videos from Saved Source / Series / Library -> Real Download + AI Clean + Translate + Voice + Render
+-> Real Frame Thumbnail 1280x720 -> SEO Pack -> Multi-Platform Publish / Schedule.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import secrets
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from runtime_paths import get_data_dir, get_output_dir
+from services.desktop_notifications import notify_desktop
+
+_RUNS_LOCK = threading.Lock()
+_RUNS: dict[str, dict[str, Any]] = {}
+
+
+def _runs_store_path() -> Path:
+    p = get_data_dir() / "auto_pipeline_runs.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _load_runs() -> None:
+    path = _runs_store_path()
+    try:
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                with _RUNS_LOCK:
+                    for r in data[-30:]:
+                        if isinstance(r, dict) and r.get("run_id"):
+                            _RUNS[r["run_id"]] = r
+    except Exception:
+        pass
+
+
+def _save_runs_locked() -> None:
+    try:
+        path = _runs_store_path()
+        tmp = path.with_suffix(".tmp")
+        ordered = sorted(_RUNS.values(), key=lambda x: float(x.get("created_at") or 0), reverse=True)[:30]
+        tmp.write_text(json.dumps(ordered, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+_load_runs()
+
+
+def _set_stage(run_id: str, stage_key: str, status: str, detail: str = "", progress: int | None = None) -> None:
+    with _RUNS_LOCK:
+        run = _RUNS.get(run_id)
+        if not run:
+            return
+        for st in run["stages"]:
+            if st["key"] == stage_key:
+                st["status"] = status
+                if detail:
+                    st["detail"] = detail
+                break
+        if progress is not None:
+            run["progress"] = max(0, min(100, int(progress)))
+        if detail:
+            run["message"] = detail
+        _save_runs_locked()
+
+
+def _generate_seo_for_video(title: str) -> dict[str, Any]:
+    clean = (title or "Video ReupAI").strip()
+    try:
+        from services.ai_recap_studio import generate_recap_script
+
+        res = generate_recap_script(title=clean, source_text=clean, style="dramatic", target_minutes=2, language="vi")
+        return {
+            "hook_3s": res.get("hook_3s") or clean[:42],
+            "titles": res.get("titles") or [clean],
+            "description": res.get("seo_description") or f"{clean} — Vietsub & Lồng tiếng bởi ReupAI.",
+            "hashtags": res.get("hashtags") or ["#reupai", "#vietsub", "#shorts"],
+            "thumbnail_hook": (res.get("thumbnail_text") or {}).get("line1") or clean[:28].upper(),
+        }
+    except Exception:
+        return {
+            "hook_3s": clean[:42],
+            "titles": [clean, f"[Vietsub] {clean}", f"{clean} · Full HD"],
+            "description": f"{clean} — Vietsub & Lồng tiếng AI chất lượng cao.",
+            "hashtags": ["#reupai", "#vietsub", "#longtieng", "#shorts"],
+            "thumbnail_hook": clean[:28].upper(),
+        }
+
+
+def start_auto_pipeline_run(
+    config: dict[str, Any],
+    *,
+    resolve_videos_fn: Callable[[dict[str, Any]], list[dict[str, Any]]],
+    run_video_fn: Callable[[dict[str, Any], dict[str, Any], Callable[[int, str], None]], dict[str, Any]],
+) -> dict[str, Any]:
+    """Run real 1-click Auto-Pipeline over Saved Source / Series / Library videos."""
+    target_kind = str(config.get("target_kind") or "source").strip().lower()
+    target_label = str(config.get("target_label") or config.get("series_name") or config.get("source_id") or "Nguồn đã lưu").strip()
+    max_videos = max(1, min(20, int(config.get("max_videos") or 1)))
+    mode = str(config.get("mode") or "voice").strip().lower()
+    if mode not in {"voice", "subtitle"}:
+        mode = "voice"
+    boost_level = max(0, min(100, int(config.get("gpu_boost_level", 50))))
+    aspect_ratio = str(config.get("aspect_ratio") or "") or None
+    voice = str(config.get("voice") or "Trúc Ly")
+    blur_mode = str(config.get("blur_mode") or "inpaint")
+    auto_brand_blur = bool(config.get("auto_brand_blur", True))
+    platforms = [str(p) for p in (config.get("platforms") or ["youtube", "tiktok", "facebook"]) if p]
+    schedule_time = str(config.get("schedule_time") or "").strip()
+
+    run_id = f"auto_{secrets.token_hex(5)}"
+    run_record: dict[str, Any] = {
+        "ok": True,
+        "run_id": run_id,
+        "topic": target_label,
+        "target_kind": target_kind,
+        "max_videos": max_videos,
+        "mode": mode,
+        "boost_level": boost_level,
+        "aspect_ratio": aspect_ratio or "original",
+        "voice": voice,
+        "platforms": platforms,
+        "schedule_time": schedule_time or "Ngay khi xong",
+        "status": "running",
+        "progress": 3,
+        "message": f"Đang nạp danh sách video từ {target_label}…",
+        "created_at": time.time(),
+        "finished_at": None,
+        "stages": [
+            {"key": "fetch", "label": "1. Nạp nguồn / Series đã lưu", "status": "running", "detail": "Đang lấy danh sách video…"},
+            {"key": "process", "label": "2. Tải · Xóa chữ AI · Dịch · Lồng tiếng", "status": "pending", "detail": ""},
+            {"key": "thumbnail", "label": "3. Cắt khung & Tạo Thumbnail 1280×720", "status": "pending", "detail": ""},
+            {"key": "seo", "label": "4. Viết Tiêu đề CTR, Mô tả & Hashtag", "status": "pending", "detail": ""},
+            {"key": "publish", "label": "5. Đóng gói & Hẹn đăng đa nền tảng", "status": "pending", "detail": ""},
+        ],
+        "processed_videos": [],
+        "video": None,
+        "thumbnail": None,
+        "seo": None,
+        "error": "",
+    }
+    with _RUNS_LOCK:
+        _RUNS[run_id] = run_record
+        _save_runs_locked()
+
+    def _worker() -> None:
+        out_dir = get_output_dir() / "auto_pipeline" / run_id
+        out_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            # --- Stage 1: Resolve real videos from Saved Source / Series ---
+            videos = resolve_videos_fn(config)[:max_videos]
+            if not videos:
+                raise RuntimeError("Không tìm thấy video nào trong Nguồn/Series đã chọn. Hãy đồng bộ nguồn trước!")
+            _set_stage(
+                run_id,
+                "fetch",
+                "done",
+                f"Đã chọn {len(videos)} video từ {target_label} (đầu tiên: {videos[0].get('title', '')[:48]})",
+                12,
+            )
+
+            # --- Stage 2: Run REAL ReupAI Download + Clean + Translate + Voice + Render ---
+            _set_stage(run_id, "process", "running", f"Bắt đầu xử lý 1/{len(videos)}…", 16)
+            process_cfg = {
+                "mode": mode,
+                "voice": voice,
+                "aspect_ratio": aspect_ratio,
+                "blur_mode": blur_mode,
+                "auto_brand_blur": auto_brand_blur,
+                "gpu_boost_level": boost_level,
+                "boost_gpu": boost_level > 0,
+            }
+            completed_items: list[dict[str, Any]] = []
+            for idx, v in enumerate(videos, start=1):
+                v_title = str(v.get("title") or v.get("video_id") or f"Video {idx}")
+                base_p = 16 + int(((idx - 1) / len(videos)) * 58)
+                span_p = max(10, int(58 / len(videos)))
+
+                def _on_v_prog(vpct: int, vmsg: str, _i=idx, _t=v_title, _b=base_p, _s=span_p):
+                    overall = min(74, _b + int((max(0, min(100, vpct)) / 100.0) * _s))
+                    _set_stage(run_id, "process", "running", f"[{_i}/{len(videos)}] {_t[:32]}: {vmsg}", overall)
+
+                res = run_video_fn(v, process_cfg, _on_v_prog)
+                completed_items.append(res)
+                with _RUNS_LOCK:
+                    _RUNS[run_id]["processed_videos"] = list(completed_items)
+
+            last_done = completed_items[-1]
+            with _RUNS_LOCK:
+                _RUNS[run_id]["video"] = last_done
+            _set_stage(run_id, "process", "done", f"Đã xử lý xong {len(completed_items)}/{len(videos)} video thành phẩm!", 76)
+
+            # --- Stage 3: Extract REAL frame Thumbnail 1280x720 from rendered output video ---
+            _set_stage(run_id, "thumbnail", "running", "Đang cắt khung hình đẹp từ video thành phẩm & chèn chữ Hook…", 82)
+            seo_pack = _generate_seo_for_video(str(last_done.get("title") or target_label))
+            thumb_rel = ""
+            out_mp4 = Path(str(last_done.get("output_path") or ""))
+            if out_mp4.is_file():
+                try:
+                    from services.thumbnail_generator import generate_hook_thumbnail
+
+                    data_url = generate_hook_thumbnail(out_mp4, seo_pack.get("thumbnail_hook") or "", timestamp_seconds=8.0)
+                    b64_part = data_url.split(",", 1)[1] if "," in data_url else data_url
+                    thumb_file = out_dir / "thumbnail.jpg"
+                    thumb_file.write_bytes(base64.b64decode(b64_part))
+                    thumb_rel = f"output/auto_pipeline/{run_id}/{thumb_file.name}"
+                except Exception:
+                    thumb_rel = ""
+            with _RUNS_LOCK:
+                _RUNS[run_id]["thumbnail"] = {"filename": "thumbnail.jpg", "relative_path": thumb_rel} if thumb_rel else None
+            _set_stage(
+                run_id,
+                "thumbnail",
+                "done",
+                "Đã cắt khung & tạo Thumbnail 1280×720 từ video thật" if thumb_rel else "Hoàn tất video (chưa trích được khung thumbnail)",
+                88,
+            )
+
+            # --- Stage 4: SEO Pack ---
+            with _RUNS_LOCK:
+                _RUNS[run_id]["seo"] = seo_pack
+            _set_stage(run_id, "seo", "done", f"Đã tạo {len(seo_pack.get('titles') or [])} tiêu đề CTR & bộ hashtag SEO", 94)
+
+            # --- Stage 5: Publish manifest & notification ---
+            manifest = {
+                "run_id": run_id,
+                "target": target_label,
+                "videos": completed_items,
+                "thumbnail": thumb_rel,
+                "seo": seo_pack,
+                "platforms": platforms,
+                "schedule_time": schedule_time or "ready_now",
+                "created_at": time.time(),
+            }
+            (out_dir / "publish_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+            plat_str = ", ".join(p.upper() for p in platforms) if platforms else "Thủ công"
+            _set_stage(
+                run_id,
+                "publish",
+                "done",
+                f"Xong {len(completed_items)} video · Sẵn sàng đăng {plat_str}" + (f" ({schedule_time})" if schedule_time else ""),
+                100,
+            )
+            with _RUNS_LOCK:
+                _RUNS[run_id]["status"] = "completed"
+                _RUNS[run_id]["finished_at"] = time.time()
+                _save_runs_locked()
+            notify_desktop(
+                "ReupAI Tự động hóa 1 Chạm Hoàn Tất!",
+                f"Đã xong {len(completed_items)} video từ “{target_label}” kèm Thumbnail & SEO ({plat_str}).",
+            )
+        except Exception as exc:
+            with _RUNS_LOCK:
+                run = _RUNS.get(run_id)
+                if run:
+                    run["status"] = "error"
+                    run["error"] = str(exc)[:280]
+                    run["message"] = f"Lỗi: {str(exc)[:180]}"
+                    run["finished_at"] = time.time()
+                    for st in run["stages"]:
+                        if st["status"] == "running":
+                            st["status"] = "error"
+                            st["detail"] = str(exc)[:140]
+                    _save_runs_locked()
+            notify_desktop("ReupAI Tự động hóa gặp lỗi", f"{target_label}: {str(exc)[:140]}")
+
+    threading.Thread(target=_worker, name=f"reupai-autopipe-{run_id}", daemon=True).start()
+    return dict(run_record)
+
+
+def get_auto_pipeline_run(run_id: str) -> dict[str, Any] | None:
+    with _RUNS_LOCK:
+        run = _RUNS.get(run_id)
+        return dict(run) if run else None
+
+
+def list_auto_pipeline_runs() -> list[dict[str, Any]]:
+    with _RUNS_LOCK:
+        return sorted((dict(r) for r in _RUNS.values()), key=lambda x: float(x.get("created_at") or 0), reverse=True)[:20]

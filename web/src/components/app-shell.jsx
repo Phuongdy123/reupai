@@ -18,7 +18,7 @@ import { useWorkspaceTheme } from "./workspace-theme";
 
 const groups = [
   ["WORKSPACE", [["/app", "home", "Trang chủ"], ["/sources", "video", "Nguồn video"], ["/discover", "radio", "Khám phá & CC"]]],
-  ["STUDIO CHUYÊN NGHIỆP", [["/studio/youtube", "play", "YouTube Studio"], ["/studio/shorts", "spark", "Shorts Studio"]]],
+  ["STUDIO CHUYÊN NGHIỆP", [["/studio/auto-pipeline", "sparkles", "Tự động hóa 1 Chạm"], ["/studio/youtube", "play", "YouTube Studio"], ["/studio/shorts", "sparkles", "Shorts Studio"], ["/studio/recap", "captions", "AI Review & Lịch"], ["/studio/thumbnail", "sparkles", "Thumbnail Studio"]]],
   ["THƯ VIỆN", [["/downloads", "download", "Video đã tải"], ["/outputs", "sparkles", "Thành phẩm"], ["/favorites", "heart", "Video yêu thích", "sidebarFavorites"], ["/collections", "folder", "Collections"], ["/series", "folder", "Series"], ["/history", "history", "Lịch sử"], ["/sources?view=tracked", "radio", "Nguồn theo dõi", "trackedSourcesNav"]]],
   ["TÀI KHOẢN", [["/profile", "user", "Hồ sơ"], ["/plans", "sparkles", "Gói dịch vụ"], ["/settings", "settings", "Cài đặt"], ["/help", "check", "Trợ giúp"], ["/feedback", "mail", "Gửi phản hồi"]]],
 ];
@@ -26,8 +26,11 @@ const pages = {
   "/app": ["Trang chủ", "Trò chuyện với trợ lý và theo dõi công việc xử lý video"],
   "/sources": ["Nguồn video", "Tìm video nguồn, tải xuống và chạy Vietsub / Voice AI"],
   "/discover": ["Khám phá & Nguồn CC", "Tìm video YouTube hot, lọc nguồn Creative Commons (CC BY) & phát hiện video đột biến"],
+  "/studio/auto-pipeline": ["Tự động hóa trọn gói 1 Chạm", "Tìm nguồn sạch → Dựng Video AI → Thumbnail 1280×720 → SEO → Hẹn lịch đa nền tảng"],
   "/studio/youtube": ["YouTube Studio", "Chọn lọc video ngang (16:9) & dài phù hợp để reup chuẩn YouTube"],
   "/studio/shorts": ["Shorts Studio", "Chọn lọc video ngắn & khung dọc (9:16) phù hợp làm YouTube Shorts"],
+  "/studio/recap": ["AI Review Phim & Lịch Nội Dung", "Viết lại kịch bản Review 100% mới (Anti-Reuse) & lập kế hoạch đăng 14 ngày"],
+  "/studio/thumbnail": ["Thumbnail Studio", "Tạo thumbnail YouTube 1280×720 chuẩn safe-zone 12:34 & xem trước cỡ nhỏ"],
   "/downloads": ["Video đã tải", "Quản lý video nguồn đã tải và tiếp tục xử lý"],
   "/outputs": ["Thành phẩm", "Xem lại và tải video Vietsub / Voice đã hoàn tất"],
   "/favorites": ["Video yêu thích", "Những video đã đánh dấu trong thư viện local"],
@@ -94,6 +97,141 @@ function AccountSignOut({ menu = false }) {
     </button>
     {error && <span className="account-signout-error" role="alert">{error}</span>}
   </div>;
+}
+
+function DesktopStatusPill({ collapsed }) {
+  const { status, client, capabilities } = useEngine();
+  const [info, setInfo] = useState(null);
+  const supported = status === "connected" && Boolean(capabilities?.desktop_power_suite);
+
+  useEffect(() => {
+    if (!supported || !client) return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const [hw, q] = await Promise.all([
+          client.json("/api/desktop/telemetry", { cache: "no-store" }),
+          client.json("/api/desktop/queue", { cache: "no-store" }),
+        ]);
+        if (!active) return;
+        const gpu = hw?.gpu || {};
+        const pending = (q?.counts?.running || 0) + (q?.counts?.queued || 0) + (q?.counts?.scheduled || 0);
+        setInfo({
+          label: gpu.available ? `${gpu.name.replace(/^NVIDIA\s+GeForce\s+/i, "").replace(/\s+Laptop\s+GPU$/i, "")} · ${gpu.temperature_c}°C` : `CPU · RAM ${hw?.memory?.percent ?? 0}%`,
+          sub: pending > 0 ? `Hàng đợi: ${pending} · VRAM ${gpu.vram_percent ?? 0}%` : (gpu.available ? `VRAM ${(gpu.vram_used_mb / 1024).toFixed(1)}/${(gpu.vram_total_mb / 1024).toFixed(0)}GB · Boost ${hw?.recommended_boost_level ?? 50}%` : "Desktop Engine sẵn sàng"),
+          hot: hw?.thermal_status === "throttle",
+        });
+      } catch {
+        // ignore transient errors
+      }
+    };
+    poll();
+    const timer = setInterval(poll, 10000);
+    return () => { active = false; clearInterval(timer); };
+  }, [supported, client]);
+
+  if (!supported || !info || collapsed) return null;
+  return (
+    <Link
+      href="/settings"
+      title="Mở Trung tâm điều khiển Desktop (GPU, Hàng đợi, Bộ nhớ)"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: "8px",
+        margin: "4px 10px 6px",
+        padding: "7px 10px",
+        borderRadius: "9px",
+        border: `1px solid ${info.hot ? "rgb(251 191 36 / 35%)" : "rgb(16 185 129 / 24%)"}`,
+        background: info.hot ? "rgb(251 191 36 / 8%)" : "rgb(16 185 129 / 7%)",
+        color: "#e2e8f0",
+        textDecoration: "none",
+        fontSize: "11px",
+        lineHeight: 1.3,
+      }}
+    >
+      <span style={{ width: "7px", height: "7px", borderRadius: "999px", flexShrink: 0, background: info.hot ? "#fbbf24" : "#34d399" }} />
+      <span style={{ minWidth: 0, overflow: "hidden" }}>
+        <strong style={{ display: "block", fontSize: "11px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", color: info.hot ? "#fde68a" : "#a7f3d0" }}>{info.label}</strong>
+        <small style={{ display: "block", fontSize: "10px", color: "#94a3b8", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{info.sub}</small>
+      </span>
+    </Link>
+  );
+}
+
+function DesktopStatusBar() {
+  const { status, client, capabilities, health } = useEngine();
+  const [snap, setSnap] = useState(null);
+  const supported = status === "connected" && Boolean(capabilities?.desktop_power_suite);
+
+  useEffect(() => {
+    if (!supported || !client) return;
+    let active = true;
+    const poll = async () => {
+      try {
+        const [hw, q] = await Promise.all([
+          client.json("/api/desktop/telemetry", { cache: "no-store" }),
+          client.json("/api/desktop/queue", { cache: "no-store" }),
+        ]);
+        if (active) setSnap({ hw, q });
+      } catch {}
+    };
+    poll();
+    const timer = setInterval(poll, 8000);
+    return () => { active = false; clearInterval(timer); };
+  }, [supported, client]);
+
+  if (!supported || !snap) return null;
+  const gpu = snap.hw?.gpu || {};
+  const mem = snap.hw?.memory || {};
+  const counts = snap.q?.counts || {};
+  const running = counts.running || 0;
+  const queued = (counts.queued || 0) + (counts.scheduled || 0);
+  const bgLabel = running > 0 ? `Đang chạy ${running}${queued ? ` · Chờ ${queued}` : ""}` : (queued > 0 ? `Chờ ${queued} video` : "Rảnh");
+  const encLabel = snap.hw?.readiness?.nvenc ? "h264_nvenc" : "libx264";
+  const gpuShort = gpu.available
+    ? `${gpu.name.replace(/^NVIDIA\s+GeForce\s+/i, "").replace(/\s+Laptop\s+GPU$/i, "")} ${gpu.temperature_c}°C · VRAM ${(gpu.vram_used_mb / 1024).toFixed(1)}/${(gpu.vram_total_mb / 1024).toFixed(0)}GB`
+    : "CPU";
+
+  return (
+    <Link
+      href="/settings"
+      title="Mở Trung tâm điều khiển Desktop"
+      style={{
+        position: "fixed",
+        left: 0,
+        right: 0,
+        bottom: 0,
+        zIndex: 40,
+        height: "24px",
+        padding: "0 14px",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: "12px",
+        background: "rgba(11, 13, 19, 0.94)",
+        borderTop: "1px solid rgb(255 255 255 / 8%)",
+        color: "#94a3b8",
+        fontSize: "10.5px",
+        fontVariantNumeric: "tabular-nums",
+        textDecoration: "none",
+        backdropFilter: "blur(8px)",
+      }}
+    >
+      <span style={{ display: "inline-flex", alignItems: "center", gap: "10px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: running > 0 ? "#fcd34d" : "#6ee7b7" }}>
+          <i style={{ width: "6px", height: "6px", borderRadius: "999px", background: running > 0 ? "#fbbf24" : "#34d399", display: "inline-block" }} />
+          Việc nền: {bgLabel}
+        </span>
+        <span>Bộ mã hóa: <strong style={{ color: "#cbd5e1", fontWeight: 600 }}>{encLabel}</strong></span>
+        <span>GPU: <strong style={{ color: "#cbd5e1", fontWeight: 600 }}>{gpuShort}</strong></span>
+      </span>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: "12px", whiteSpace: "nowrap" }}>
+        <span>ReupAI v{health?.version || "0.2.72"}</span>
+        {mem.total_mb > 0 && <span>RAM: {(mem.used_mb / 1024).toFixed(1)} / {(mem.total_mb / 1024).toFixed(1)} GB</span>}
+      </span>
+    </Link>
+  );
 }
 
 export function AppShell({ children }) {
@@ -194,7 +332,7 @@ export function AppShell({ children }) {
     return () => document.removeEventListener("pointerdown", closeMenu);
   }, []);
   useEffect(() => { setAccountOpen(false); setMobileNavOpen(false); }, [pathname]);
-  const quickLinks = [["/app", "Trang chủ"], ["/sources", "Nguồn video"], ["/downloads", "Video đã tải"], ["/outputs", "Thành phẩm"], ["/history", "Lịch sử"], ["/profile", "Hồ sơ"], ["/plans", "Gói dịch vụ"], ["/settings", "Cài đặt"], ["/feedback", "Gửi phản hồi"]].filter(([, label]) => label.toLocaleLowerCase("vi-VN").includes(quickQuery.trim().toLocaleLowerCase("vi-VN")));
+  const quickLinks = [["/app", "Trang chủ"], ["/studio/auto-pipeline", "Tự động hóa 1 Chạm (Auto-Pipeline)"], ["/sources", "Nguồn video"], ["/discover", "Khám phá & Nguồn CC"], ["/studio/recap", "AI Review & Lịch 14 ngày"], ["/studio/thumbnail", "Thumbnail Studio"], ["/downloads", "Video đã tải"], ["/outputs", "Thành phẩm"], ["/history", "Lịch sử"], ["/profile", "Hồ sơ"], ["/plans", "Gói dịch vụ"], ["/settings", "Cài đặt"], ["/feedback", "Gửi phản hồi"]].filter(([, label]) => label.toLocaleLowerCase("vi-VN").includes(quickQuery.trim().toLocaleLowerCase("vi-VN")));
   return <><IconSprite />{!preview && <GeminiSetupRedirect />}<a className="workspace-skip" href="#workspace-main">Bỏ qua điều hướng</a><div className={`app-shell premium-workspace${pathname === "/app" ? " is-dashboard" : ""}${collapsed ? " is-collapsed" : ""}${mobileNavOpen ? " is-nav-open" : ""}`}>
     <PublicStarfield />
     {mobileNavOpen && <div className="sidebar-backdrop" aria-hidden="true" onClick={() => setMobileNavOpen(false)} />}
@@ -202,10 +340,12 @@ export function AppShell({ children }) {
       <button type="button" className="sidebar-mobile-close" onClick={() => setMobileNavOpen(false)} aria-label="Đóng điều hướng">×</button>
       <Link href="/app" className="brand" aria-label="ReupAI Dashboard"><span className="brand-mark"><img src="/images/reupai-logo.png" alt="" /></span><span className="brand-copy"><strong>ReupAI</strong><small>WORKSPACE</small></span></Link>
       <nav className="nav" aria-label="Điều hướng chính">{groups.map(([label, links]) => <div className="nav-group" key={label}><span className="nav-label">{label}</span>{links.map(([href, icon, text, id]) => <Link id={id} key={href} href={href} title={text} aria-label={text} onClick={() => setMobileNavOpen(false)} className={`nav-item ${pathname === href.split("?")[0] ? "active" : ""}`}><span className="nav-icon">{icon === "mail" ? <Icon name="mail" size={17} /> : <svg className="ui-icon" aria-hidden="true"><use href={`#ui-${icon}`} /></svg>}</span><span>{text}</span></Link>)}{label === "TÀI KHOẢN" && identity?.role === "admin" && <Link className="nav-item" href="/admin/users"><span className="nav-icon"><Icon name="grid" size={17} /></span><span>Quản trị tài khoản</span></Link>}{label === "TÀI KHOẢN" && identity?.role === "admin" && <Link className={`nav-item ${pathname === "/admin/feedback" ? "active" : ""}`} href="/admin/feedback"><span className="nav-icon"><Icon name="mail" size={17} /></span><span>Phản hồi khách hàng</span></Link>}</div>)}</nav>
+      <DesktopStatusPill collapsed={collapsed} />
       <button type="button" className="sidebar-collapse" onClick={toggleSidebar} aria-expanded={!collapsed} aria-label={collapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng"} title={collapsed ? "Mở rộng" : "Thu gọn"}><Icon name="panel" size={18} /><span>Thu gọn thanh bên</span></button>
       <div className="sidebar-user"><AccountAvatar identity={identity} className="avatar" /><div className="sidebar-user-info"><strong>{identity?.name || (isGuest ? "Khách" : "Tài khoản")}</strong><small>{identity?.email || (isGuest ? "Khám phá ReupAI" : "REUPAI WORKSPACE")}</small></div><Link className="logout-icon" href="/profile" title="Hồ sơ tài khoản"><Icon name="user" size={17} /></Link></div>
     </aside>
     <main className="main" id="workspace-main" tabIndex={-1}><header className="topbar"><div className="workspace-page-heading"><button type="button" className="sidebar-mobile-toggle" ref={navToggleRef} onClick={() => setMobileNavOpen(true)} aria-label="Mở điều hướng" aria-expanded={mobileNavOpen} aria-controls="workspace-sidebar"><Icon name="menu" size={20} /></button><div><span className="topbar-kicker">REUPAI <i /> VIDEO WORKSPACE</span><h1>{title}</h1><p>{subtitle}</p></div></div><div className="workspace-account-actions"><button type="button" className="theme-toggle-btn" onClick={toggleTheme} title={theme === "light" ? "Chuyển sang giao diện Tối" : "Chuyển sang giao diện Sáng"} aria-label={theme === "light" ? "Chuyển sang giao diện Tối" : "Chuyển sang giao diện Sáng"}><Icon name={theme === "light" ? "moon" : "sun"} size={14} /><span>{theme === "light" ? "Tối" : "Sáng"}</span></button><button type="button" className="quick-nav-trigger" ref={quickTriggerRef} onClick={() => setQuickOpen(true)}><Icon name="search" size={16} /><span>Tìm chức năng</span><kbd>Ctrl K</kbd></button><StatusControl />{billing?.plan && <Link href="/plans" className={`plan-status-badge plan-status-${billing.plan}`} title="Xem gói dịch vụ"><span aria-hidden="true">{billing.plan === "pro" ? "✦" : billing.plan === "admin" ? "♛" : "●"}</span>{billing.plan === "admin" ? "ADMIN" : billing.plan.toUpperCase()}</Link>}{isGuest ? <button className="workspace-guest-signin" type="button" onClick={() => requestSignIn()}><Icon name="user" size={16} />Đăng nhập</button> : <div className="account-menu-wrap" ref={accountMenuRef}><button type="button" className="topbar-avatar" title="Quản lý tài khoản" aria-label="Mở menu tài khoản" aria-expanded={accountOpen} onClick={() => setAccountOpen((open) => !open)}><AccountAvatar identity={identity} /></button>{accountOpen && <div className="account-menu" role="menu"><div className="account-menu-header"><AccountAvatar identity={identity} /><div><strong>{identity?.name || "Tài khoản ReupAI"}</strong><small>{identity?.email || "Đang tải thông tin…"}</small></div></div>{billing?.plan && <Link href="/plans" className={`account-plan-current plan-status-${billing.plan}`}><span>{billing.plan === "pro" ? "✦" : billing.plan === "admin" ? "♛" : "●"}</span><span><small>GÓI ĐANG DÙNG</small><strong>{billing.plan === "admin" ? "ReupAI Admin" : billing.plan === "pro" ? "ReupAI Pro" : "ReupAI Free"}</strong></span><Icon name="chevron" size={15} /></Link>}<div className="account-menu-links"><Link href="/profile" role="menuitem"><Icon name="user" size={17} /><span>Quản lý tài khoản</span></Link><Link href="/plans" role="menuitem"><Icon name="spark" size={17} /><span>Gói dịch vụ</span></Link><Link href="/settings" role="menuitem"><Icon name="settings" size={17} /><span>Cài đặt</span></Link><Link href="/help" role="menuitem"><Icon name="check" size={17} /><span>Trợ giúp</span></Link><Link href="/feedback" role="menuitem"><Icon name="mail" size={17} /><span>Gửi phản hồi</span></Link>{identity?.role === "admin" && <Link href="/admin/feedback" role="menuitem"><Icon name="mail" size={17} /><span>Phản hồi khách hàng</span></Link>}</div><AccountSignOut menu /></div>}</div>}</div></header>{!preview && <EngineUpdateNotice />}<section className="page-content">{children}<PublicFooter variant="workspace" /></section></main>
     {quickOpen && <div className="quick-nav-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setQuickOpen(false); }}><div className="quick-nav-dialog" ref={quickDialogRef} role="dialog" aria-modal="true" aria-label="Tìm chức năng"><input autoFocus placeholder="Tìm chức năng ReupAI…" value={quickQuery} onChange={(event) => setQuickQuery(event.target.value)} /><div>{quickLinks.length ? quickLinks.map(([href, label]) => <Link key={href} href={href} onClick={() => { setQuickOpen(false); setQuickQuery(""); }}>{label}<span>↗</span></Link>) : <p>Không tìm thấy chức năng.</p>}</div><small>Esc để đóng</small></div></div>}
+    <DesktopStatusBar />
   </div></>;
 }

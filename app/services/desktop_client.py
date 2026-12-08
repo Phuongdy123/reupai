@@ -9,10 +9,14 @@ the secondary platform.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 import threading
+import time
+import uuid
+from urllib.parse import urlsplit
 import webbrowser
 from pathlib import Path
 
@@ -36,6 +40,87 @@ def get_desktop_profile_dir() -> Path:
     path = get_runtime_root() / "desktop_profile"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def _chromium_timestamp() -> str:
+    return str(int((time.time() + 11644473600) * 1_000_000))
+
+
+def _origin_patterns(web_url: str) -> list[str]:
+    candidates = [web_url, DEFAULT_WEB_URL, "https://reupai.cloud"]
+    patterns: list[str] = []
+    for raw in candidates:
+        parsed = urlsplit(str(raw or "").strip())
+        if not parsed.scheme or not parsed.hostname:
+            continue
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        pattern = f"{parsed.scheme}://{parsed.hostname}:{port},*"
+        if pattern not in patterns:
+            patterns.append(pattern)
+    return patterns
+
+
+def ensure_desktop_profile_permissions(profile_dir: Path, web_url: str | None = None) -> Path:
+    """Pre-grant Chromium Local/Loopback Network Access for ReupAI origins and clear auto-embargo."""
+    default_dir = profile_dir / "Default"
+    default_dir.mkdir(parents=True, exist_ok=True)
+    prefs_path = default_dir / "Preferences"
+
+    prefs: dict = {}
+    if prefs_path.is_file():
+        try:
+            loaded = json.loads(prefs_path.read_text(encoding="utf-8-sig"))
+            if isinstance(loaded, dict):
+                prefs = loaded
+        except (OSError, ValueError, TypeError):
+            prefs = {}
+
+    profile_section = prefs.setdefault("profile", {})
+    if not isinstance(profile_section, dict):
+        profile_section = {}
+        prefs["profile"] = profile_section
+    content_settings = profile_section.setdefault("content_settings", {})
+    if not isinstance(content_settings, dict):
+        content_settings = {}
+        profile_section["content_settings"] = content_settings
+    exceptions = content_settings.setdefault("exceptions", {})
+    if not isinstance(exceptions, dict):
+        exceptions = {}
+        content_settings["exceptions"] = exceptions
+
+    ts = _chromium_timestamp()
+    patterns = _origin_patterns(web_url or get_web_app_url())
+    for key in ("local_network_access", "loopback_network", "local_network", "insecure_private_network"):
+        bucket = exceptions.setdefault(key, {})
+        if not isinstance(bucket, dict):
+            bucket = {}
+            exceptions[key] = bucket
+        for pattern in patterns:
+            bucket[pattern] = {"last_modified": ts, "setting": 1}
+
+    autoblock = exceptions.get("permission_autoblocking_data")
+    if isinstance(autoblock, dict):
+        for pattern in patterns:
+            entry = autoblock.get(pattern)
+            if not isinstance(entry, dict):
+                continue
+            setting = entry.get("setting")
+            if isinstance(setting, dict):
+                for blocked_key in ("LoopbackNetwork", "LocalNetworkAccess", "LocalNetwork"):
+                    setting.pop(blocked_key, None)
+                if not setting:
+                    autoblock.pop(pattern, None)
+
+    temp_path = prefs_path.with_name(f"Preferences.{uuid.uuid4().hex}.tmp")
+    try:
+        temp_path.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
+        temp_path.replace(prefs_path)
+    except OSError:
+        try:
+            temp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return prefs_path
 
 
 def _windows_browser_candidates() -> list[Path]:
@@ -98,6 +183,9 @@ def build_desktop_launch_args(executable: Path, url: str, profile_dir: Path) -> 
         f"--user-data-dir={profile_dir}",
         "--no-first-run",
         "--no-default-browser-check",
+        "--disable-extensions",
+        "--disable-sync",
+        "--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksSplitPermissions",
         "--disable-background-timer-throttling",
         "--disable-renderer-backgrounding",
         "--disable-backgrounding-occluded-windows",
@@ -183,6 +271,7 @@ class DesktopWindowController:
             return {"mode": "web_fallback", "launched": True, "focused": False, "url": web_url}
 
         profile_dir = get_desktop_profile_dir()
+        ensure_desktop_profile_permissions(profile_dir, get_web_app_url())
         args = build_desktop_launch_args(executable, url, profile_dir)
         popen_kwargs: dict[str, object] = {"close_fds": True}
         if os.name == "nt":

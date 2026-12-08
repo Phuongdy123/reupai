@@ -630,20 +630,15 @@ def build_prompt(
     source_language=None,
     target_language=None,
 ):
-    data = [
-        {
-            "id":
-                int(
-                    item["id"]
-                ),
-
-            "text":
-                str(
-                    item["text"]
-                )
+    data = []
+    for item in batch:
+        entry = {
+            "id": int(item["id"]),
+            "text": str(item["text"]),
         }
-        for item in batch
-    ]
+        if item.get("pitch_hz") is not None:
+            entry["pitch_hz"] = item["pitch_hz"]
+        data.append(entry)
 
     context = (
         previous_context.strip()
@@ -687,6 +682,7 @@ QUY TẮC:
 11. Không Markdown.
 12. Không giải thích.
 13. Không đưa nhiều phương án.
+14. Giữ xưng hô nhân vật nhất quán xuyên suốt các lượt thoại (ví dụ chú–con, bà chủ nhà–tôi, anh–em) dựa vào ngữ cảnh trước đó; với mỗi câu, xác định giới tính người nói (`"speaker": "male"` hoặc `"female"`) theo ngữ cảnh hội thoại và gợi ý `pitch_hz` nếu có (giọng nam thường <170Hz, giọng nữ/trẻ em thường >190Hz).
 {f"\nTỪ ĐIỂN THUẬT NGỮ / TÊN NHÂN VẬT BẮT BUỘC (dịch thống nhất 100% theo bảng):\n{GLOSSARY_TEXT.strip()}\n" if GLOSSARY_TEXT and str(GLOSSARY_TEXT).strip() else ""}
 NGỮ CẢNH CÁC CÂU TRƯỚC:
 {context}
@@ -702,7 +698,8 @@ OUTPUT:
     "translations": [
         {{
             "id": 1,
-            "text": "Translated line in {target_name}"
+            "text": "Translated line in {target_name}",
+            "speaker": "female"
         }}
     ]
 }}
@@ -1546,6 +1543,24 @@ def save_checkpoint(
 # TRANSLATE ALL
 # =========================================================
 
+
+def _save_speaker_roles(translated):
+    roles_out = {
+        str(int(item["id"])): item["speaker"]
+        for item in (translated or [])
+        if isinstance(item, dict) and item.get("speaker") in {"male", "female"}
+    }
+    if not roles_out:
+        return
+    try:
+        roles_path = Path(OUTPUT_SRT).resolve().parent / "speaker_roles.json"
+        ensure_parent(str(roles_path))
+        tmp_roles = roles_path.with_name(roles_path.name + ".tmp")
+        tmp_roles.write_text(json.dumps(roles_out, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp_roles, roles_path)
+    except OSError:
+        pass
+
 def translate_all(
     subtitles,
     source_hash=None,
@@ -1625,7 +1640,21 @@ def translate_all(
     )
 
     if not remaining:
+        _save_speaker_roles(translated)
         return translated
+
+    try:
+        audio_candidate = Path(OUTPUT_SRT).resolve().parent / "source_16k.wav"
+        if audio_candidate.is_file():
+            from services import tts as _tts_pitch
+
+            pitches = _tts_pitch.estimate_subtitle_pitches(remaining, audio_candidate)
+            for item in remaining:
+                hz = pitches.get(int(item["id"]))
+                if hz is not None:
+                    item["pitch_hz"] = hz
+    except Exception:
+        pass
 
     effective_batch_size = min(BATCH_SIZE, 25) if _is_stability_mode() else BATCH_SIZE
     total_batches = (
@@ -1672,12 +1701,13 @@ def translate_all(
         )
 
         previous = (
-            translated[-5:]
+            translated[-10:]
         )
 
         context = "\n".join(
-            f"{item['id']}: "
-            f"{item['translated_text']}"
+            f"{item['id']}"
+            + (f" [{item['speaker']}]" if item.get("speaker") in {"male", "female"} else "")
+            + f": {item['translated_text']}"
             for item in previous
         )
 
@@ -1710,6 +1740,11 @@ def translate_all(
             for item
             in translations
         }
+        speaker_map = {
+            int(item["id"]): str(item.get("speaker") or "").strip().lower()
+            for item in translations
+            if str(item.get("speaker") or "").strip().lower() in {"male", "female"}
+        }
 
         for original in batch:
             subtitle_id = int(
@@ -1722,7 +1757,7 @@ def translate_all(
                 ]
             )
 
-            translated.append({
+            entry = {
                 "id":
                     subtitle_id,
 
@@ -1737,7 +1772,10 @@ def translate_all(
 
                 "translated_text":
                     vietnamese,
-            })
+            }
+            if subtitle_id in speaker_map:
+                entry["speaker"] = speaker_map[subtitle_id]
+            translated.append(entry)
 
         translated.sort(
             key=lambda item:
@@ -1804,6 +1842,7 @@ def translate_all(
             except Exception as repair_err:
                 print(f"[TRANSLATE REPAIR WARN] {repair_err}")
 
+    _save_speaker_roles(translated)
     return translated
 
 

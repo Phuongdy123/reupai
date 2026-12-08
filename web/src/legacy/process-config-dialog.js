@@ -372,46 +372,77 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                 <div class="process-inspector-heading"><span class="process-inspector-dot" aria-hidden="true"></span>Thiết lập đầu ra</div>
             <div class="process-settings-layout">
             <section class="process-settings-card process-inspector-panel process-video-settings-panel" id="processInspectorVideo" data-inspector-panel="video" role="tabpanel" aria-labelledby="processInspectorTabVideo" tabindex="0">
-                <div class="process-section-heading"><span class="process-panel-icon" aria-hidden="true">${uiIcon('video', 18)}</span><strong>Thiết lập video</strong><small>Khung hình và phạm vi xử lý</small></div>
-                <div class="process-config-grid">
-                <label>Thời lượng xem trước
-                    <select id="processPreviewSeconds">
-                        <option value="">Toàn bộ video</option>
-                        <option value="10">10 giây đầu</option>
-                        <option value="30">30 giây đầu</option>
-                        <option value="60">60 giây đầu</option>
-                    </select>
-                </label>
-                <label>Tỷ lệ video đầu ra
-                    <select id="processAspectRatio">
-                        <option value="">Giữ tỷ lệ gốc</option>
-                        <option value="shorts">YouTube Shorts · 9:16</option>
-                        <option value="youtube">YouTube ngang · 16:9</option>
-                        <option value="facebook">Facebook · 4:5</option>
-                        <option value="tiktok">TikTok · 9:16</option>
-                    </select>
-                </label>
-                <label style="grid-column:1 / -1;">
-                    Chế độ xóa chữ/logo gốc (Song song)
-                    <select id="processEraseMode">
-                        <option value="blur">Làm mờ gốc (Boxblur — mặc định)</option>
-                        <option value="delogo">Xóa nội suy viền (Delogo — không làm mờ)</option>
-                        <option value="inpaint">Xóa sạch thông minh (Text-Aware Inpaint)</option>
-                    </select>
-                </label>
-                <label class="process-check-option">
-                    <input id="processAutoBrandBlur" type="checkbox">
-                    Tự động xóa/làm mờ watermark
-                    <small>Che ID hoặc chữ ở góc trên video.</small>
-                </label>
-                <label class="process-check-option">
-                    <input id="processBoostGpu" type="checkbox">
-                    Boost GPU
-                    <small>Tăng tốc tối đa CUDA Whisper/OCR, NVENC/NVDEC &amp; TTS song song.</small>
-                </label>
+                <div class="process-section-heading"><span class="process-panel-icon" aria-hidden="true">${uiIcon('video', 18)}</span><strong>Thiết lập video</strong><small>Khung hình, hiệu năng GPU và làm sạch chữ AI</small></div>
+                <div class="process-group-stack">
+                <div class="process-group-box">
+                    <div class="process-group-box-title">Khung hình &amp; chế độ xuất</div>
+                    <div class="process-config-grid">
+                        <label>Thời lượng xem trước
+                            <select id="processPreviewSeconds">
+                                <option value="">Toàn bộ video</option>
+                                <option value="10">10 giây đầu</option>
+                                <option value="30">30 giây đầu</option>
+                                <option value="60">60 giây đầu</option>
+                            </select>
+                        </label>
+                        <label>Tỷ lệ video đầu ra
+                            <select id="processAspectRatio">
+                                <option value="">Giữ tỷ lệ gốc</option>
+                                <option value="shorts">YouTube Shorts · 9:16</option>
+                                <option value="youtube">YouTube ngang · 16:9</option>
+                                <option value="facebook">Facebook · 4:5</option>
+                                <option value="tiktok">TikTok · 9:16</option>
+                            </select>
+                        </label>
+                        <label style="grid-column:1 / -1;">
+                            Chế độ xóa chữ/logo gốc (Song song)
+                            <select id="processEraseMode">
+                                <option value="blur">Làm mờ gốc (Boxblur — mặc định)</option>
+                                <option value="delogo">Xóa nội suy viền (Delogo — không làm mờ)</option>
+                                <option value="inpaint">Xóa sạch thông minh (Text-Aware Inpaint)</option>
+                            </select>
+                        </label>
+                    </div>
                 </div>
-                <div class="process-ai-clean-card" id="processAiCleanCard">
-                    <div class="process-section-heading"><strong>Lọc video nhiều sub &amp; vùng mờ</strong><small>Dành cho video có nhiều dải sub, chữ bay, watermark — làm sạch hết bằng AI rồi mới xử lý như bình thường</small></div>
+                <div class="process-group-box">
+                    <div class="process-group-box-title">Tự động &amp; tăng tốc phần cứng</div>
+                    <div class="process-config-grid">
+                        <label class="process-check-option">
+                            <input id="processAutoBrandBlur" type="checkbox">
+                            Tự động xóa/làm mờ watermark
+                            <small>Che ID hoặc chữ ở góc trên video.</small>
+                        </label>
+                        <div class="process-boost-slider-card" id="processBoostSliderCard" style="grid-column:1 / -1;">
+                            <input id="processBoostGpu" type="checkbox" hidden>
+                            <div class="process-boost-slider-head" id="processBoostSliderHead" role="button" tabindex="0" aria-expanded="false" aria-controls="processBoostSliderDrawer" title="Di chuột hoặc bấm để chỉnh tốc độ tăng tốc GPU 0–100%">
+                                <div class="process-boost-slider-title">
+                                    <strong>Boost GPU</strong>
+                                    <span class="process-boost-tier-badge" id="processBoostGpuTier" data-tone="balanced">Nhanh &amp; Chuẩn</span>
+                                </div>
+                                <div class="process-boost-head-right">
+                                    <output class="process-boost-percent" id="processBoostGpuOutput" for="processBoostGpuLevel">50%</output>
+                                    <span class="process-boost-chevron" aria-hidden="true">▾</span>
+                                </div>
+                            </div>
+                            <div class="process-boost-slider-drawer" id="processBoostSliderDrawer">
+                                <div class="process-boost-slider-drawer-inner">
+                                    <input id="processBoostGpuLevel" class="process-boost-range" type="range" min="0" max="100" step="5" value="50" aria-label="Tốc độ tăng tốc GPU từ 0 đến 100 phần trăm">
+                                    <div class="process-boost-presets" role="group" aria-label="Chọn nhanh mức tăng tốc GPU">
+                                        <button type="button" data-boost-level="0">0% Ổn định</button>
+                                        <button type="button" data-boost-level="50" class="is-active">50% Mặc định</button>
+                                        <button type="button" data-boost-level="75">75% Nhanh</button>
+                                        <button type="button" data-boost-level="100">100% Tối đa</button>
+                                    </div>
+                                    <small id="processBoostGpuHint">Mặc định khuyên dùng: nhanh rõ rệt với CUDA/NVENC mà vẫn sạch &amp; chuẩn từng nét.</small>
+                                    <div class="process-boost-telemetry" id="processBoostTelemetry" hidden></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="process-group-box process-ai-clean-card" id="processAiCleanCard">
+                    <div class="process-group-box-title">Làm sạch AI toàn video · Có Checkpoint</div>
+                    <div class="process-section-heading"><strong>Lọc video nhiều sub &amp; vùng mờ</strong><small>Quét và tái tạo nền sạch toàn video bằng AI trước khi chèn phụ đề mới</small></div>
                     <div class="process-config-grid">
                         <label>Kiểu làm sạch
                             <select id="processCleanVideoMode">
@@ -426,6 +457,15 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                                 <option value="subtitles">Chỉ các dải sub / chữ bay (giữ logo góc)</option>
                             </select>
                         </label>
+                        <label id="processCleanVideoModelWrap" style="grid-column:1 / -1;">Công nghệ tái tạo nền AI
+                            <select id="processCleanVideoModel">
+                                <option value="lama">LaMa AI HD (Mặc định · Siêu sạch — GPU CUDA)</option>
+                                <option value="auto">Tự động tối ưu GPU (LaMa CUDA / MI-GAN DirectML)</option>
+                                <option value="migan">MI-GAN Ultra-Clean GPU (28 MB · Cân bằng tốc độ)</option>
+                                <option value="cloud_propainter">ProPainter Cloud API (Siêu nét cảnh chuyển động · Pro)</option>
+                            </select>
+                            <small>Giữ nguyên nền giữa các nét chữ (Stroke-Aware), phục hồi nền hai chiều &amp; tự lưu checkpoint mỗi 15 giây.</small>
+                        </label>
                     </div>
                     <div class="process-interval-head">
                         <button type="button" class="btn primary" id="processCleanVideoBtn">${uiIcon('sparkles', 16)} Làm sạch tất cả bằng AI</button>
@@ -433,6 +473,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     </div>
                     <div class="process-ai-clean-progress" id="processCleanVideoProgress" hidden><span id="processCleanVideoProgressFill"></span></div>
                     <small id="processCleanVideoStatus" role="status">Bấm “Tải video để xem trước” trước, sau đó bấm nút này để AI quét và xóa mọi vùng chữ trên toàn video.</small>
+                </div>
                 </div>
             </section>
 
@@ -752,6 +793,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                 <button type="button" class="btn secondary" id="cancelProcessConfig">Hủy</button>
                 <button type="button" class="btn secondary" id="processWizardPrev" hidden>← Bước trước</button>
                 <button type="button" class="btn primary" id="processWizardNext" hidden>Bước tiếp →</button>
+                <button type="button" class="btn secondary" id="enqueueProcessConfig" hidden title="Xếp video này vào hàng đợi xử lý nối tiếp (hỗ trợ tự hạ nhiệt GPU &amp; hẹn giờ)">${uiIcon('plus', 15)} Thêm hàng đợi</button>
                 <button type="submit" class="btn primary" id="runProcessConfig">${uiIcon('sparkles', 16)} Bắt đầu xử lý</button>
                 </div>
             </div>

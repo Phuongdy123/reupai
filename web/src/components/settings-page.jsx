@@ -11,6 +11,7 @@ import { GEMINI_ONBOARDING_KEY, hasMatchingGoogleGrant } from "../lib/gemini-onb
 import { googleConsentLabel } from "../lib/google-consent";
 import { GoogleConsentPrompt } from "./google-consent-prompt";
 import { GeminiProjectPicker } from "./gemini-project-picker";
+import { DesktopControlCenter } from "./desktop-control-center";
 import { geminiSetupActionUrl, settleGeminiEnablement } from "../lib/gemini-enablement";
 import { newerVersion } from "../lib/engine-version";
 
@@ -329,6 +330,8 @@ export function SettingsPage() {
           <button className="btn primary" disabled={!connected || !loaded || loading || saving} type="submit">{saving ? "Đang lưu…" : "Lưu cài đặt"}</button>
         </form>
       </section>
+
+      <DesktopControlCenter client={client} connected={connected} supported={Boolean(capabilities?.desktop_power_suite)} />
 
       <section className="panel">
         <div className="panel-head"><div><h2>Dữ liệu trên máy</h2><p>Video, dự án, lịch sử và thành phẩm được lưu cục bộ.</p></div></div>

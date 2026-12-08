@@ -1,6 +1,7 @@
 """AI Multi-Region Video Cleaner for videos with multiple subtitle bands, floating captions, and watermarks."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -14,7 +15,7 @@ import cv2
 import numpy as np
 
 
-CLEAN_PLAN_VERSION = 4
+CLEAN_PLAN_VERSION = 6
 
 
 def _find_binary(name: str) -> str:
@@ -23,18 +24,56 @@ def _find_binary(name: str) -> str:
     return found or name
 
 
+def _clean_checkpoint_dir(job_dir: Path) -> Path:
+    return Path(job_dir) / ".clean_checkpoint"
+
+
+def _clear_clean_checkpoint(job_dir: Path) -> None:
+    shutil.rmtree(_clean_checkpoint_dir(job_dir), ignore_errors=True)
+
+
+def _read_inpaint_checkpoint_summary(job_dir: Path) -> tuple[bool, float]:
+    ckpt_path = _clean_checkpoint_dir(job_dir) / "inpaint_ckpt.json"
+    if not ckpt_path.is_file():
+        return False, 0.0
+    try:
+        data = json.loads(ckpt_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and int(data.get("segments_count") or 0) > 0:
+            return True, float(data.get("resume_seconds") or 0.0)
+    except Exception:
+        pass
+    return False, 0.0
+
+
+def _clean_scan_signature(scan_source: Path, erase_mode: str, clean_scope: str, eff_fps: float) -> str:
+    st = scan_source.stat()
+    payload = {
+        "plan_version": CLEAN_PLAN_VERSION,
+        "source_size": int(st.st_size),
+        "source_mtime": int(st.st_mtime),
+        "mode": erase_mode,
+        "scope": clean_scope,
+        "sample_fps": round(float(eff_fps), 2),
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
 def get_clean_video_status(job_dir: Path) -> dict:
     """Return current AI video cleaner status for a job directory."""
     job_dir = Path(job_dir)
     manifest_path = job_dir / "video_clean_manifest.json"
     raw_path = job_dir / "source_raw.mp4"
     source_path = job_dir / "source.mp4"
+    has_ckpt, ckpt_sec = _read_inpaint_checkpoint_summary(job_dir)
     if manifest_path.is_file():
         try:
             data = json.loads(manifest_path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 data["has_raw_backup"] = raw_path.is_file()
                 data["has_cleaned_source"] = source_path.is_file()
+                data["has_checkpoint"] = has_ckpt
+                data["checkpoint_resume_seconds"] = round(ckpt_sec, 2)
                 return data
         except Exception:
             pass
@@ -42,6 +81,8 @@ def get_clean_video_status(job_dir: Path) -> dict:
         "cleaned": False,
         "has_raw_backup": raw_path.is_file(),
         "has_cleaned_source": source_path.is_file(),
+        "has_checkpoint": has_ckpt,
+        "checkpoint_resume_seconds": round(ckpt_sec, 2),
         "zones_count": 0,
         "detections_count": 0,
     }
@@ -58,6 +99,7 @@ def restore_raw_source_video(video_path: Path, job_dir: Path) -> dict:
         shutil.copy2(raw_path, tmp_restore)
         os.replace(tmp_restore, video_path)
     manifest_path.unlink(missing_ok=True)
+    _clear_clean_checkpoint(job_dir)
     return {
         "ok": True,
         "cleaned": False,
@@ -72,7 +114,7 @@ def _is_compact_text_box(box: dict, width: int, height: int) -> bool:
     return (
         12 <= bw <= width * 0.94
         and 8 <= bh <= height * 0.12
-        and (bw >= bh * 1.35 or (box.get("score", 0) >= .88 and bw >= bh * .75))
+        and (bw >= bh * 1.35 or (box.get("score", 0) >= 0.62 and bw >= bh * 0.70))
         and bw * bh <= width * height * 0.09
     )
 
@@ -96,14 +138,15 @@ def _detect_frame_text_boxes(frame: np.ndarray, width: int, height: int, *, min_
 
     resized, scale = resize_for_ocr(frame, 640)
     raw_boxes: list[dict] = []
-    pad_x = max(4, int(round(width * 0.010)))
-    pad_y = max(4, int(round(height * 0.010)))
+    pad_x = max(7, int(round(width * 0.018)))
+    pad_y = max(6, int(round(height * 0.014)))
+    badge_floor = min(float(min_score), 0.44)
 
     for result in get_detector().predict(resized):
         polygons, scores = parse_result(result)
         for index, polygon in enumerate(polygons):
             score = float(scores[index]) if index < len(scores) else 1.0
-            if score < min_score:
+            if score < badge_floor:
                 continue
             points = np.asarray(polygon, dtype=np.float32).reshape(-1, 2) / max(scale, 1e-4)
             left, top = points.min(axis=0)
@@ -117,6 +160,8 @@ def _detect_frame_text_boxes(frame: np.ndarray, width: int, height: int, *, min_
             x2 = min(width, int(math.ceil(right + pad_x)))
             y2 = min(height, int(math.ceil(bottom + pad_y)))
             box = {"x1": x1, "y1": y1, "x2": x2, "y2": y2, "score": score}
+            if score < min_score and not _is_corner_badge(box, width, height):
+                continue
             if _is_compact_text_box(box, width, height):
                 raw_boxes.append(box)
 
@@ -430,6 +475,10 @@ def clean_video_all_text_ai(
     mode: str = "inpaint",
     scope: str = "all",
     sample_fps: float = 1.5,
+    inpaint_model: str = "lama",
+    stroke_aware: bool = True,
+    boost_level: int = 50,
+    cloud_auth_token: str | None = None,
     on_progress: Callable[[int, str], None] | None = None,
 ) -> dict:
     """Scan all frames of a video for multiple subtitle bands, captions & watermarks and clean them with AI."""
@@ -445,6 +494,9 @@ def clean_video_all_text_ai(
     erase_mode = str(mode or "inpaint").strip().lower()
     if erase_mode not in {"inpaint", "delogo", "blur"}:
         erase_mode = "inpaint"
+    selected_model = str(inpaint_model or "lama").strip().lower()
+    if selected_model not in {"auto", "migan", "lama", "cloud_propainter"}:
+        selected_model = "lama"
     clean_scope = str(scope or "all").strip().lower()
 
     raw_backup = job_dir / "source_raw.mp4"
@@ -472,77 +524,149 @@ def clean_video_all_text_ai(
         total_samples = min(220, max(8, int(math.ceil(duration * eff_fps))))
         step_sec = duration / max(1, total_samples)
 
+        ckpt_dir = _clean_checkpoint_dir(job_dir)
+        scan_sig = _clean_scan_signature(scan_source, erase_mode, clean_scope, eff_fps)
+        scan_ckpt_path = ckpt_dir / "scan_zones.json"
+        cached_scan = None
+        if scan_ckpt_path.is_file():
+            try:
+                loaded_scan = json.loads(scan_ckpt_path.read_text(encoding="utf-8"))
+                if (
+                    isinstance(loaded_scan, dict)
+                    and loaded_scan.get("signature") == scan_sig
+                    and isinstance(loaded_scan.get("zones"), list)
+                ):
+                    cached_scan = loaded_scan
+            except Exception:
+                cached_scan = None
+
         frame_observations: list[tuple[float, list[dict]]] = []
         total_detections = 0
         neural_zones = None
-        if erase_mode == "inpaint":
-            neural_zones, total_detections = _scan_neural_zones(
-                cap, width, height, duration, fps, clean_scope, eff_fps, on_progress,
-            )
-        for idx in range(total_samples if neural_zones is None else 0):
-            ts = min(duration - 0.05, max(0.0, (idx + 0.5) * step_sec))
-            cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                continue
-            boxes = _detect_frame_text_boxes(frame, width, height)
-            if clean_scope == "subtitles":
-                boxes = [b for b in boxes if not _is_corner_badge(b, width, height)]
-            if boxes:
-                frame_observations.append((ts, boxes))
-                total_detections += len(boxes)
-            if on_progress and (idx % max(1, total_samples // 10) == 0 or idx + 1 == total_samples):
-                pct = 8 + int(52 * (idx + 1) / total_samples)
-                on_progress(pct, f"Đang quét AI đa vùng chữ ({idx + 1}/{total_samples} mốc · phát hiện {total_detections} cụm chữ)…")
+        if cached_scan is not None:
+            zones = cached_scan["zones"]
+            total_detections = int(cached_scan.get("detections_count") or 0)
+            if on_progress:
+                on_progress(62, f"Đã khôi phục checkpoint quét chữ ({len(zones)} vùng) — đang tiếp tục tái tạo nền…")
+        else:
+            if erase_mode == "inpaint":
+                neural_zones, total_detections = _scan_neural_zones(
+                    cap, width, height, duration, fps, clean_scope, eff_fps, on_progress,
+                )
+            for idx in range(total_samples if neural_zones is None else 0):
+                ts = min(duration - 0.05, max(0.0, (idx + 0.5) * step_sec))
+                cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    continue
+                boxes = _detect_frame_text_boxes(frame, width, height)
+                if clean_scope == "subtitles":
+                    boxes = [b for b in boxes if not _is_corner_badge(b, width, height)]
+                if boxes:
+                    frame_observations.append((ts, boxes))
+                    total_detections += len(boxes)
+                if on_progress and (idx % max(1, total_samples // 10) == 0 or idx + 1 == total_samples):
+                    pct = 8 + int(52 * (idx + 1) / total_samples)
+                    on_progress(pct, f"Đang quét AI đa vùng chữ ({idx + 1}/{total_samples} mốc · phát hiện {total_detections} cụm chữ)…")
     finally:
         cap.release()
 
-    static_watermarks: list[dict] = []
-    if clean_scope != "subtitles":
-        try:
-            wm_res = detect_watermark_regions(scan_source)
-            static_watermarks = list(wm_res.get("boxes") or [])
-        except Exception:
-            static_watermarks = []
+    if cached_scan is None:
+        static_watermarks: list[dict] = []
+        if clean_scope != "subtitles":
+            try:
+                wm_res = detect_watermark_regions(scan_source)
+                static_watermarks = list(wm_res.get("boxes") or [])
+            except Exception:
+                static_watermarks = []
 
-    if neural_zones is not None:
-        # Ensure persistent semi-transparent corner watermarks are included cleanly as static zones.
-        for wm in static_watermarks:
-            wx = max(0, int(wm.get("x", 0)) - 4)
-            wy = max(0, int(wm.get("y", 0)) - 4)
-            ww = min(width - wx, int(wm.get("width", 0)) + 8)
-            wh = min(height - wy, int(wm.get("height", 0)) + 8)
-            wbox = {"x1": wx, "y1": wy, "x2": wx + ww, "y2": wy + wh}
-            if not (_is_compact_text_box(wbox, width, height) and _is_corner_badge(wbox, width, height)):
-                continue
-            # Remove timed neural sub-boxes fully inside this persistent corner watermark
-            neural_zones = [
-                z for z in neural_zones
-                if not _covered_by_watermark(
-                    {"x1": z["x"], "y1": z["y"], "x2": z["x"] + z["width"], "y2": z["y"] + z["height"]},
-                    wbox,
-                )
-            ]
-            neural_zones.insert(0, {
-                "x": wx & ~1,
-                "y": wy & ~1,
-                "width": max(4, (ww + 1) & ~1),
-                "height": max(4, (wh + 1) & ~1),
-                "static": True,
-                "fast_static": True,
-                "intervals": [],
-                "enable_expr": None,
-            })
-        zones = neural_zones
-    else:
-        zones = _consolidate_clean_zones(
-            frame_observations,
-            static_watermarks,
-            width,
-            height,
-            duration,
-            step_sec,
-        )
+        if neural_zones is not None:
+            # Ensure persistent semi-transparent corner watermarks are included cleanly as static zones.
+            for wm in static_watermarks:
+                wx = max(0, int(wm.get("x", 0)) - 4)
+                wy = max(0, int(wm.get("y", 0)) - 4)
+                ww = min(width - wx, int(wm.get("width", 0)) + 8)
+                wh = min(height - wy, int(wm.get("height", 0)) + 8)
+                wbox = {"x1": wx, "y1": wy, "x2": wx + ww, "y2": wy + wh}
+                if not (_is_compact_text_box(wbox, width, height) and _is_corner_badge(wbox, width, height)):
+                    continue
+                # Remove timed neural sub-boxes fully inside this persistent corner watermark
+                neural_zones = [
+                    z for z in neural_zones
+                    if not _covered_by_watermark(
+                        {"x1": z["x"], "y1": z["y"], "x2": z["x"] + z["width"], "y2": z["y"] + z["height"]},
+                        wbox,
+                    )
+                ]
+                neural_zones.insert(0, {
+                    "x": wx & ~1,
+                    "y": wy & ~1,
+                    "width": max(4, (ww + 1) & ~1),
+                    "height": max(4, (wh + 1) & ~1),
+                    "static": True,
+                    "fast_static": erase_mode != "inpaint",
+                    "intervals": [],
+                    "enable_expr": None,
+                })
+            zones = neural_zones
+            # Pad each timed span by +-0.18s and bridge short gaps (<=0.45s) in the same subtitle band
+            # so fade-in/out frames and caption transitions never flash residual old text.
+            for zone in zones:
+                for span in zone.get("intervals") or []:
+                    span[0] = round(max(0.0, float(span[0]) - 0.18), 3)
+                    span[1] = round(min(float(duration), float(span[1]) + 0.18), 3)
+            timed_entries: list[tuple[float, float, dict, list[float]]] = []
+            for zone in zones:
+                if zone.get("static"):
+                    continue
+                for span in zone.get("intervals") or []:
+                    if len(span) >= 2 and span[1] > span[0]:
+                        timed_entries.append((float(span[0]), float(span[1]), zone, span))
+            timed_entries.sort(key=lambda item: item[0])
+            for idx_e, (_s1, e1, z1, sp1) in enumerate(timed_entries):
+                y1a, y1b = int(z1["y"]), int(z1["y"]) + int(z1["height"])
+                h1 = max(1, y1b - y1a)
+                for s2, _e2, z2, sp2 in timed_entries[idx_e + 1:]:
+                    gap = s2 - e1
+                    if gap > 0.45:
+                        break
+                    if gap <= 0.0:
+                        continue
+                    y2a, y2b = int(z2["y"]), int(z2["y"]) + int(z2["height"])
+                    h2 = max(1, y2b - y2a)
+                    v_ov = min(y1b, y2b) - max(y1a, y2a)
+                    if v_ov >= 0.50 * min(h1, h2):
+                        mid = round((e1 + s2) * 0.5, 3)
+                        sp1[1] = round(min(float(duration), max(float(sp1[1]), mid + 0.04)), 3)
+                        sp2[0] = round(max(0.0, min(float(sp2[0]), mid - 0.04)), 3)
+                        break
+        else:
+            zones = _consolidate_clean_zones(
+                frame_observations,
+                static_watermarks,
+                width,
+                height,
+                duration,
+                step_sec,
+            )
+
+        try:
+            ckpt_dir.mkdir(parents=True, exist_ok=True)
+            tmp_scan = scan_ckpt_path.with_suffix(".json.tmp")
+            tmp_scan.write_text(
+                json.dumps(
+                    {
+                        "signature": scan_sig,
+                        "detections_count": total_detections,
+                        "zones": zones,
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            os.replace(tmp_scan, scan_ckpt_path)
+        except OSError:
+            pass
 
     manifest_path = job_dir / "video_clean_manifest.json"
     if not zones:
@@ -560,6 +684,7 @@ def clean_video_all_text_ai(
             "message": "AI đã quét toàn bộ video nhưng không phát hiện vùng chữ/watermark cố định cần xóa.",
         }
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        _clear_clean_checkpoint(job_dir)
         if on_progress:
             on_progress(100, manifest["message"])
         return manifest
@@ -575,25 +700,65 @@ def clean_video_all_text_ai(
 
     try:
         if erase_mode == "inpaint":
-            from services.video_inpainter import render_ai_inpaint_video
+            if selected_model == "cloud_propainter":
+                from services.cloud_inpainter import render_cloud_propainter_video
 
-            render_ai_inpaint_video(
-                scan_source, cleaned_tmp, zones, width=width, height=height, duration=duration,
-                use_nvenc=use_nvenc, on_progress=on_progress,
-            )
+                render_cloud_propainter_video(
+                    scan_source,
+                    cleaned_tmp,
+                    zones,
+                    width=width,
+                    height=height,
+                    duration=duration,
+                    use_nvenc=use_nvenc,
+                    stroke_aware=bool(stroke_aware),
+                    cloud_auth_token=cloud_auth_token,
+                    on_progress=on_progress,
+                )
+            else:
+                from services.video_inpainter import render_ai_inpaint_video
+
+                render_ai_inpaint_video(
+                    scan_source,
+                    cleaned_tmp,
+                    zones,
+                    width=width,
+                    height=height,
+                    duration=duration,
+                    use_nvenc=use_nvenc,
+                    model_name=selected_model,
+                    stroke_aware=bool(stroke_aware),
+                    bidirectional_donors=True,
+                    boost_level=max(0, min(100, int(boost_level if boost_level is not None else 50))),
+                    checkpoint_dir=ckpt_dir,
+                    on_progress=on_progress,
+                )
         else:
             _render_classic_cleanup(scan_source, cleaned_tmp, zones, erase_mode, width, height, use_nvenc)
         if not cleaned_tmp.is_file() or cleaned_tmp.stat().st_size < 1024:
             raise RuntimeError("AI Video Cleaner không tạo được tệp video đã làm sạch.")
         os.replace(cleaned_tmp, video_path)
+        _clear_clean_checkpoint(job_dir)
     finally:
         cleaned_tmp.unlink(missing_ok=True)
     # Remove stale probe cache so downstream readers inspect the cleaned file.
     job_dir.joinpath(".source.mp4.probe.json").unlink(missing_ok=True)
 
-    method = "migan" if erase_mode == "inpaint" else erase_mode
+    if erase_mode == "inpaint" and selected_model != "cloud_propainter":
+        from services.video_inpainter import resolve_local_inpaint_model
+
+        resolved_model = resolve_local_inpaint_model(selected_model)
+    else:
+        resolved_model = selected_model
+
+    method = resolved_model if erase_mode == "inpaint" else erase_mode
+    model_labels = {
+        "lama": "LaMa AI HD",
+        "migan": "MI-GAN Ultra-Clean (GPU)",
+        "cloud_propainter": "ProPainter Cloud API",
+    }
     message = (
-        f"Đã tái tạo nền cho {len(zones)} vùng chữ bằng MI-GAN."
+        f"Đã tái tạo nền cho {len(zones)} vùng chữ bằng {model_labels.get(resolved_model, 'MI-GAN Ultra-Clean (GPU)')}."
         if erase_mode == "inpaint"
         else f"Đã xử lý {len(zones)} vùng phụ đề/chữ bay & watermark."
     )
@@ -603,6 +768,10 @@ def clean_video_all_text_ai(
         "plan_version": CLEAN_PLAN_VERSION,
         "mode": erase_mode,
         "method": method,
+        "inpaint_model": selected_model,
+        "resolved_inpaint_model": resolved_model,
+        "stroke_aware": bool(stroke_aware),
+        "boost_level": max(0, min(100, int(boost_level if boost_level is not None else 50))),
         "scope": clean_scope,
         "zones_count": len(zones),
         "detections_count": total_detections,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import sys
@@ -16,6 +17,7 @@ from fastapi import HTTPException
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
 import local_engine
+import runtime_paths
 from services import desktop_client
 from services import social_publishing as social
 
@@ -61,6 +63,9 @@ class DesktopClientShellTests(unittest.TestCase):
         for required_flag in (
             "--no-first-run",
             "--no-default-browser-check",
+            "--disable-extensions",
+            "--disable-sync",
+            "--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksSplitPermissions",
             "--disable-background-timer-throttling",
             "--disable-renderer-backgrounding",
             "--disable-backgrounding-occluded-windows",
@@ -107,6 +112,51 @@ class DesktopClientShellTests(unittest.TestCase):
             web_res = controller.open_web("https://www.reupai.cloud/sources")
             self.assertEqual(web_res["mode"], "web")
             wb_open.assert_called_once_with("https://www.reupai.cloud/sources")
+
+    def test_tc_a07_desktop_profile_pregrants_loopback_and_clears_embargo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile_dir = Path(tmp) / "desktop_profile"
+            default_dir = profile_dir / "Default"
+            default_dir.mkdir(parents=True)
+            prefs_path = default_dir / "Preferences"
+            prefs_path.write_text(
+                json.dumps({
+                    "profile": {
+                        "content_settings": {
+                            "exceptions": {
+                                "permission_autoblocking_data": {
+                                    "https://www.reupai.cloud:443,*": {
+                                        "last_modified": "13441095004631128",
+                                        "setting": {
+                                            "LoopbackNetwork": {"dismiss_count": 3, "dismissal_embargo_days": 1.0}
+                                        },
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }),
+                encoding="utf-8-sig",
+            )
+
+            desktop_client.ensure_desktop_profile_permissions(profile_dir, "https://www.reupai.cloud")
+            updated = json.loads(prefs_path.read_text(encoding="utf-8"))
+            exceptions = updated["profile"]["content_settings"]["exceptions"]
+            for key in ("local_network_access", "loopback_network", "local_network", "insecure_private_network"):
+                for pattern in ("https://www.reupai.cloud:443,*", "https://reupai.cloud:443,*"):
+                    self.assertEqual(exceptions[key][pattern]["setting"], 1)
+            self.assertNotIn("https://www.reupai.cloud:443,*", exceptions["permission_autoblocking_data"])
+
+    def test_tc_a08_frozen_runtime_uses_production_root_without_reup_env(self):
+        saved_env = os.environ.pop("REUP_ENV", None)
+        try:
+            with patch.object(sys, "frozen", True, create=True), \
+                    patch.dict(os.environ, {"LOCALAPPDATA": r"C:\Users\demo\AppData\Local"}, clear=False):
+                self.assertTrue(runtime_paths.is_production())
+                self.assertEqual(runtime_paths.get_runtime_root(), Path(r"C:\Users\demo\AppData\Local\ReupAI"))
+        finally:
+            if saved_env is not None:
+                os.environ["REUP_ENV"] = saved_env
 
 
 class LocalEngineDesktopEndpointTests(unittest.TestCase):

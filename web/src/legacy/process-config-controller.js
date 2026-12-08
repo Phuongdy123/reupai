@@ -157,20 +157,213 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     set('processOcrSimilarity', defaults.ocr_similarity_threshold ?? 0.82);
     dialog.querySelector('#processOcrUseGpu').checked = defaults.ocr_use_gpu === true || defaults.boost_gpu === true;
     const modalBoostGpu = dialog.querySelector('#processBoostGpu');
-    if (modalBoostGpu) {
-        const barBoost = document.getElementById('boostGpuToggle');
-        modalBoostGpu.checked = Boolean(barBoost ? barBoost.checked : defaults.boost_gpu);
-        modalBoostGpu.onchange = () => {
-            const enabled = Boolean(modalBoostGpu.checked);
-            if (barBoost) barBoost.checked = enabled;
+    const boostSlider = dialog.querySelector('#processBoostGpuLevel');
+    const boostOutput = dialog.querySelector('#processBoostGpuOutput');
+    const boostTier = dialog.querySelector('#processBoostGpuTier');
+    const boostHint = dialog.querySelector('#processBoostGpuHint');
+    const boostPresetBtns = [...dialog.querySelectorAll('.process-boost-presets button[data-boost-level]')];
+    const barBoost = document.getElementById('boostGpuToggle');
+    const describeBoostLevel = (level) => {
+        if (level <= 0) {
+            return {
+                tier: 'Ổn định chuẩn nhất',
+                tone: 'stable',
+                hint: 'Chế độ ổn định tối đa: tái tạo nền chi tiết cao nhất, giảm tải GPU/CPU.',
+            };
+        }
+        if (level <= 40) {
+            return {
+                tier: 'Nhẹ & Chuẩn',
+                tone: 'gentle',
+                hint: 'Tăng tốc nhẹ với GPU CUDA, giữ sát từng khung hình chuyển động.',
+            };
+        }
+        if (level <= 75) {
+            return {
+                tier: 'Nhanh & Chuẩn',
+                tone: 'balanced',
+                hint: 'Mặc định khuyên dùng: nhanh rõ rệt với CUDA/NVENC mà vẫn sạch & chuẩn từng nét.',
+            };
+        }
+        return {
+            tier: 'Tối đa Turbo GPU',
+            tone: 'turbo',
+            hint: 'Tốc độ tối đa: tối ưu cadence GPU, NVENC p1 & 6 luồng OCR song song.',
+        };
+    };
+    const applyBoostLevel = (rawLevel, { syncStorage = true, syncOcr = true } = {}) => {
+        const parsed = Number(rawLevel);
+        const level = Number.isFinite(parsed) ? Math.max(0, Math.min(100, Math.round(parsed))) : 50;
+        const enabled = level > 0;
+        const info = describeBoostLevel(level);
+        if (boostSlider) {
+            boostSlider.value = String(level);
+            boostSlider.style.setProperty('--boost-pct', `${level}%`);
+        }
+        if (boostOutput) boostOutput.textContent = `${level}%`;
+        if (boostTier) {
+            boostTier.textContent = info.tier;
+            boostTier.dataset.tone = info.tone;
+        }
+        if (boostHint) boostHint.textContent = info.hint;
+        boostPresetBtns.forEach((btn) => {
+            const target = Number(btn.dataset.boostLevel);
+            btn.classList.toggle('is-active', target === level);
+            btn.setAttribute('aria-pressed', target === level ? 'true' : 'false');
+        });
+        if (modalBoostGpu) modalBoostGpu.checked = enabled;
+        if (barBoost) barBoost.checked = enabled;
+        if (syncStorage) {
             try {
+                localStorage.setItem('reupai:boost-gpu-level', String(level));
                 localStorage.setItem('reupai:boost-gpu', enabled ? '1' : '0');
             } catch {
                 // ignore storage errors
             }
+        }
+        if (syncOcr) {
             const ocrGpu = dialog.querySelector('#processOcrUseGpu');
             if (ocrGpu) ocrGpu.checked = enabled;
-            set('processOcrParallelism', enabled ? 4 : 2);
+            set('processOcrParallelism', level >= 76 ? 6 : level > 0 ? 4 : 2);
+        }
+        return level;
+    };
+    let storedBoostLevel = null;
+    try {
+        const rawStored = localStorage.getItem('reupai:boost-gpu-level');
+        if (rawStored !== null && rawStored !== '' && Number.isFinite(Number(rawStored))) {
+            storedBoostLevel = Number(rawStored);
+        }
+    } catch {
+        // ignore storage errors
+    }
+    const initialBoostLevel = Number.isFinite(Number(defaults.gpu_boost_level))
+        ? Number(defaults.gpu_boost_level)
+        : (storedBoostLevel !== null
+            ? storedBoostLevel
+            : (defaults.boost_gpu === false ? 0 : 50));
+    applyBoostLevel(initialBoostLevel, { syncStorage: false, syncOcr: true });
+    const boostCard = dialog.querySelector('#processBoostSliderCard');
+    const boostHead = dialog.querySelector('#processBoostSliderHead');
+    if (boostCard && boostHead) {
+        const setBoostPinned = (open) => {
+            boostCard.classList.toggle('is-open', open);
+            boostHead.setAttribute('aria-expanded', open ? 'true' : 'false');
+        };
+        boostHead.onclick = () => setBoostPinned(!boostCard.classList.contains('is-open'));
+        boostHead.onkeydown = (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setBoostPinned(!boostCard.classList.contains('is-open'));
+            }
+        };
+        boostCard.addEventListener('pointerleave', () => {
+            if (!boostCard.classList.contains('is-dragging') && !boostCard.classList.contains('is-open')) {
+                boostHead.setAttribute('aria-expanded', 'false');
+            }
+        }, { signal });
+        boostCard.addEventListener('pointerenter', () => {
+            boostHead.setAttribute('aria-expanded', 'true');
+        }, { signal });
+    }
+    if (boostSlider) {
+        boostSlider.oninput = () => applyBoostLevel(boostSlider.value, { syncStorage: true, syncOcr: true });
+        boostSlider.onchange = () => {
+            applyBoostLevel(boostSlider.value, { syncStorage: true, syncOcr: true });
+            dialog._scheduleSaveLastConfig?.();
+        };
+        boostSlider.addEventListener('pointerdown', () => {
+            boostCard?.classList.add('is-dragging');
+            const endDrag = () => boostCard?.classList.remove('is-dragging');
+            window.addEventListener('pointerup', endDrag, { once: true });
+            window.addEventListener('pointercancel', endDrag, { once: true });
+        }, { signal });
+    }
+    boostPresetBtns.forEach((btn) => {
+        btn.onclick = () => {
+            applyBoostLevel(btn.dataset.boostLevel, { syncStorage: true, syncOcr: true });
+            dialog._scheduleSaveLastConfig?.();
+        };
+    });
+    if (modalBoostGpu) {
+        modalBoostGpu.onchange = () => {
+            const enabled = Boolean(modalBoostGpu.checked);
+            const currentVal = Number(boostSlider?.value || 0);
+            applyBoostLevel(enabled ? (currentVal > 0 ? currentVal : 75) : 0, { syncStorage: true, syncOcr: true });
+        };
+    }
+    // Live GPU/VRAM telemetry inside Boost GPU hover drawer + Batch Queue button
+    const boostTelemetryEl = dialog.querySelector('#processBoostTelemetry');
+    const enqueueBtn = dialog.querySelector('#enqueueProcessConfig');
+    const hasPowerSuite = Boolean(window.reupEngineClient?.health?.capabilities?.desktop_power_suite);
+    if (boostTelemetryEl && hasPowerSuite) {
+        requestJson('/api/desktop/telemetry').then((hw) => {
+            if (!isCurrent() || !hw?.ok) return;
+            const gpu = hw.gpu || {};
+            const rec = Number(hw.recommended_boost_level ?? 50);
+            const summary = gpu.available
+                ? `${gpu.name} · ${(gpu.vram_used_mb / 1024).toFixed(1)}/${(gpu.vram_total_mb / 1024).toFixed(1)} GB VRAM · ${gpu.temperature_c}°C`
+                : `CPU ${hw.cpu_cores || 1} luồng · RAM ${hw.memory?.percent ?? 0}%`;
+            boostTelemetryEl.innerHTML = `<span>${summary}</span><button type="button" data-apply-rec="${rec}">Khuyên dùng ${rec}%</button>`;
+            boostTelemetryEl.hidden = false;
+            const recBtn = boostTelemetryEl.querySelector('button[data-apply-rec]');
+            if (recBtn) {
+                recBtn.onclick = () => {
+                    applyBoostLevel(rec, { syncStorage: true, syncOcr: true });
+                    dialog._scheduleSaveLastConfig?.();
+                };
+            }
+        }).catch(() => {});
+    }
+    if (enqueueBtn) {
+        enqueueBtn.hidden = !hasPowerSuite;
+        enqueueBtn.onclick = async () => {
+            enqueueBtn.disabled = true;
+            const origText = enqueueBtn.textContent;
+            enqueueBtn.textContent = 'Đang xếp hàng…';
+            try {
+                const boostLvl = Number(dialog.querySelector('#processBoostGpuLevel')?.value ?? 50);
+                const channelName = card.querySelector('.channel')?.value || video.active_channel || 'default';
+                const queueConfig = {
+                    gpu_boost_level: boostLvl,
+                    boost_gpu: boostLvl > 0,
+                    source_language: dialog.querySelector('#processSourceLanguage')?.value || 'auto',
+                    target_language: dialog.querySelector('#processTargetLanguage')?.value || 'vi',
+                    translation_model: dialog.querySelector('#processTranslationModel')?.value || 'gemini-3.1-flash-lite',
+                    subtitle_style: dialog.querySelector('#processSubtitleStyle')?.value || 'minimal',
+                    voice: dialog.querySelector('#processVoice')?.value || 'Trúc Ly',
+                    aspect_ratio: dialog.querySelector('#processAspectRatio')?.value || null,
+                    blur_mode: dialog.querySelector('#processEraseMode')?.value || 'blur',
+                    auto_brand_blur: !!dialog.querySelector('#processAutoBrandBlur')?.checked,
+                };
+                const res = await requestJson('/api/desktop/queue/enqueue', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        video_id: video.video_id,
+                        title: video.title || video.video_id,
+                        channel: channelName,
+                        mode,
+                        boost_level: boostLvl,
+                        config: queueConfig,
+                    }),
+                });
+                const statusEl = dialog.querySelector('#processAutoBlurStatus');
+                if (statusEl) {
+                    statusEl.textContent = `Đã thêm "${video.title || video.video_id}" vào hàng đợi (${res?.queue?.counts?.queued || 1} video đang chờ). Quản lý trong Cài đặt → Trung tâm điều khiển Desktop.`;
+                }
+                enqueueBtn.textContent = '✓ Đã thêm hàng đợi';
+                setTimeout(() => {
+                    if (isCurrent()) {
+                        enqueueBtn.textContent = origText;
+                        enqueueBtn.disabled = false;
+                    }
+                }, 1800);
+            } catch (err) {
+                window.alert?.(err?.message || 'Không thêm được vào hàng đợi.');
+                enqueueBtn.textContent = origText;
+                enqueueBtn.disabled = false;
+            }
         };
     }
     dialog.querySelector('#processOcrMergeSimilar').checked = defaults.ocr_merge_similar !== false;
@@ -555,7 +748,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         const blurCoords = ['processBlurX', 'processBlurY', 'processBlurWidth', 'processBlurHeight'].some((id) => val(id) !== '');
         const customCoords = ['processCustomBlurX', 'processCustomBlurY', 'processCustomBlurWidth', 'processCustomBlurHeight'].some((id) => val(id) !== '');
         const autoWatermark = dialog.querySelector('#processAutoBrandBlur')?.checked;
-        const boostGpuOn = dialog.querySelector('#processBoostGpu')?.checked;
+        const boostGpuLevel = Number(dialog.querySelector('#processBoostGpuLevel')?.value ?? (dialog.querySelector('#processBoostGpu')?.checked ? 50 : 0));
+        const boostGpuOn = boostGpuLevel > 0;
         const rawOrig = val('processOriginalVolume');
         const parsedOrig = rawOrig === '' ? defaultOrigVolume : Number(rawOrig);
         const origPct = Math.round((Number.isFinite(parsedOrig) ? parsedOrig : defaultOrigVolume) * 100);
@@ -574,7 +768,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         ].filter(Boolean).join(' · ');
         const rows = [
             [1, '1. Video nguồn', video.downloaded ? 'Đã tải sẵn trên máy' : 'Sẽ tự tải khi xuất'],
-            [2, '2. Vùng mờ & Giọng', `${blurText} · Giọng ${val('processVoice') || 'Trúc Ly'} (${Number(val('processTtsSpeed') || 1).toFixed(2)}x)${boostGpuOn ? ' · Boost GPU' : ''}`],
+            [2, '2. Vùng mờ & Giọng', `${blurText} · Giọng ${val('processVoice') || 'Trúc Ly'} (${Number(val('processTtsSpeed') || 1).toFixed(2)}x)${boostGpuOn ? ` · Boost GPU ${boostGpuLevel}%` : ' · Ổn định 0%'}`],
             [3, '3. Âm lượng & Nhạc', `Gốc ${origPct}% · Voice ${voicePct}% · Nhạc nền ${musicFile || musicUrl ? `${musicPct}% (${musicFile || 'Link'})` : 'Không thêm'}`],
             [4, '4. Tỷ lệ & Phụ đề', `Tỷ lệ: ${val('processAspectRatio') || 'Giữ gốc'} · Phong cách: ${val('processSubtitleStyle') || 'minimal'}`],
         ];
@@ -886,6 +1080,17 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     const cleanStatus = dialog.querySelector('#processCleanVideoStatus');
     const cleanProgress = dialog.querySelector('#processCleanVideoProgress');
     const cleanFill = dialog.querySelector('#processCleanVideoProgressFill');
+    const cleanModeSelect = dialog.querySelector('#processCleanVideoMode');
+    const cleanModelSelect = dialog.querySelector('#processCleanVideoModel');
+    const cleanModelWrap = dialog.querySelector('#processCleanVideoModelWrap');
+    const syncCleanModelVisibility = () => {
+        if (cleanModelWrap && cleanModeSelect) {
+            cleanModelWrap.hidden = cleanModeSelect.value !== 'inpaint';
+        }
+    };
+    dialog._syncCleanVideoModelVisibility = syncCleanModelVisibility;
+    cleanModeSelect?.addEventListener('change', syncCleanModelVisibility, { signal });
+    syncCleanModelVisibility();
     if (cleanBtn) {
         const cleanChannel = () => card.querySelector('.channel')?.value || video.active_channel || 'default';
         const showCleanState = state => {
@@ -915,17 +1120,40 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 window.alert?.('Hãy bấm “Tải video để xem trước” trước khi làm sạch bằng AI.');
                 return;
             }
+            const selectedMode = cleanModeSelect?.value || 'inpaint';
+            const selectedModel = cleanModelSelect?.value || 'lama';
+            let cloudAuthToken = '';
+            if (selectedMode === 'inpaint' && selectedModel === 'cloud_propainter') {
+                try {
+                    const { isSupabaseConfigured } = await import('../lib/supabase/config');
+                    if (isSupabaseConfigured()) {
+                        const { createClient } = await import('../lib/supabase/client');
+                        const { data } = await createClient().auth.getSession();
+                        cloudAuthToken = data?.session?.access_token || '';
+                    }
+                } catch {}
+                if (!cloudAuthToken) {
+                    if (cleanStatus) cleanStatus.textContent = 'Cần đăng nhập tài khoản ReupAI Pro để dùng ProPainter Cloud API.';
+                    window.alert?.('Hãy đăng nhập tài khoản ReupAI Pro để dùng ProPainter Cloud API.');
+                    return;
+                }
+            }
             cleanBtn.disabled = true;
             if (cleanStatus) cleanStatus.textContent = 'Đang khởi động AI quét toàn bộ video…';
             try {
+                const payload = {
+                    channel: cleanChannel(),
+                    mode: selectedMode,
+                    scope: dialog.querySelector('#processCleanVideoScope')?.value || 'all',
+                    inpaint_model: selectedModel,
+                    stroke_aware: true,
+                    boost_level: Number(dialog.querySelector('#processBoostGpuLevel')?.value ?? 50),
+                };
+                if (cloudAuthToken) payload.cloud_auth_token = cloudAuthToken;
                 const started = await requestJson(`/api/video/clean-all/${encodeURIComponent(video.video_id)}`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        channel: cleanChannel(),
-                        mode: dialog.querySelector('#processCleanVideoMode')?.value || 'inpaint',
-                        scope: dialog.querySelector('#processCleanVideoScope')?.value || 'all',
-                    }),
+                    body: JSON.stringify(payload),
                 });
                 showCleanState(started);
                 const finalState = await pollClean();
@@ -2263,9 +2491,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             set('processOcrConfidence', 0.45);
             set('processOcrParallelism', 2);
             set('processOcrSimilarity', 0.82);
-            dialog.querySelector('#processOcrUseGpu').checked = false;
-            const modalBoost = dialog.querySelector('#processBoostGpu');
-            if (modalBoost) modalBoost.checked = false;
+            applyBoostLevel(50, { syncStorage: true, syncOcr: true });
             dialog.querySelector('#processOcrMergeSimilar').checked = true;
             syncOcrOptions();
             syncOutputLabel();
@@ -2353,12 +2579,13 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             'processSecondarySubX', 'processSecondarySubY', 'processSecondarySubWidth', 'processSecondarySubHeight',
             'processSecondarySubStyle', 'processSecondarySubFontSize', 'processEraseMode', 'processGlossary',
             'processSecondaryVoice', 'processBgmMood', 'processOutroCtaText', 'processFloatingTagText',
-            'processCleanVideoMode', 'processCleanVideoScope',
+            'processCleanVideoMode', 'processCleanVideoScope', 'processCleanVideoModel',
         ];
         return {
             ...Object.fromEntries(fields.map(id => [id, value(id)])),
             process_mode: mode,
-            boost_gpu: !!dialog.querySelector('#processBoostGpu')?.checked,
+            boost_gpu: Number(dialog.querySelector('#processBoostGpuLevel')?.value ?? 50) > 0,
+            gpu_boost_level: Number(dialog.querySelector('#processBoostGpuLevel')?.value ?? 50),
             auto_brand_blur: !!dialog.querySelector('#processAutoBrandBlur')?.checked,
             anti_reuse: !!dialog.querySelector('#processAntiReuse')?.checked,
             anti_reuse_mirror: !!dialog.querySelector('#processAntiReuseMirror')?.checked,
@@ -2431,12 +2658,12 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 } else if (id === 'secondary_sub_blur') {
                     const el = dialog.querySelector('#processSecondarySubBlur');
                     if (el) el.checked = value !== false;
+                } else if (id === 'gpu_boost_level') {
+                    applyBoostLevel(value, { syncStorage: true, syncOcr: false });
                 } else if (id === 'boost_gpu') {
-                    const el = dialog.querySelector('#processBoostGpu');
-                    if (el) el.checked = !!value;
-                    const barBoost = document.getElementById('boostGpuToggle');
-                    if (barBoost) barBoost.checked = !!value;
-                    try { localStorage.setItem('reupai:boost-gpu', value ? '1' : '0'); } catch {}
+                    if (preset.gpu_boost_level === undefined) {
+                        applyBoostLevel(value ? 75 : 0, { syncStorage: true, syncOcr: false });
+                    }
                 } else if (id === 'ocr_use_gpu') {
                     const el = dialog.querySelector('#processOcrUseGpu');
                     if (el) el.checked = !!value;
@@ -2510,6 +2737,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             outputSummary.refresh();
             dialog._renderSubtitleStylePreview?.();
             dialog._syncEraseChips?.();
+            dialog._syncCleanVideoModelVisibility?.();
         } finally {
             dialog.dataset.presetApplying = '0';
         }
@@ -3529,7 +3757,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             ocr_min_confidence: Number(value('processOcrConfidence') || 0.45),
             ocr_parallelism: Number(value('processOcrParallelism') || 2),
             ocr_use_gpu: !!dialog.querySelector('#processOcrUseGpu')?.checked,
-            boost_gpu: Boolean(dialog.querySelector('#processBoostGpu')?.checked || document.getElementById('boostGpuToggle')?.checked || dialog.querySelector('#processOcrUseGpu')?.checked),
+            gpu_boost_level: Number(value('processBoostGpuLevel') === '' ? 50 : value('processBoostGpuLevel')),
+            boost_gpu: Number(value('processBoostGpuLevel') === '' ? 50 : value('processBoostGpuLevel')) > 0,
             stability_mode: true,
             ocr_merge_similar: !!dialog.querySelector('#processOcrMergeSimilar')?.checked,
             ocr_similarity_threshold: Number(value('processOcrSimilarity') || 0.82),
@@ -3568,6 +3797,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             floating_tag_text: value('processFloatingTagText')?.trim() || null,
             clean_video_mode: value('processCleanVideoMode') || 'inpaint',
             clean_video_scope: value('processCleanVideoScope') || 'all',
+            clean_video_model: value('processCleanVideoModel') || 'lama',
             blur_mode: value('processEraseMode') || 'blur',
             glossary: value('processGlossary')?.trim() || null,
             source_subtitle_mode: dialog.querySelector('#processSourceNoSub')?.checked ? 'none' : 'auto',

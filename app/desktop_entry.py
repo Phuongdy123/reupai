@@ -367,18 +367,27 @@ def run_desktop() -> int:
     from pystray import Icon, Menu, MenuItem
     import uvicorn
     from local_engine import app
-    from runtime_paths import get_logs_dir
+    from runtime_paths import get_logs_dir, get_output_dir
+    from services.desktop_notifications import notify_desktop, register_tray_notifier
 
     restart_requested = threading.Event()
-    server = uvicorn.Server(
-        uvicorn.Config(
-            app,
-            host="127.0.0.1",
-            port=17888,
-            log_level="info",
-            access_log=False,
+    stop_requested = threading.Event()
+    server_box: dict[str, object] = {}
+
+    def _create_server() -> uvicorn.Server:
+        srv = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                host="127.0.0.1",
+                port=17888,
+                log_level="info",
+                access_log=False,
+            )
         )
-    )
+        server_box["server"] = srv
+        return srv
+
+    server = _create_server()
 
     icon: Icon
 
@@ -394,6 +403,11 @@ def run_desktop() -> int:
 
     def open_engine(_icon=None, _item=None):
         webbrowser.open("http://127.0.0.1:17888/")
+
+    def open_outputs(_icon=None, _item=None):
+        out = get_output_dir()
+        out.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(out))
 
     def open_updates(_icon=None, _item=None):
         from services.windows_distribution import distribution_info, open_store_updates
@@ -411,7 +425,10 @@ def run_desktop() -> int:
         os.startfile(str(get_logs_dir()))
 
     def stop_app(_icon=None, _item=None):
-        server.should_exit = True
+        stop_requested.set()
+        current = server_box.get("server")
+        if current is not None:
+            current.should_exit = True
         icon.stop()
 
     def restart_app(_icon=None, _item=None):
@@ -420,6 +437,7 @@ def run_desktop() -> int:
 
     menu = Menu(
         MenuItem("Mở ứng dụng ReupAI", open_desktop, default=True),
+        MenuItem("Mở thư mục thành phẩm", open_outputs),
         MenuItem("Mở bản Web trên trình duyệt", open_web),
         MenuItem("Trạng thái Local Engine", open_engine),
         MenuItem("Kiểm tra bản cập nhật", open_updates),
@@ -429,21 +447,38 @@ def run_desktop() -> int:
         MenuItem("Thoát", stop_app),
     )
     icon = Icon("ReupAI", _load_icon(), "ReupAI Local Engine", menu)
+    register_tray_notifier(lambda msg, title: icon.notify(msg, title))
 
-    server_thread = threading.Thread(target=server.run, name="reupai-server", daemon=True)
-    server_thread.start()
-
-    def monitor_server():
-        server_thread.join()
+    def _run_server_with_recovery():
+        crash_restarts = 0
+        while not stop_requested.is_set():
+            current_srv = server_box.get("server")
+            try:
+                current_srv.run()
+            except Exception as exc:
+                _record_unhandled_error(exc)
+            if stop_requested.is_set():
+                break
+            crash_restarts += 1
+            if crash_restarts > 5:
+                break
+            time.sleep(1.5)
+            _create_server()
+            notify_desktop(
+                "ReupAI tự phục hồi Engine",
+                f"Local Engine vừa tự khởi động lại (lần {crash_restarts}) và tiếp tục từ checkpoint.",
+            )
         if icon.visible:
             icon.stop()
 
-    threading.Thread(target=monitor_server, name="reupai-monitor", daemon=True).start()
+    server_thread = threading.Thread(target=_run_server_with_recovery, name="reupai-server", daemon=True)
+    server_thread.start()
 
     if "--background" not in sys.argv:
         def open_when_ready():
             for _ in range(80):
-                if server.started:
+                current_srv = server_box.get("server")
+                if current_srv is not None and getattr(current_srv, "started", False):
                     open_desktop()
                     return
                 if not server_thread.is_alive():
@@ -455,7 +490,11 @@ def run_desktop() -> int:
     try:
         icon.run()
     finally:
-        server.should_exit = True
+        stop_requested.set()
+        register_tray_notifier(None)
+        current_srv = server_box.get("server")
+        if current_srv is not None:
+            current_srv.should_exit = True
         server_thread.join(timeout=15)
         if not restart_requested.is_set():
             from services.desktop_client import desktop_controller
@@ -491,6 +530,8 @@ def _focus_running_engine_desktop() -> bool:
 
 def main() -> int:
     multiprocessing.freeze_support()
+    if getattr(sys, "frozen", False) and not _is_child_mode():
+        os.environ["REUP_ENV"] = "production"
     # Double-clicking the executable while it is already running should focus or
     # open the Desktop App window, not start a second tray process or fail on the port.
     if not _is_child_mode() and _running_engine():

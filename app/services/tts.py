@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import threading
 import time
+import unicodedata
 import wave
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -1455,6 +1456,244 @@ def _generate_parallel_raw_tts(
 # CREATE ALL TTS CLIPS
 # =========================================================
 
+_FEMALE_VOICE_TOKENS = (
+    "hoai my", "hoaimy", "truc ly", "trucly", "ngoc huyen", "ngochuyen",
+    "ngoc linh", "ngoclinh", "ngoc tran", "ngoctran", "doan trang", "doantrang",
+    "thuc doan", "thucdoan", "my duyen", "myduyen", "mai anh", "maianh",
+    "quynh anh", "quynhanh", "thuy dung", "thuydung", "kim thanh", "kimthanh",
+    "pham tuyen", "phamtuyen", "jenny", "aria", "sonia", "natasha",
+)
+_MALE_VOICE_TOKENS = (
+    "nam minh", "namminh", "hai dang", "haidang", "quoc tuan", "quoctuan",
+    "minh duc", "minhduc", "minh triet", "minhtriet", "duc tri", "ductri",
+    "quang son", "quangson", "thai son", "thaison", "thanh binh", "thanhbinh",
+    "thien minh", "thienminh", "thien tam duc", "thientamduc",
+    "xuan vinh", "xuanvinh", "adam", "guy", "ryan", "andrew",
+)
+
+
+def _normalize_voice_label(voice_name: str | None) -> str:
+    text = unicodedata.normalize("NFKD", str(voice_name or ""))
+    ascii_text = "".join(ch for ch in text if not unicodedata.combining(ch)).replace("đ", "d").replace("Đ", "D")
+    return re.sub(r"[_\-\s]+", " ", ascii_text).strip().lower()
+
+
+def _voice_gender(voice_name: str | None) -> str | None:
+    norm = _normalize_voice_label(voice_name)
+    if not norm:
+        return None
+    if any(tok in norm for tok in _FEMALE_VOICE_TOKENS):
+        return "female"
+    if any(tok in norm for tok in _MALE_VOICE_TOKENS):
+        return "male"
+    return None
+
+
+def _subtitle_bounds_ms(subtitle: dict) -> tuple[int, int]:
+    if "start_ms" in subtitle and "end_ms" in subtitle:
+        return int(subtitle["start_ms"]), int(subtitle["end_ms"])
+    return srt_time_to_ms(subtitle["start"]), srt_time_to_ms(subtitle["end"])
+
+
+def estimate_subtitle_pitches(subtitles: list[dict], wav_path: str | Path) -> dict[int, float | None]:
+    """Estimate per-subtitle median fundamental frequency (Hz) via YIN CMND."""
+    import numpy as np
+
+    result: dict[int, float | None] = {}
+    path = Path(wav_path)
+    if not path.is_file() or not subtitles:
+        return result
+    try:
+        with wave.open(str(path), "rb") as wf:
+            sr = int(wf.getframerate())
+            channels = int(wf.getnchannels())
+            sampwidth = int(wf.getsampwidth())
+            nframes = int(wf.getnframes())
+            if sr <= 0 or sampwidth != 2 or nframes <= 0:
+                return result
+            raw = np.frombuffer(wf.readframes(nframes), dtype="<i2").astype(np.float32) / 32768.0
+    except (OSError, wave.Error, ValueError):
+        return result
+
+    if channels > 1:
+        raw = raw.reshape(-1, channels).mean(axis=1)
+
+    win_len = max(320, int(round(sr * 0.040)))
+    half_win = win_len // 2
+    hop = max(120, int(round(sr * 0.015)))
+    min_lag = max(2, int(sr / 450.0))
+    max_lag = min(half_win - 1, int(sr / 75.0))
+    if max_lag <= min_lag:
+        return result
+    tau_scale = np.arange(1, max_lag + 1, dtype=np.float32)
+
+    for sub in subtitles:
+        sid = int(sub["id"])
+        s_ms, e_ms = _subtitle_bounds_ms(sub)
+        s_idx = max(0, int(s_ms * sr / 1000))
+        e_idx = min(len(raw), int(e_ms * sr / 1000))
+        seg = raw[s_idx:e_idx]
+        if len(seg) < win_len:
+            result[sid] = None
+            continue
+        f0_vals: list[float] = []
+        for i in range(0, len(seg) - win_len + 1, hop):
+            frame = seg[i:i + win_len]
+            if float(np.sqrt(np.mean(frame * frame))) < 0.015:
+                continue
+            x = frame[:half_win]
+            d = np.zeros(max_lag + 1, dtype=np.float32)
+            for tau in range(1, max_lag + 1):
+                diff = x - frame[tau:tau + half_win]
+                d[tau] = float(np.dot(diff, diff))
+            cs = np.cumsum(d[1:])
+            cmnd = np.ones(max_lag + 1, dtype=np.float32)
+            cmnd[1:] = d[1:] * tau_scale / np.maximum(cs, 1e-9)
+            cand = np.where(cmnd[min_lag:max_lag] < 0.20)[0]
+            if len(cand):
+                tau = min_lag + int(cand[0])
+                while tau + 1 < max_lag and cmnd[tau + 1] < cmnd[tau]:
+                    tau += 1
+                f0_vals.append(float(sr) / float(tau))
+        result[sid] = round(float(np.median(f0_vals)), 1) if f0_vals else None
+    return result
+
+
+def _load_speaker_roles(job_dir: Path | None) -> dict[int, str]:
+    if job_dir is None:
+        return {}
+    roles_path = job_dir / "speaker_roles.json"
+    if not roles_path.is_file():
+        return {}
+    try:
+        data = json.loads(roles_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    roles: dict[int, str] = {}
+    for k, v in data.items():
+        gender = str(v or "").strip().lower()
+        if gender in {"male", "female"}:
+            try:
+                roles[int(k)] = gender
+            except (TypeError, ValueError):
+                pass
+    return roles
+
+
+def _assign_multi_voice_speakers(
+    subtitles: list[dict],
+    primary_voice: str,
+    secondary_voice: str,
+    *,
+    speaker_roles: dict[int, str] | None = None,
+    source_audio_path: str | Path | None = None,
+) -> list[tuple[str, str]]:
+    """Assign primary/secondary voice per subtitle line using LLM speaker roles or acoustic F0."""
+    import numpy as np
+
+    cleaned_texts = [
+        (str(sub.get("text") or "").lstrip("-— ").strip() or str(sub.get("text") or ""))
+        for sub in subtitles
+    ]
+    g_primary = _voice_gender(primary_voice)
+    g_secondary = _voice_gender(secondary_voice)
+    opposite_genders = bool(g_primary and g_secondary and g_primary != g_secondary)
+    gender_to_voice = {g_primary: primary_voice, g_secondary: secondary_voice} if opposite_genders else {}
+
+    # 1. Prefer explicit speaker roles from Gemini translation when voices have opposite genders.
+    roles = speaker_roles or {}
+    if opposite_genders and any(int(sub["id"]) in roles for sub in subtitles):
+        assigned: list[tuple[str, str]] = []
+        last_gender = g_primary
+        for idx, sub in enumerate(subtitles):
+            g = roles.get(int(sub["id"]), last_gender)
+            last_gender = g
+            assigned.append((cleaned_texts[idx], gender_to_voice.get(g, primary_voice)))
+        return assigned
+
+    # 2. Acoustic YIN pitch clustering on original audio when voices have opposite genders.
+    if opposite_genders and source_audio_path and Path(source_audio_path).is_file():
+        pitches = estimate_subtitle_pitches(subtitles, source_audio_path)
+        voiced = [hz for hz in pitches.values() if hz is not None]
+        if len(voiced) >= 2:
+            arr = np.asarray(voiced, dtype=np.float32)
+            p15, p85 = float(np.percentile(arr, 15)), float(np.percentile(arr, 85))
+            q25, q75 = float(np.percentile(arr, 25)), float(np.percentile(arr, 75))
+            threshold = 180.0
+            if p15 < 165.0 and p85 > 185.0:
+                male_med = float(np.median(arr[arr < 175.0])) if np.any(arr < 175.0) else p15
+                female_med = float(np.median(arr[arr >= 175.0])) if np.any(arr >= 175.0) else p85
+                threshold = max(160.0, min(210.0, (male_med + female_med) * 0.5))
+
+            female_share = float(np.mean(arr >= threshold))
+            iqr = q75 - q25
+            if female_share >= 0.90 and iqr < 45.0:
+                v = gender_to_voice["female"]
+                return [(txt, v) for txt in cleaned_texts]
+            if female_share <= 0.10 and iqr < 45.0:
+                v = gender_to_voice["male"]
+                return [(txt, v) for txt in cleaned_texts]
+
+            raw_genders: list[str | None] = []
+            raw_hz: list[float | None] = []
+            bounds = [_subtitle_bounds_ms(sub) for sub in subtitles]
+            for sub in subtitles:
+                hz = pitches.get(int(sub["id"]))
+                raw_hz.append(hz)
+                raw_genders.append(None if hz is None else ("female" if hz >= threshold else "male"))
+
+            # Fill unvoiced/short lines from nearest neighbor within 400ms gap
+            filled: list[str] = []
+            for i, g in enumerate(raw_genders):
+                if g is not None:
+                    filled.append(g)
+                    continue
+                chosen = filled[-1] if filled else None
+                if chosen is None:
+                    for j in range(i + 1, len(raw_genders)):
+                        if raw_genders[j] is not None:
+                            chosen = raw_genders[j]
+                            break
+                elif i > 0 and bounds[i][0] - bounds[i - 1][1] > 400 and i + 1 < len(raw_genders) and raw_genders[i + 1] is not None:
+                    if bounds[i + 1][0] - bounds[i][1] < bounds[i][0] - bounds[i - 1][1]:
+                        chosen = raw_genders[i + 1]
+                filled.append(chosen or (g_primary or "female"))
+
+            # Smooth isolated 1-line weak flips sandwiched between identical speakers
+            for i in range(1, len(filled) - 1):
+                hz = raw_hz[i]
+                if (
+                    filled[i - 1] == filled[i + 1]
+                    and filled[i] != filled[i - 1]
+                    and (hz is None or abs(hz - threshold) < 18.0)
+                    and bounds[i][0] - bounds[i - 1][1] <= 250
+                    and bounds[i + 1][0] - bounds[i][1] <= 250
+                ):
+                    filled[i] = filled[i - 1]
+
+            return [(cleaned_texts[i], gender_to_voice.get(filled[i], primary_voice)) for i in range(len(subtitles))]
+
+    # 3. Text-only fallback: switch ONLY on explicit dialogue dashes or clear turn pauses (>=650ms after sentence end).
+    assigned_fallback: list[tuple[str, str]] = []
+    turn = 0
+    for idx, sub in enumerate(subtitles):
+        raw_txt = str(sub.get("text") or "").strip()
+        if idx > 0:
+            prev_raw = str(subtitles[idx - 1].get("text") or "").strip()
+            prev_s, prev_e = _subtitle_bounds_ms(subtitles[idx - 1])
+            cur_s, _ = _subtitle_bounds_ms(sub)
+            gap_ms = cur_s - prev_e
+            if raw_txt.startswith(("-", "—")):
+                turn = 1 - turn
+            elif gap_ms >= 650 and prev_raw.endswith((".", "?", "!")):
+                turn = 1 - turn
+        voice_choice = secondary_voice if turn == 1 else primary_voice
+        assigned_fallback.append((cleaned_texts[idx], voice_choice))
+    return assigned_fallback
+
+
 def create_tts_clips(
     subtitles,
     reuse_fitted=False,
@@ -1484,17 +1723,20 @@ def create_tts_clips(
 
     line_voices = []
     if use_multi_voice:
-        turn = 0
-        for idx, subtitle in enumerate(subtitles):
-            txt = str(subtitle.get("text") or "").strip()
-            if idx > 0 and (txt.startswith(("-", "—", "[")) or idx % 2 == 1):
-                turn = 1 - turn if txt.startswith(("-", "—")) else 1
-            else:
-                turn = 0
-            if turn == 1:
-                line_voices.append((txt.lstrip("-— ").strip() or txt, sec_voice))
-            else:
-                line_voices.append((subtitle["text"], VOICE))
+        job_dir = Path(TTS_FOLDER).resolve().parent
+        roles = _load_speaker_roles(job_dir)
+        audio_candidates = [
+            job_dir / "source_16k.wav",
+            Path(VIDEO_FILE) if VIDEO_FILE else None,
+        ]
+        source_wav = next((p for p in audio_candidates if p and p.is_file() and p.suffix.lower() == ".wav"), None)
+        line_voices = _assign_multi_voice_speakers(
+            subtitles,
+            VOICE,
+            sec_voice,
+            speaker_roles=roles,
+            source_audio_path=source_wav,
+        )
     else:
         line_voices = [(subtitle["text"], VOICE) for subtitle in subtitles]
 
@@ -1618,8 +1860,9 @@ def create_tts_clips(
         )
         should_log = verbose_log or index == 1 or index == total or index % 50 == 0
 
+        line_voice = line_voices[index - 1][1]
         if should_log:
-            print(f"\n==============================\nTTS {index}/{total} - ID {subtitle_id} ({VOICE})")
+            print(f"\n==============================\nTTS {index}/{total} - ID {subtitle_id} ({line_voice})")
 
         raw_wav, fitted_wav = _tts_file_paths(subtitle_id, voice_slug)
 
@@ -1627,7 +1870,7 @@ def create_tts_clips(
         if not raw_existed:
             if should_log:
                 print("Dang tao voice...")
-            line_text, line_voice = line_voices[index - 1]
+            line_text = line_voices[index - 1][0]
             generate_tts(
                 line_text,
                 raw_wav,
@@ -1689,7 +1932,7 @@ def create_tts_clips(
                     _effective_tts_provider(),
 
                 "tts_voice":
-                    VOICE,
+                    line_voice,
 
                 "tts_backend":
                     (

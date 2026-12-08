@@ -118,7 +118,7 @@ from services.library_api import (
 from services.windows_distribution import distribution_info
 
 
-ENGINE_VERSION = "0.2.71"
+ENGINE_VERSION = "0.2.73"
 ENGINE_CAPABILITIES = {
     "verified_updates": not distribution_info()["managedUpdates"],
     "store_updates": distribution_info()["channel"] == "msix",
@@ -147,6 +147,8 @@ ENGINE_CAPABILITIES = {
     "subtitle_styles": True,
     "desktop_client": True,
     "social_connection_storage": True,
+    "ultra_clean_inpainting": True,
+    "desktop_power_suite": True,
 }
 LOCAL_TOKEN_PATH = get_local_token_path()
 ensure_runtime_dirs()
@@ -1819,6 +1821,10 @@ class VideoCleanAllRequest(BaseModel):
     mode: Literal["inpaint", "delogo", "blur"] = "inpaint"
     scope: Literal["all", "subtitles"] = "all"
     sample_fps: float = Field(default=1.5, ge=0.5, le=3.0)
+    inpaint_model: Literal["auto", "migan", "lama", "cloud_propainter"] = "lama"
+    stroke_aware: bool = True
+    boost_level: int = Field(default=50, ge=0, le=100)
+    cloud_auth_token: str | None = None
 
 
 _clean_video_jobs: dict[str, dict] = {}
@@ -1872,6 +1878,10 @@ async def clean_all_video_ai(video_id: str, body: VideoCleanAllRequest, _: str =
                 mode=body.mode,
                 scope=body.scope,
                 sample_fps=body.sample_fps,
+                inpaint_model=body.inpaint_model,
+                stroke_aware=body.stroke_aware,
+                boost_level=body.boost_level,
+                cloud_auth_token=body.cloud_auth_token,
                 on_progress=_on_prog,
             )
             with _clean_video_jobs_lock:
@@ -1886,6 +1896,10 @@ async def clean_all_video_ai(video_id: str, body: VideoCleanAllRequest, _: str =
                         message=str(res.get("message") or "Đã làm sạch video bằng AI."),
                         updated_at=time.time(),
                     )
+            notify_desktop(
+                "ReupAI — Làm sạch AI hoàn tất",
+                str(res.get("message") or f"Đã tái tạo nền sạch cho video {video_id}."),
+            )
         except Exception as err:
             with _clean_video_jobs_lock:
                 st = _clean_video_jobs.get(job_key)
@@ -2106,6 +2120,690 @@ def ticket_media(ticket: str, origin: Annotated[str | None, Header()] = None):
     if record.get("download"):
         response.headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + quote(str(record.get("filename") or "reupai-media"), safe="")
     return response
+
+
+# ---------------------------------------------------------------------------
+# Desktop Power Suite: Hardware Telemetry, Batch Queue, Storage & Notifications
+# ---------------------------------------------------------------------------
+from services.batch_queue import desktop_batch_queue
+from services.desktop_notifications import (
+    load_desktop_prefs,
+    notify_desktop,
+    save_desktop_prefs,
+)
+from services.desktop_telemetry import get_hardware_snapshot, open_local_folder
+from services.storage_manager import (
+    cleanup_storage,
+    get_storage_summary,
+    run_startup_cleanup,
+    save_storage_policy,
+)
+
+
+def _run_queued_batch_item(item: dict[str, Any]) -> None:
+    video_id = str(item.get("video_id") or "").strip()
+    channel = str(item.get("channel") or "default")
+    mode = str(item.get("mode") or "subtitle")
+    cfg = dict(item.get("config") or {})
+    body = ProcessRequest(
+        video_id=video_id,
+        channel=channel,
+        mode=mode,
+        **{k: v for k, v in cfg.items() if k in ProcessRequest.model_fields},
+    )
+    api_process(body, local_request())
+    deadline = time.time() + 6 * 3600
+    while time.time() < deadline:
+        time.sleep(2.0)
+        st = api_process_status(video_id=video_id, channel=channel, mode=mode)
+        status = str((st or {}).get("status") or "").lower()
+        if status in {"completed", "done"}:
+            return
+        if status in {"failed", "error", "stopped", "cancelled"}:
+            detail = str((st or {}).get("error") or (st or {}).get("message") or f"Job {status}")
+            raise RuntimeError(detail)
+    raise RuntimeError("Quá thời gian chờ xử lý video trong hàng đợi.")
+
+
+@app.on_event("startup")
+def _start_desktop_power_suite() -> None:
+    desktop_batch_queue.start(_run_queued_batch_item)
+    threading.Thread(target=run_startup_cleanup, name="reupai-storage-sweep", daemon=True).start()
+
+
+@app.get("/api/desktop/telemetry")
+def desktop_telemetry(force: bool = False, _: bool = Depends(require_token)):
+    return get_hardware_snapshot(force=force)
+
+
+@app.post("/api/desktop/open-folder")
+def desktop_open_folder(payload: dict[str, Any] | None = None, _: bool = Depends(require_token)):
+    target = str((payload or {}).get("target") or "output")
+    try:
+        return open_local_folder(target)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/desktop/storage")
+def desktop_storage_summary(_: bool = Depends(require_token)):
+    return get_storage_summary()
+
+
+@app.post("/api/desktop/storage/cleanup")
+def desktop_storage_cleanup(payload: dict[str, Any] | None = None, _: bool = Depends(require_token)):
+    body = payload or {}
+    scope = str(body.get("scope") or "temp").strip().lower()
+    if scope not in {"temp", "old_cache", "done_sources", "all"}:
+        raise HTTPException(status_code=400, detail="Phạm vi dọn dẹp không hợp lệ.")
+    retention_days = body.get("retention_days")
+    active_ids = desktop_batch_queue.active_video_ids()
+    for job in list_active_jobs(limit=50):
+        vid = str((job or {}).get("video_id") or "")
+        if vid:
+            active_ids.add(vid)
+    result = cleanup_storage(scope=scope, retention_days=retention_days, active_video_ids=active_ids)
+    result["summary"] = get_storage_summary()
+    return result
+
+
+@app.post("/api/desktop/storage/policy")
+def desktop_storage_policy(payload: dict[str, Any] | None = None, _: bool = Depends(require_token)):
+    body = payload or {}
+    policy = save_storage_policy(
+        auto_clean_days=body.get("auto_clean_days"),
+        auto_clean_on_startup=body.get("auto_clean_on_startup"),
+    )
+    return {"ok": True, "policy": policy}
+
+
+@app.get("/api/desktop/queue")
+def desktop_queue_status(_: bool = Depends(require_token)):
+    return desktop_batch_queue.snapshot()
+
+
+@app.post("/api/desktop/queue/enqueue")
+def desktop_queue_enqueue(payload: dict[str, Any], _: bool = Depends(require_token)):
+    items = payload.get("items")
+    if not isinstance(items, list):
+        items = [payload] if payload.get("video_id") else []
+    if not items:
+        raise HTTPException(status_code=400, detail="Cần ít nhất 1 video để thêm vào hàng đợi.")
+    added = desktop_batch_queue.enqueue(
+        items,
+        schedule_time=payload.get("schedule_time"),
+        post_action=str(payload.get("post_action") or "none"),
+    )
+    return {"ok": True, "added": len(added), "items": added, "queue": desktop_batch_queue.snapshot()}
+
+
+@app.post("/api/desktop/queue/control")
+def desktop_queue_control(payload: dict[str, Any], _: bool = Depends(require_token)):
+    action = str(payload.get("action") or "").strip().lower()
+    if action not in {"pause", "resume", "clear_done", "cancel", "remove", "retry", "run_now"}:
+        raise HTTPException(status_code=400, detail="Thao tác hàng đợi không hợp lệ.")
+    return desktop_batch_queue.control(action, item_id=payload.get("item_id"))
+
+
+@app.post("/api/desktop/queue/schedule")
+def desktop_queue_schedule(payload: dict[str, Any] | None = None, _: bool = Depends(require_token)):
+    body = payload or {}
+    return desktop_batch_queue.update_schedule(
+        schedule_time=body.get("schedule_time"),
+        post_action=str(body.get("post_action") or "none"),
+    )
+
+
+@app.get("/api/desktop/notifications")
+def desktop_notifications_get(_: bool = Depends(require_token)):
+    return {"ok": True, **load_desktop_prefs()}
+
+
+@app.post("/api/desktop/notifications")
+def desktop_notifications_update(payload: dict[str, Any] | None = None, _: bool = Depends(require_token)):
+    body = payload or {}
+    prefs = load_desktop_prefs()
+    if "notifications_enabled" in body:
+        prefs = save_desktop_prefs(notifications_enabled=bool(body["notifications_enabled"]))
+    if body.get("test"):
+        notify_desktop(
+            "ReupAI Desktop",
+            "Thông báo Windows đang hoạt động! Bạn sẽ nhận tin ngay khi video xuất xong.",
+            force=True,
+        )
+    return {"ok": True, **prefs}
+
+
+@app.post("/api/discovery/search")
+def discovery_youtube_search(payload: dict[str, Any], _: bool = Depends(require_token)):
+    from services.youtube_discovery import (
+        search_archive_public_domain,
+        search_bilibili_series,
+        search_chinese_platforms,
+        search_wikimedia_free_videos,
+        search_youtube_videos,
+        translate_discovery_query,
+    )
+
+    raw_query = str(payload.get("query") or "").strip()
+    if not raw_query:
+        raise HTTPException(status_code=400, detail="Vui lòng nhập từ khóa tìm kiếm.")
+    source = str(payload.get("source") or "cn").strip().lower()
+    search_lang = str(payload.get("search_lang") or "vi").strip().lower()
+    prefer_series = bool(payload.get("prefer_series", True))
+    cn_platforms = payload.get("cn_platforms")
+    try:
+        if source == "cn_series":
+            return search_bilibili_series(
+                raw_query,
+                min_episodes=int(payload.get("min_episodes") or 3),
+                limit=int(payload.get("limit") or 24),
+            )
+        if source in {"cn", "bilibili", "douyin", "rednote"}:
+            plats = cn_platforms if isinstance(cn_platforms, list) and cn_platforms else (
+                ["bilibili", "douyin", "rednote"] if source == "cn" else [source]
+            )
+            return search_chinese_platforms(
+                raw_query,
+                platforms=plats,
+                prefer_series=prefer_series,
+                sort=str(payload.get("sort") or "views"),
+                limit=int(payload.get("limit") or 24),
+            )
+        if source == "all_platforms":
+            cn_res = search_chinese_platforms(
+                raw_query,
+                platforms=["bilibili", "douyin", "rednote"],
+                prefer_series=prefer_series,
+                sort=str(payload.get("sort") or "views"),
+                limit=16,
+            )
+            yt_q = translate_discovery_query(raw_query, search_lang)
+            yt_vids: list[dict[str, Any]] = []
+            try:
+                yt_res = search_youtube_videos(
+                    yt_q,
+                    sort=str(payload.get("sort") or "views"),
+                    time_filter=str(payload.get("time_filter") or "all"),
+                    license_filter=str(payload.get("license_filter") or "all"),
+                    limit=10,
+                )
+                yt_vids = yt_res.get("videos") or []
+            except Exception:
+                yt_vids = []
+            merged = list(cn_res.get("videos") or []) + yt_vids
+            if prefer_series:
+                merged.sort(key=lambda x: (1 if x.get("is_series") else 0, int(x.get("view_count") or 0)), reverse=True)
+            cn_res["source"] = "all_platforms"
+            cn_res["videos"] = merged
+            cn_res["count"] = len(merged)
+            return cn_res
+        if source == "archive":
+            arch_q = translate_discovery_query(raw_query, "en") if search_lang == "vi" else translate_discovery_query(raw_query, search_lang)
+            res = search_archive_public_domain(arch_q, limit=int(payload.get("limit") or 24))
+            res["original_query"] = raw_query
+            res["translated_query"] = arch_q if arch_q.lower() != raw_query.lower() else ""
+            return res
+        if source == "wikimedia":
+            wiki_q = translate_discovery_query(raw_query, "en") if search_lang == "vi" else translate_discovery_query(raw_query, search_lang)
+            res = search_wikimedia_free_videos(wiki_q, limit=int(payload.get("limit") or 20))
+            res["original_query"] = raw_query
+            res["translated_query"] = wiki_q if wiki_q.lower() != raw_query.lower() else ""
+            return res
+        effective_query = translate_discovery_query(raw_query, search_lang)
+        res = search_youtube_videos(
+            effective_query,
+            sort=str(payload.get("sort") or "relevance"),
+            time_filter=str(payload.get("time_filter") or "all"),
+            license_filter=str(payload.get("license_filter") or "all"),
+            duration_filter=str(payload.get("duration_filter") or "all"),
+            min_duration_sec=int(payload.get("min_duration_sec") or 0),
+            limit=int(payload.get("limit") or 24),
+        )
+        res["source"] = "youtube"
+        res["original_query"] = raw_query
+        res["translated_query"] = effective_query if effective_query.lower() != raw_query.lower() else ""
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc) or "Không tìm kiếm được nguồn video.") from exc
+
+
+@app.post("/api/discovery/verify-license")
+def discovery_verify_license(payload: dict[str, Any], _: bool = Depends(require_token)):
+    from services.youtube_discovery import verify_youtube_copyright_safety
+
+    video_id = str(payload.get("video_id") or "").strip()
+    if not video_id:
+        raise HTTPException(status_code=400, detail="Thiếu video_id để kiểm tra bản quyền.")
+    try:
+        return verify_youtube_copyright_safety(video_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc) or "Không xác minh được giấy phép video.") from exc
+
+
+@app.get("/api/studio/recap/sources")
+def studio_recap_sources(_: bool = Depends(require_token)):
+    """List completed output videos available on disk for AI script rewriting."""
+    lib = api_library_videos(local_library_request(), limit=200)
+    raw_videos = lib.get("videos") if isinstance(lib, dict) else []
+    results: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for v in raw_videos or []:
+        if not isinstance(v, dict):
+            continue
+        vid = str(v.get("video_id") or "").strip()
+        if not vid or vid in seen:
+            continue
+        channel = str(v.get("active_channel") or v.get("channel") or "default")
+        has_voice = bool(v.get("voice_done") or v.get("voice_url"))
+        has_sub = bool(v.get("subtitle_done") or v.get("subtitle_url"))
+        if not (has_voice or has_sub or v.get("downloaded")):
+            continue
+        preferred_mode = "voice" if has_voice else "subtitle"
+        raw_thumb = str(v.get("thumbnail") or v.get("cover") or v.get("poster") or "").strip()
+        cover_path = f"/api/cover?url={quote(raw_thumb, safe='')}" if raw_thumb.startswith(("http://", "https://")) else ""
+        seen.add(vid)
+        results.append(
+            {
+                "video_id": vid,
+                "channel": channel,
+                "mode": preferred_mode,
+                "title": str(v.get("title") or vid),
+                "is_output": bool(has_voice or has_sub),
+                "thumbnail": raw_thumb,
+                "cover_path": cover_path,
+            }
+        )
+    # Sort completed outputs first
+    results.sort(key=lambda x: (0 if x["is_output"] else 1, x["title"].lower()))
+    return {"ok": True, "videos": results[:80]}
+
+
+@app.get("/api/studio/recap/source-script")
+def studio_recap_source_script(
+    video_id: str,
+    channel: str = "default",
+    mode: str = "voice",
+    _: bool = Depends(require_token),
+):
+    """Load real SRT/subtitle transcript of an existing output video for rewriting."""
+    vid = validate_video_id(video_id)
+    ch = validate_channel(channel)
+    lines_out: list[str] = []
+    try:
+        edit_data = api_output_edit(video_id=vid, channel=ch, mode=mode)
+        sub_lines = (edit_data or {}).get("lines") or []
+        for ln in sub_lines:
+            txt = str(ln.get("translated_text") or ln.get("text") or "").strip()
+            if not txt:
+                continue
+            s = float(ln.get("start") or 0)
+            e = float(ln.get("end") or s)
+            lines_out.append(f"[{int(s)//60:02d}:{int(s)%60:02d} - {int(e)//60:02d}:{int(e)%60:02d}] {txt}")
+    except Exception:
+        pass
+
+    if not lines_out:
+        jdir = job_dir_for(ch, vid)
+        if jdir.is_dir():
+            for srt_file in sorted(jdir.rglob("*.srt")):
+                try:
+                    raw_srt = srt_file.read_text(encoding="utf-8", errors="replace").strip()
+                    if raw_srt:
+                        return {"ok": True, "video_id": vid, "lines_count": raw_srt.count("-->"), "script_text": raw_srt[:12000]}
+                except OSError:
+                    continue
+
+    return {
+        "ok": True,
+        "video_id": vid,
+        "lines_count": len(lines_out),
+        "script_text": "\n".join(lines_out)[:12000],
+    }
+
+
+@app.post("/api/studio/recap/generate")
+def studio_recap_generate(payload: dict[str, Any], _: bool = Depends(require_token)):
+    from services.ai_recap_studio import generate_recap_script
+
+    try:
+        return generate_recap_script(
+            title=str(payload.get("title") or ""),
+            source_text=str(payload.get("source_text") or ""),
+            style=str(payload.get("style") or "dramatic"),
+            target_minutes=int(payload.get("target_minutes") or 3),
+            language=str(payload.get("language") or "vi"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc) or "Không tạo được kịch bản Review AI.") from exc
+
+
+def _parse_time_range_seconds(time_range: str, fallback_start: float, default_len: float = 18.0) -> tuple[float, float]:
+    import re as _re
+
+    matches = _re.findall(r"(\d{1,2}):(\d{2})(?::(\d{2}))?", str(time_range or ""))
+    vals: list[float] = []
+    for m in matches[:2]:
+        if m[2]:
+            vals.append(int(m[0]) * 3600 + int(m[1]) * 60 + int(m[2]))
+        else:
+            vals.append(int(m[0]) * 60 + int(m[1]))
+    if len(vals) == 2 and vals[1] > vals[0]:
+        s = max(fallback_start, float(vals[0]))
+        e = max(s + 3.0, float(vals[1]))
+        return s, e
+    return fallback_start, fallback_start + default_len
+
+
+@app.post("/api/studio/recap/apply")
+def studio_recap_apply(payload: dict[str, Any], _: bool = Depends(require_token)):
+    """Re-process the selected video using the newly rewritten AI Review script."""
+    vid = validate_video_id(str(payload.get("video_id") or "").strip())
+    ch = validate_channel(str(payload.get("channel") or "default"))
+    mode = str(payload.get("mode") or "voice").strip().lower()
+    if mode not in {"voice", "subtitle"}:
+        mode = "voice"
+    voice = str(payload.get("voice") or "Trúc Ly")
+    boost_level = max(0, min(100, int(payload.get("gpu_boost_level", 50))))
+    scenes = payload.get("scenes")
+    if not isinstance(scenes, list) or not scenes:
+        raise HTTPException(status_code=400, detail="Chưa có kịch bản mới để xử lý lại video.")
+
+    transcript_lines: list[dict[str, Any]] = []
+    cursor = 0.0
+    for sc in scenes:
+        if not isinstance(sc, dict):
+            continue
+        narration = str(sc.get("narration") or "").strip()
+        if not narration:
+            continue
+        s, e = _parse_time_range_seconds(str(sc.get("time_range") or ""), cursor)
+        cursor = e + 0.2
+        transcript_lines.append(
+            {
+                "start": round(s, 2),
+                "end": round(e, 2),
+                "text": narration,
+                "translated_text": narration,
+            }
+        )
+    if not transcript_lines:
+        raise HTTPException(status_code=400, detail="Kịch bản mới không có lời đọc hợp lệ.")
+
+    req_kwargs: dict[str, Any] = {
+        "manual_transcript": transcript_lines,
+        "voice": voice,
+        "gpu_boost_level": boost_level,
+        "boost_gpu": boost_level > 0,
+    }
+    filtered_kwargs = {k: v for k, v in req_kwargs.items() if k in ProcessRequest.model_fields}
+    body = ProcessRequest(video_id=vid, channel=ch, mode=mode, **filtered_kwargs)
+    api_process(body, local_request())
+    return {
+        "ok": True,
+        "video_id": vid,
+        "channel": ch,
+        "mode": mode,
+        "lines_count": len(transcript_lines),
+        "message": f"Đang xử lý lại video theo kịch bản mới ({len(transcript_lines)} phân đoạn)…",
+    }
+
+
+_recap_render_jobs: dict[str, dict[str, Any]] = {}
+_recap_render_lock = threading.Lock()
+
+
+@app.post("/api/studio/recap/render")
+def studio_recap_render(payload: dict[str, Any], _: bool = Depends(require_token)):
+    from runtime_paths import get_output_dir
+    from services.ai_recap_studio import render_recap_video
+
+    scenes = payload.get("scenes")
+    if not isinstance(scenes, list) or not scenes:
+        raise HTTPException(status_code=400, detail="Kịch bản chưa có cảnh nào để xuất video AI.")
+    title = str(payload.get("title") or "AI Review Video").strip()
+    aspect_ratio = str(payload.get("aspect_ratio") or "9:16")
+    voice = str(payload.get("voice") or "Trúc Ly")
+    visual_mode = str(payload.get("visual_mode") or "ai_image")
+    job_id = secrets.token_hex(6)
+
+    with _recap_render_lock:
+        _recap_render_jobs[job_id] = {
+            "ok": True,
+            "job_id": job_id,
+            "status": "processing",
+            "progress": 2,
+            "message": "Đang khởi động trình dựng Video AI…",
+            "filename": "",
+            "relative_path": "",
+            "error": "",
+        }
+
+    def _run():
+        def _prog(pct: int, msg: str):
+            with _recap_render_lock:
+                st = _recap_render_jobs.get(job_id)
+                if st:
+                    st["progress"] = int(pct)
+                    st["message"] = str(msg)
+
+        try:
+            res = render_recap_video(
+                title=title,
+                scenes=scenes,
+                output_dir=get_output_dir() / "recap",
+                aspect_ratio=aspect_ratio,
+                voice=voice,
+                visual_mode=visual_mode,
+                on_progress=_prog,
+            )
+            with _recap_render_lock:
+                st = _recap_render_jobs.get(job_id)
+                if st:
+                    st.update(
+                        status="completed",
+                        progress=100,
+                        filename=res["filename"],
+                        relative_path=res["relative_path"],
+                        encoder=res["encoder"],
+                        message=f"Đã xuất xong Video AI: {res['filename']}",
+                    )
+            notify_desktop("ReupAI — Xuất Video AI hoàn tất", f"Video {res['filename']} đã sẵn sàng trong thư mục thành phẩm!")
+        except Exception as exc:
+            with _recap_render_lock:
+                st = _recap_render_jobs.get(job_id)
+                if st:
+                    st.update(
+                        status="error",
+                        error=str(exc) or "Xuất Video AI thất bại.",
+                        message=f"Lỗi: {str(exc)[:180]}",
+                    )
+
+    threading.Thread(target=_run, name=f"reupai-recap-{job_id}", daemon=True).start()
+    return {"ok": True, "job_id": job_id, "status": "processing"}
+
+
+@app.get("/api/studio/recap/render/{job_id}")
+def studio_recap_render_status(job_id: str, _: bool = Depends(require_token)):
+    with _recap_render_lock:
+        st = _recap_render_jobs.get(job_id)
+        if not st:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tiến trình dựng Video AI.")
+        return dict(st)
+
+
+# ---------------------------------------------------------------------------
+# 1-Click Auto-Pipeline Studio (Saved Sources & Series) & 10s Voice Cloning
+# ---------------------------------------------------------------------------
+@app.get("/api/studio/auto-pipeline/targets")
+def studio_auto_pipeline_targets(_: bool = Depends(require_token)):
+    """Return user's real Saved Sources and Saved Series for 1-Click Auto-Pipeline."""
+    sources_raw = api_saved_sources()
+    series_raw = api_list_saved_series(local_library_request())
+    sources = sources_raw.get("sources") if isinstance(sources_raw, dict) else (sources_raw if isinstance(sources_raw, list) else [])
+    series = series_raw.get("series") if isinstance(series_raw, dict) else (series_raw if isinstance(series_raw, list) else [])
+    return {
+        "ok": True,
+        "sources": [
+            {
+                "id": s.get("id"),
+                "name": str(s.get("name") or s.get("title") or s.get("url") or f"Nguồn #{s.get('id')}"),
+                "url": str(s.get("url") or ""),
+                "platform": str(s.get("platform") or ""),
+                "video_count": int(s.get("video_count") or 0),
+            }
+            for s in (sources or [])
+            if isinstance(s, dict) and s.get("id") is not None
+        ],
+        "series": [
+            {
+                "name": str(sr.get("name") or sr.get("series") or ""),
+                "video_count": int(sr.get("video_count") or sr.get("count") or 0),
+            }
+            for sr in (series or [])
+            if isinstance(sr, dict) and (sr.get("name") or sr.get("series"))
+        ],
+    }
+
+
+@app.post("/api/studio/auto-pipeline/run")
+def studio_auto_pipeline_run(payload: dict[str, Any], _: bool = Depends(require_token)):
+    from services.auto_pipeline import start_auto_pipeline_run
+
+    def _resolve_videos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+        kind = str(cfg.get("target_kind") or "source").strip().lower()
+        only_unprocessed = bool(cfg.get("only_unprocessed", True))
+        if kind == "series" and cfg.get("series_name"):
+            lib = api_library_videos(local_library_request(), series=str(cfg["series_name"]), limit=100)
+        elif kind == "source" and cfg.get("source_id"):
+            lib = api_library_videos(local_library_request(), source_id=int(cfg["source_id"]), limit=100)
+        else:
+            lib = api_library_videos(local_library_request(), limit=100)
+        vids = (lib.get("videos") if isinstance(lib, dict) else []) or []
+        if only_unprocessed:
+            unproc = [v for v in vids if not (v.get("voice_done") or v.get("subtitle_done"))]
+            if unproc:
+                vids = unproc
+        return vids
+
+    def _run_one_video(video: dict[str, Any], pcfg: dict[str, Any], on_prog) -> dict[str, Any]:
+        vid = str(video.get("video_id") or "").strip()
+        channel = str(video.get("active_channel") or video.get("channel") or "default")
+        mode = str(pcfg.get("mode") or "voice")
+        title = str(video.get("title") or vid)
+        req_fields = {k: v for k, v in pcfg.items() if k in ProcessRequest.model_fields and k not in {"video_id", "channel", "mode"}}
+        body = ProcessRequest(video_id=vid, channel=channel, mode=mode, **req_fields)
+        api_process(body, local_request())
+        deadline = time.time() + 4 * 3600
+        while time.time() < deadline:
+            time.sleep(2.0)
+            st = api_process_status(video_id=vid, channel=channel, mode=mode) or {}
+            status = str(st.get("status") or "").lower()
+            pct = int(st.get("progress") or 0)
+            msg = str(st.get("message") or st.get("stage") or "Đang xử lý…")
+            on_prog(pct, msg)
+            if status in {"completed", "done"}:
+                out_path = str(st.get("output_path") or "")
+                rel_path = ""
+                if out_path:
+                    try:
+                        rel_path = Path(out_path).resolve().relative_to(get_runtime_root().resolve()).as_posix()
+                    except Exception:
+                        rel_path = ""
+                return {
+                    "video_id": vid,
+                    "channel": channel,
+                    "mode": mode,
+                    "title": title,
+                    "output_path": out_path,
+                    "relative_path": rel_path,
+                    "filename": Path(out_path).name if out_path else f"{vid}.mp4",
+                }
+            if status in {"failed", "error", "stopped", "cancelled"}:
+                raise RuntimeError(str(st.get("error") or st.get("message") or f"Job {status}"))
+        raise RuntimeError("Quá thời gian xử lý video trong Auto-Pipeline.")
+
+    try:
+        return start_auto_pipeline_run(payload, resolve_videos_fn=_resolve_videos, run_video_fn=_run_one_video)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc) or "Không khởi động được Auto-Pipeline.") from exc
+
+
+@app.get("/api/studio/auto-pipeline/status/{run_id}")
+def studio_auto_pipeline_status(run_id: str, _: bool = Depends(require_token)):
+    from services.auto_pipeline import get_auto_pipeline_run
+
+    run = get_auto_pipeline_run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tiến trình Auto-Pipeline.")
+    return run
+
+
+@app.get("/api/studio/auto-pipeline/list")
+def studio_auto_pipeline_list(_: bool = Depends(require_token)):
+    from services.auto_pipeline import list_auto_pipeline_runs
+
+    return {"ok": True, "runs": list_auto_pipeline_runs()}
+
+
+@app.get("/api/voices/custom")
+def voices_custom_list(_: bool = Depends(require_token)):
+    from services.voice_cloning import list_custom_voices
+
+    return {"ok": True, "voices": list_custom_voices()}
+
+
+@app.post("/api/voices/custom/upload")
+def voices_custom_upload(payload: dict[str, Any], _: bool = Depends(require_token)):
+    from services.voice_cloning import create_custom_voice
+
+    try:
+        return create_custom_voice(
+            name=str(payload.get("name") or ""),
+            audio_base64=str(payload.get("audio_base64") or ""),
+            ref_text=str(payload.get("ref_text") or ""),
+            filename=str(payload.get("filename") or "sample.wav"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc) or "Không lưu được giọng nói mẫu.") from exc
+
+
+@app.delete("/api/voices/custom/{voice_id}")
+def voices_custom_delete(voice_id: str, _: bool = Depends(require_token)):
+    from services.voice_cloning import delete_custom_voice
+
+    return delete_custom_voice(voice_id)
+
+
+@app.get("/api/discovery/suggest")
+def discovery_youtube_suggest(q: str = "", lang: str = "vi", _: bool = Depends(require_token)):
+    from services.youtube_discovery import fetch_youtube_suggestions
+
+    return {"ok": True, "query": q, "suggestions": fetch_youtube_suggestions(q, lang=lang)}
+
+
+@app.post("/api/discovery/series-episodes")
+def discovery_series_episodes(payload: dict[str, Any], _: bool = Depends(require_token)):
+    from services.youtube_discovery import get_bilibili_series_episodes
+
+    try:
+        return get_bilibili_series_episodes(
+            video_id=str(payload.get("video_id") or ""),
+            url=str(payload.get("url") or ""),
+            mid=int(payload.get("mid") or 0),
+            series_id=str(payload.get("series_id") or ""),
+            kind=str(payload.get("series_kind") or payload.get("kind") or ""),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc) or "Không tải được danh sách tập Series.") from exc
 
 
 def main():

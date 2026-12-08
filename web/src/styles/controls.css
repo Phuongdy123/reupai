@@ -462,16 +462,16 @@ body.theme-xports .v13-manager .compact-popover-panel .panel-subtitle {
 
 body.theme-xports .source-panel {
   margin: 0 0 var(--ds-space-4) 0 !important;
-  padding: var(--ds-space-5) !important;
+  padding: 14px 16px !important;
   border: 1px solid var(--ds-border) !important;
   border-radius: var(--ds-radius-lg) !important;
   background: var(--ds-surface) !important;
 }
 body.theme-xports .source-workspace-intro {
-  margin-bottom: var(--ds-space-4);
+  margin-bottom: 10px;
 }
 body.theme-xports .source-workspace-intro h2 {
-  margin: 0 0 6px 0;
+  margin: 0 0 4px 0;
   font-size: var(--ds-text-lg);
   font-weight: var(--ds-weight-semibold);
   color: var(--ds-text);
@@ -709,9 +709,9 @@ body.theme-xports .compact-video-card .compact-badges .badge {
   padding: 3px 8px !important;
 }
 body.theme-xports .compact-video-card .compact-badges .badge.ok {
-  border-color: rgb(239 68 68 / 32%) !important;
-  background: rgb(220 38 38 / 14%) !important;
-  color: #fca5a5 !important;
+  border-color: rgb(16 185 129 / 30%) !important;
+  background: rgb(16 185 129 / 12%) !important;
+  color: #6ee7b7 !important;
 }
 body.theme-xports .compact-video-card .select-visual {
   border-color: var(--ds-border-strong) !important;
@@ -760,17 +760,17 @@ body.theme-xports .compact-video-card :is(.sub-btn, .voice-btn, .action-primary,
 body.theme-xports #videos > .compact-video-card {
   display: grid !important;
   grid-template-areas: "cover content" !important;
-  grid-template-columns: 210px minmax(0, 1fr) !important;
-  padding: 12px 14px !important;
-  gap: 14px !important;
+  grid-template-columns: 196px minmax(0, 1fr) !important;
+  padding: 10px 12px !important;
+  gap: 12px !important;
   align-items: center !important;
 }
 body.theme-xports #videos .compact-video-card .compact-cover {
   grid-area: cover !important;
   position: relative !important;
-  width: 210px !important;
-  min-width: 210px !important;
-  max-width: 210px !important;
+  width: 196px !important;
+  min-width: 196px !important;
+  max-width: 196px !important;
   height: auto !important;
   max-height: none !important;
   aspect-ratio: 16 / 9 !important;
@@ -810,17 +810,17 @@ body.theme-xports #videos .compact-video-card .card-action-row {
   display: flex !important;
   flex-wrap: nowrap !important;
   align-items: center !important;
-  gap: 8px !important;
-  margin-top: 10px !important;
+  gap: 7px !important;
+  margin-top: 8px !important;
 }
 body.theme-xports #videos .compact-video-card .card-result-row {
   display: flex !important;
   flex-wrap: wrap !important;
   align-items: center !important;
-  gap: 8px !important;
-  margin-top: 8px !important;
-  padding-top: 8px !important;
-  border-top: 1px dashed rgb(255 255 255 / 10%) !important;
+  gap: 6px !important;
+  margin-top: 7px !important;
+  padding-top: 7px !important;
+  border-top: 1px dashed rgb(255 255 255 / 9%) !important;
 }
 body.theme-xports #videos .compact-video-card .card-result-row[hidden] {
   display: none !important;
@@ -829,40 +829,52 @@ body.theme-xports #videos .compact-video-card .card-result-row .result-chip-grou
   display: inline-flex !important;
   align-items: center !important;
   flex-wrap: wrap !important;
-  gap: 6px !important;
+  gap: 5px !important;
 }
 body.theme-xports #videos .compact-video-card .card-result-row .result-chip {
   display: inline-flex !important;
   align-items: center !important;
-  height: 28px !important;
-  padding: 0 12px !important;
-  border: 1px solid rgb(239 68 68 / 45%) !important;
-  border-radius: 8px 2px 8px 2px !important;
-  background: rgb(239 68 68 / 12%) !important;
-  color: #fca5a5 !important;
-  font-size: 11px !important;
+  gap: 4px !important;
+  height: 26px !important;
+  padding: 0 9px !important;
+  border: 1px solid rgb(255 255 255 / 14%) !important;
+  border-radius: 6px 2px 6px 2px !important;
+  background: rgb(255 255 255 / 5%) !important;
+  color: #e2e8f0 !important;
+  font-size: 10.5px !important;
   font-weight: 700 !important;
-  letter-spacing: .04em !important;
+  letter-spacing: .03em !important;
   cursor: pointer !important;
 }
 body.theme-xports #videos .compact-video-card .card-result-row .result-chip:hover {
-  background: rgb(239 68 68 / 24%) !important;
+  border-color: rgb(255 255 255 / 28%) !important;
+  background: rgb(255 255 255 / 12%) !important;
   color: #ffffff !important;
+}
+body.theme-xports #videos .compact-video-card .card-result-row .result-chip.result-download-btn {
+  border-color: rgb(16 185 129 / 30%) !important;
+  background: rgb(16 185 129 / 10%) !important;
+  color: #a7f3d0 !important;
+}
+body.theme-xports #videos .compact-video-card .card-result-row .result-chip.result-download-btn:hover {
+  border-color: rgb(16 185 129 / 50%) !important;
+  background: rgb(16 185 129 / 20%) !important;
+  color: #ecfdf5 !important;
 }
 body.theme-xports #videos .compact-video-card .card-result-row .result-youtube-btn {
   display: inline-flex !important;
   align-items: center !important;
-  gap: 6px !important;
-  min-height: 28px !important;
-  padding: 4px 11px !important;
-  border: 1px solid rgb(148 163 184 / 36%) !important;
-  border-radius: 8px 2px 8px 2px !important;
+  gap: 5px !important;
+  min-height: 26px !important;
+  padding: 3px 10px !important;
+  border: 1px solid rgb(148 163 184 / 30%) !important;
+  border-radius: 6px 2px 6px 2px !important;
   background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%) !important;
   color: #f8fafc !important;
-  font-size: 11px !important;
+  font-size: 10.5px !important;
   font-weight: 700 !important;
   cursor: pointer !important;
-  box-shadow: 0 4px 12px rgb(15 23 42 / 28%) !important;
+  box-shadow: 0 3px 10px rgb(15 23 42 / 24%) !important;
   transition: transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease !important;
 }
 body.theme-xports #videos .compact-video-card .card-result-row .result-youtube-btn:hover {
@@ -3647,6 +3659,12 @@ body.theme-xports #copyrightReportDialog.copyright-report-dialog,
   font-size: 12px;
   color: #b4b4bc;
   line-height: 1.45;
+}
+.badge.outlier {
+  border: 1px solid rgb(245 158 11 / 48%);
+  background: rgb(245 158 11 / 16%);
+  color: #fde68a;
+  font-weight: 700;
 }
 
 

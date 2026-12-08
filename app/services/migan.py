@@ -50,6 +50,12 @@ def _download_weights(path: Path) -> None:
 
 
 def _create_ort_session(path: Path):
+    try:
+        from services.lama_inpainter import _preload_cuda_dlls
+
+        _preload_cuda_dlls()
+    except Exception:
+        pass
     import onnxruntime as ort
 
     available = set(ort.get_available_providers())

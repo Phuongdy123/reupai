@@ -3370,10 +3370,19 @@ def pipeline(
     target_language_force = target_language != previous_target_language
     transcript_source = config.get("transcript_source", "audio")
     transcription_signature_path = job_dir / "transcription_settings.sha256"
-    if config.get("boost_gpu"):
+    raw_boost_level = config.get("gpu_boost_level")
+    if raw_boost_level is not None and raw_boost_level != "":
+        gpu_boost_level = max(0, min(100, int(round(float(raw_boost_level)))))
+    else:
+        gpu_boost_level = 75 if config.get("boost_gpu") else 0
+    config["gpu_boost_level"] = gpu_boost_level
+    config["boost_gpu"] = gpu_boost_level > 0
+    os.environ["REUP_BOOST_GPU_LEVEL"] = str(gpu_boost_level)
+    if gpu_boost_level > 0:
         os.environ["REUP_BOOST_GPU"] = "1"
         config["ocr_use_gpu"] = True
-        config["ocr_parallelism"] = max(int(config.get("ocr_parallelism") or 2), 4)
+        min_ocr_workers = 6 if gpu_boost_level >= 76 else (4 if gpu_boost_level >= 41 else 3)
+        config["ocr_parallelism"] = max(int(config.get("ocr_parallelism") or 2), min_ocr_workers)
     else:
         os.environ.pop("REUP_BOOST_GPU", None)
 
@@ -3796,7 +3805,13 @@ def pipeline(
             try:
                 from services.video_cleaner import CLEAN_PLAN_VERSION, clean_video_all_text_ai, get_clean_video_status
                 clean_st = get_clean_video_status(job_dir)
-                if not clean_st.get("cleaned") or clean_st.get("plan_version") != CLEAN_PLAN_VERSION:
+                clean_mode = str(config.get("clean_video_mode") or config.get("blur_mode") or "inpaint")
+                desired_model = str(config.get("clean_video_model") or "lama").strip().lower()
+                if (
+                    not clean_st.get("cleaned")
+                    or clean_st.get("plan_version") != CLEAN_PLAN_VERSION
+                    or (clean_mode == "inpaint" and clean_st.get("inpaint_model") != desired_model)
+                ):
                     def _on_clean_prog(pct, msg):
                         write_progress(
                             job_dir,
@@ -3809,10 +3824,17 @@ def pipeline(
                     clean_video_all_text_ai(
                         source_video,
                         job_dir,
-                        mode=str(config.get("clean_video_mode") or config.get("blur_mode") or "inpaint"),
+                        mode=clean_mode,
                         scope=str(config.get("clean_video_scope") or "all"),
+                        inpaint_model=desired_model,
+                        boost_level=gpu_boost_level,
                         on_progress=_on_clean_prog,
                     )
+                _record_stage_checkpoint(
+                    job_dir,
+                    "clean_video",
+                    {"mode": clean_mode, "inpaint_model": desired_model, "plan_version": CLEAN_PLAN_VERSION},
+                )
             except Exception as clean_err:
                 print(f"[AI VIDEO CLEANER WARN] {clean_err}")
 
