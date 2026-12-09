@@ -2058,6 +2058,40 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             const fill = pickMode === 'logo' ? 'rgba(124,108,255,.20)' : 'rgba(45,212,191,.20)';
             drawLabeledRegion(context, selectedRect, color, fill, label);
         }
+
+        // Draw crisp move/resize handles on the currently active box when picking is enabled
+        if (pickingEnabled) {
+            const activeBox = pickMode === 'sub'
+                ? mainSubBox
+                : pickMode === 'sub_novoice'
+                    ? secSubBox
+                    : pickMode === 'custom'
+                        ? customBox
+                        : selectedRect;
+            if (activeBox && activeBox.width > 8 && activeBox.height > 8) {
+                const hs = Math.max(8, Math.round(Math.min(canvas.width, canvas.height) * 0.014));
+                const pts = pickMode === 'sub'
+                    ? [
+                        [activeBox.x + activeBox.width / 2, activeBox.y],
+                        [activeBox.x + activeBox.width / 2, activeBox.y + activeBox.height],
+                    ]
+                    : [
+                        [activeBox.x, activeBox.y],
+                        [activeBox.x + activeBox.width, activeBox.y],
+                        [activeBox.x, activeBox.y + activeBox.height],
+                        [activeBox.x + activeBox.width, activeBox.y + activeBox.height],
+                    ];
+                context.save();
+                context.fillStyle = '#ffffff';
+                context.strokeStyle = '#ef4444';
+                context.lineWidth = Math.max(2, Math.round(hs * 0.22));
+                pts.forEach(([px, py]) => {
+                    context.fillRect(px - hs / 2, py - hs / 2, hs, hs);
+                    context.strokeRect(px - hs / 2, py - hs / 2, hs, hs);
+                });
+                context.restore();
+            }
+        }
     };
 
     // CSS layout changes do not fire the video's intrinsic-size resize event.
@@ -2192,19 +2226,77 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     };
 
     if (stage && canvas) {
+        let dragAction = null; // 'create' | 'move' | 'n' | 's' | 'w' | 'e' | 'nw' | 'ne' | 'sw' | 'se'
+        let dragOriginRect = null;
+
+        const getActiveEditableBox = () => {
+            if (pickMode === 'sub') return selectedRect || readBoxFromPrefix('processBlur');
+            if (pickMode === 'sub_novoice') return selectedRect || readBoxFromPrefix('processSecondarySub');
+            if (pickMode === 'custom') return selectedRect || readBoxFromPrefix('processCustomBlur');
+            return selectedRect;
+        };
+
+        const hitTestBox = (pt, box, tolX, tolY) => {
+            if (!box || box.width < 8 || box.height < 8) return null;
+            const left = box.x;
+            const right = box.x + box.width;
+            const top = box.y;
+            const bottom = box.y + box.height;
+            const nearTop = Math.abs(pt.y - top) <= tolY && pt.x >= left - tolX && pt.x <= right + tolX;
+            const nearBottom = Math.abs(pt.y - bottom) <= tolY && pt.x >= left - tolX && pt.x <= right + tolX;
+            if (pickMode === 'sub') {
+                if (nearTop) return 'n';
+                if (nearBottom) return 's';
+                if (pt.y >= top && pt.y <= bottom && pt.x >= left && pt.x <= right) return 'move';
+                return null;
+            }
+            const nearLeft = Math.abs(pt.x - left) <= tolX && pt.y >= top - tolY && pt.y <= bottom + tolY;
+            const nearRight = Math.abs(pt.x - right) <= tolX && pt.y >= top - tolY && pt.y <= bottom + tolY;
+            if (nearTop && nearLeft) return 'nw';
+            if (nearTop && nearRight) return 'ne';
+            if (nearBottom && nearLeft) return 'sw';
+            if (nearBottom && nearRight) return 'se';
+            if (nearTop) return 'n';
+            if (nearBottom) return 's';
+            if (nearLeft) return 'w';
+            if (nearRight) return 'e';
+            if (pt.x >= left && pt.x <= right && pt.y >= top && pt.y <= bottom) return 'move';
+            return null;
+        };
+
+        const cursorForAction = action => {
+            if (action === 'move') return 'move';
+            if (action === 'n' || action === 's') return 'ns-resize';
+            if (action === 'w' || action === 'e') return 'ew-resize';
+            if (action === 'nw' || action === 'se') return 'nwse-resize';
+            if (action === 'ne' || action === 'sw') return 'nesw-resize';
+            return 'crosshair';
+        };
+
         canvas.onpointerdown = event => {
             if (!pickingEnabled || !preview.videoWidth) return;
             const bounds = canvas.getBoundingClientRect();
             const scaleX = preview.videoWidth / bounds.width;
             const scaleY = preview.videoHeight / bounds.height;
-            dragStart = {
+            const pt = {
                 x: Math.max(0, Math.min(preview.videoWidth, (event.clientX - bounds.left) * scaleX)),
                 y: Math.max(0, Math.min(preview.videoHeight, (event.clientY - bounds.top) * scaleY)),
             };
+            dragStart = pt;
+            const activeBox = getActiveEditableBox();
+            const hit = hitTestBox(pt, activeBox, 14 * scaleX, 14 * scaleY);
+            if (hit && activeBox) {
+                dragAction = hit;
+                dragOriginRect = { ...activeBox };
+                selectedRect = { ...activeBox };
+            } else {
+                dragAction = 'create';
+                dragOriginRect = null;
+            }
             canvas.setPointerCapture(event.pointerId);
         };
         canvas.onpointermove = event => {
-            if (!pickingEnabled || !dragStart) return;
+            if (!pickingEnabled || !preview.videoWidth) return;
             const bounds = canvas.getBoundingClientRect();
             const scaleX = preview.videoWidth / bounds.width;
             const scaleY = preview.videoHeight / bounds.height;
@@ -2212,17 +2304,55 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 x: Math.max(0, Math.min(preview.videoWidth, (event.clientX - bounds.left) * scaleX)),
                 y: Math.max(0, Math.min(preview.videoHeight, (event.clientY - bounds.top) * scaleY)),
             };
-            selectedRect = {
-                x: pickMode === 'sub' ? 0 : Math.max(0, Math.min(dragStart.x, current.x)),
-                y: Math.max(0, Math.min(dragStart.y, current.y)),
-                width: pickMode === 'sub' ? preview.videoWidth : Math.abs(current.x - dragStart.x),
-                height: Math.abs(current.y - dragStart.y),
-            };
+            if (!dragStart) {
+                const hit = hitTestBox(current, getActiveEditableBox(), 14 * scaleX, 14 * scaleY);
+                canvas.style.cursor = cursorForAction(hit);
+                return;
+            }
+            const vw = preview.videoWidth;
+            const vh = preview.videoHeight;
+            const minSize = 18;
+            if (dragAction === 'move' && dragOriginRect) {
+                const dx = current.x - dragStart.x;
+                const dy = current.y - dragStart.y;
+                const nextX = pickMode === 'sub' ? 0 : Math.max(0, Math.min(vw - dragOriginRect.width, dragOriginRect.x + dx));
+                const nextY = Math.max(0, Math.min(vh - dragOriginRect.height, dragOriginRect.y + dy));
+                selectedRect = {
+                    x: nextX,
+                    y: nextY,
+                    width: pickMode === 'sub' ? vw : dragOriginRect.width,
+                    height: dragOriginRect.height,
+                };
+            } else if (dragAction && dragAction !== 'create' && dragOriginRect) {
+                let left = dragOriginRect.x;
+                let top = dragOriginRect.y;
+                let right = dragOriginRect.x + dragOriginRect.width;
+                let bottom = dragOriginRect.y + dragOriginRect.height;
+                if (dragAction.includes('n')) top = Math.max(0, Math.min(bottom - minSize, current.y));
+                if (dragAction.includes('s')) bottom = Math.min(vh, Math.max(top + minSize, current.y));
+                if (dragAction.includes('w') && pickMode !== 'sub') left = Math.max(0, Math.min(right - minSize, current.x));
+                if (dragAction.includes('e') && pickMode !== 'sub') right = Math.min(vw, Math.max(left + minSize, current.x));
+                selectedRect = {
+                    x: pickMode === 'sub' ? 0 : left,
+                    y: top,
+                    width: pickMode === 'sub' ? vw : (right - left),
+                    height: bottom - top,
+                };
+            } else {
+                selectedRect = {
+                    x: pickMode === 'sub' ? 0 : Math.max(0, Math.min(dragStart.x, current.x)),
+                    y: Math.max(0, Math.min(dragStart.y, current.y)),
+                    width: pickMode === 'sub' ? vw : Math.abs(current.x - dragStart.x),
+                    height: Math.abs(current.y - dragStart.y),
+                };
+            }
             drawSelection();
         };
         canvas.onpointerup = event => {
             if (!pickingEnabled || !dragStart) return;
             dragStart = null;
+            dragAction = null;
+            dragOriginRect = null;
             if (selectedRect && selectedRect.width > 4 && selectedRect.height > 4) {
                 updateSelectionFields(selectedRect);
                 if (pickMode === 'ocr' && ocrStatus) ocrStatus.textContent = 'Đã chọn vùng. Bấm “Bắt đầu xử lý” để nhận diện và mở bước duyệt phụ đề.';
