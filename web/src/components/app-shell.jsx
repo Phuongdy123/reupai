@@ -115,10 +115,29 @@ function DesktopStatusPill({ collapsed }) {
         ]);
         if (!active) return;
         const gpu = hw?.gpu || {};
+        const cpu = hw?.cpu || {};
+        const mem = hw?.memory || {};
+        const enc = hw?.readiness?.active_encoder || (hw?.readiness?.nvenc ? "h264_nvenc" : "libx264");
         const pending = (q?.counts?.running || 0) + (q?.counts?.queued || 0) + (q?.counts?.scheduled || 0);
+        const shortGpu = gpu.name
+          ? gpu.name.replace(/^NVIDIA\s+GeForce\s+/i, "").replace(/^AMD\s+Radeon\s+/i, "Radeon ").replace(/\s+Laptop\s+GPU$/i, "")
+          : "";
+        const shortCpu = cpu.short_name || `CPU ${hw?.cpu_cores || ""} nhân`;
+        const topLabel = gpu.available
+          ? `${shortGpu}${gpu.temperature_c > 0 ? ` · ${gpu.temperature_c}°C` : ""}`
+          : `${shortCpu}`;
+        const subParts = [];
+        if (pending > 0) subParts.push(`Chờ ${pending}`);
+        if (cpu.utilization_percent !== undefined) subParts.push(`CPU ${cpu.utilization_percent}%`);
+        if (gpu.available && gpu.vram_total_mb > 0 && gpu.vram_used_mb > 0) {
+          subParts.push(`VRAM ${(gpu.vram_used_mb / 1024).toFixed(1)}/${(gpu.vram_total_mb / 1024).toFixed(0)}GB`);
+        } else if (mem.percent > 0) {
+          subParts.push(`RAM ${mem.percent}%`);
+        }
+        subParts.push(enc === "h264_nvenc" ? "NVENC" : enc === "h264_qsv" ? "Intel QSV" : enc === "h264_amf" ? "AMD AMF" : "CPU");
         setInfo({
-          label: gpu.available ? `${gpu.name.replace(/^NVIDIA\s+GeForce\s+/i, "").replace(/\s+Laptop\s+GPU$/i, "")} · ${gpu.temperature_c}°C` : `CPU · RAM ${hw?.memory?.percent ?? 0}%`,
-          sub: pending > 0 ? `Hàng đợi: ${pending} · VRAM ${gpu.vram_percent ?? 0}%` : (gpu.available ? `VRAM ${(gpu.vram_used_mb / 1024).toFixed(1)}/${(gpu.vram_total_mb / 1024).toFixed(0)}GB · Boost ${hw?.recommended_boost_level ?? 50}%` : "Desktop Engine sẵn sàng"),
+          label: topLabel,
+          sub: subParts.join(" · "),
           hot: hw?.thermal_status === "throttle",
         });
       } catch {
@@ -183,15 +202,17 @@ function DesktopStatusBar() {
 
   if (!supported || !snap) return null;
   const gpu = snap.hw?.gpu || {};
+  const cpu = snap.hw?.cpu || {};
   const mem = snap.hw?.memory || {};
   const counts = snap.q?.counts || {};
   const running = counts.running || 0;
   const queued = (counts.queued || 0) + (counts.scheduled || 0);
   const bgLabel = running > 0 ? `Đang chạy ${running}${queued ? ` · Chờ ${queued}` : ""}` : (queued > 0 ? `Chờ ${queued} video` : "Rảnh");
-  const encLabel = snap.hw?.readiness?.nvenc ? "h264_nvenc" : "libx264";
+  const encLabel = snap.hw?.readiness?.active_encoder || (snap.hw?.readiness?.nvenc ? "h264_nvenc" : "libx264");
+  const cpuShort = `${cpu.short_name || "CPU"} (${cpu.utilization_percent ?? 0}%)`;
   const gpuShort = gpu.available
-    ? `${gpu.name.replace(/^NVIDIA\s+GeForce\s+/i, "").replace(/\s+Laptop\s+GPU$/i, "")} ${gpu.temperature_c}°C · VRAM ${(gpu.vram_used_mb / 1024).toFixed(1)}/${(gpu.vram_total_mb / 1024).toFixed(0)}GB`
-    : "CPU";
+    ? `${gpu.name.replace(/^NVIDIA\s+GeForce\s+/i, "").replace(/^AMD\s+Radeon\s+/i, "Radeon ").replace(/\s+Laptop\s+GPU$/i, "")}${gpu.temperature_c > 0 ? ` ${gpu.temperature_c}°C` : ""}${gpu.vram_total_mb > 0 && gpu.vram_used_mb > 0 ? ` · VRAM ${(gpu.vram_used_mb / 1024).toFixed(1)}/${(gpu.vram_total_mb / 1024).toFixed(0)}GB` : ""}`
+    : "Chưa phát hiện GPU rời";
 
   return (
     <Link
@@ -224,6 +245,7 @@ function DesktopStatusBar() {
           Việc nền: {bgLabel}
         </span>
         <span>Bộ mã hóa: <strong style={{ color: "#cbd5e1", fontWeight: 600 }}>{encLabel}</strong></span>
+        <span>CPU: <strong style={{ color: "#cbd5e1", fontWeight: 600 }}>{cpuShort}</strong></span>
         <span>GPU: <strong style={{ color: "#cbd5e1", fontWeight: 600 }}>{gpuShort}</strong></span>
       </span>
       <span style={{ display: "inline-flex", alignItems: "center", gap: "12px", whiteSpace: "nowrap" }}>

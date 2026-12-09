@@ -197,21 +197,35 @@ export function DesktopControlCenter({ client, connected, supported }) {
               {telemetry?.thermal_status === "throttle" ? "Đang tự hạ nhiệt" : telemetry?.thermal_status === "warm" ? "Hơi nóng" : "Tối ưu"}
             </span>
           </div>
+          {telemetry?.cpu?.name && (
+            <div className="setting-row">
+              <span>CPU ({telemetry.cpu.cores || telemetry.cpu_cores} nhân)</span>
+              <strong>{telemetry.cpu.short_name || telemetry.cpu.name} · {telemetry.cpu.utilization_percent ?? 0}%</strong>
+            </div>
+          )}
           {gpu?.available ? (
             <>
-              <div className="setting-row"><span>Card đồ họa</span><strong>{gpu.name}</strong></div>
-              <div className="setting-row"><span>VRAM đang dùng</span><strong>{(gpu.vram_used_mb / 1024).toFixed(1)} / {(gpu.vram_total_mb / 1024).toFixed(1)} GB ({gpu.vram_percent}%)</strong></div>
-              <div className="setting-row"><span>Tải GPU · Nhiệt độ</span><strong>{gpu.utilization_percent}% · {gpu.temperature_c}°C</strong></div>
+              <div className="setting-row"><span>Card đồ họa ({String(gpu.vendor || "GPU").toUpperCase()})</span><strong>{gpu.name}</strong></div>
+              {gpu.vram_total_mb > 0 && (
+                <div className="setting-row"><span>VRAM đang dùng</span><strong>{(gpu.vram_used_mb / 1024).toFixed(1)} / {(gpu.vram_total_mb / 1024).toFixed(1)} GB ({gpu.vram_percent}%)</strong></div>
+              )}
+              {gpu.temperature_c > 0 && (
+                <div className="setting-row"><span>Tải GPU · Nhiệt độ</span><strong>{gpu.utilization_percent}% · {gpu.temperature_c}°C</strong></div>
+              )}
             </>
           ) : (
-            <div className="setting-row"><span>GPU rời NVIDIA</span><strong>Không phát hiện (dùng CPU/DirectML)</strong></div>
+            <div className="setting-row"><span>GPU rời</span><strong>Đang chạy bằng CPU / đồ họa tích hợp</strong></div>
           )}
           <div className="setting-row"><span>RAM hệ thống</span><strong>{mem?.total_mb ? `${(mem.used_mb / 1024).toFixed(1)} / ${(mem.total_mb / 1024).toFixed(1)} GB (${mem.percent}%)` : "—"}</strong></div>
+          <div className="setting-row"><span>Bộ mã hóa ưu tiên</span><strong style={{ color: "#fca5a5" }}>{readiness.active_encoder || "libx264"}</strong></div>
           <div className="setting-row"><span>Boost GPU khuyên dùng</span><strong style={{ color: "#fca5a5" }}>{telemetry ? `${telemetry.recommended_boost_level}%` : "—"}</strong></div>
           <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "10px" }}>
             {[
               ["CUDA", readiness.cuda_ort],
               ["NVENC", readiness.nvenc],
+              ["Intel QSV", readiness.qsv],
+              ["AMD AMF", readiness.amf],
+              ["DirectML", readiness.directml_ort],
               ["FFmpeg", readiness.ffmpeg],
               ["LaMa AI HD", readiness.lama_model],
               ["MI-GAN", readiness.migan_model],

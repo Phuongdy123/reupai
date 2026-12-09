@@ -28,6 +28,147 @@ _READY_CACHE: dict[str, Any] | None = None
 _READY_AT: float = 0.0
 _READY_TTL_SECONDS = 30.0
 
+_STATIC_HW_LOCK = threading.Lock()
+_STATIC_CPU_NAME: str | None = None
+_STATIC_GPUS_CACHE: list[dict[str, Any]] | None = None
+_LAST_CPU_TIMES: tuple[int, int, int] | None = None
+
+
+class _FileTime(ctypes.Structure):
+    _fields_ = [("dwLowDateTime", ctypes.c_ulong), ("dwHighDateTime", ctypes.c_ulong)]
+
+
+def _ft_to_int(ft: _FileTime) -> int:
+    return (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+
+
+def _detect_cpu_name() -> str:
+    global _STATIC_CPU_NAME
+    if _STATIC_CPU_NAME is not None:
+        return _STATIC_CPU_NAME
+    name = ""
+    if os.name == "nt":
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+            ) as key:
+                val, _ = winreg.QueryValueEx(key, "ProcessorNameString")
+                name = " ".join(str(val or "").split())
+        except Exception:
+            name = ""
+    if not name:
+        import platform
+
+        name = " ".join(str(platform.processor() or "CPU").split())
+    _STATIC_CPU_NAME = name or "CPU"
+    return _STATIC_CPU_NAME
+
+
+def _detect_cpu_vendor(name: str) -> str:
+    low = (name or "").lower()
+    if "intel" in low:
+        return "intel"
+    if "amd" in low or "ryzen" in low or "athlon" in low or "epyc" in low:
+        return "amd"
+    if "apple" in low or "arm" in low or "snapdragon" in low:
+        return "arm"
+    return "cpu"
+
+
+def _query_cpu_percent_windows() -> int:
+    global _LAST_CPU_TIMES
+    if os.name != "nt":
+        return 0
+    try:
+        idle, kernel, user = _FileTime(), _FileTime(), _FileTime()
+        if not ctypes.windll.kernel32.GetSystemTimes(
+            ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)
+        ):
+            return 0
+        cur = (_ft_to_int(idle), _ft_to_int(kernel), _ft_to_int(user))
+        prev = _LAST_CPU_TIMES
+        _LAST_CPU_TIMES = cur
+        if prev is None:
+            return 0
+        d_idle = cur[0] - prev[0]
+        d_total = (cur[1] - prev[1]) + (cur[2] - prev[2])
+        if d_total <= 0:
+            return 0
+        busy = max(0.0, min(100.0, (1.0 - (d_idle / d_total)) * 100.0))
+        return int(round(busy))
+    except Exception:
+        return 0
+
+
+def _query_cpu_info() -> dict[str, Any]:
+    name = _detect_cpu_name()
+    vendor = _detect_cpu_vendor(name)
+    short = name
+    for token in ("(R)", "(TM)", "CPU", "12th Gen ", "13th Gen ", "14th Gen ", "11th Gen ", "with Radeon Graphics"):
+        short = short.replace(token, "")
+    short = " ".join(short.split()).split("@")[0].strip()
+    return {
+        "name": name,
+        "short_name": short or name,
+        "vendor": vendor,
+        "cores": os.cpu_count() or 1,
+        "utilization_percent": _query_cpu_percent_windows(),
+    }
+
+
+def _query_windows_video_controllers() -> list[dict[str, Any]]:
+    """Detect NVIDIA, AMD, and Intel GPUs via Windows CIM (cached once per engine run)."""
+    global _STATIC_GPUS_CACHE
+    with _STATIC_HW_LOCK:
+        if _STATIC_GPUS_CACHE is not None:
+            return list(_STATIC_GPUS_CACHE)
+    gpus: list[dict[str, Any]] = []
+    if os.name == "nt":
+        try:
+            proc = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM | ConvertTo-Json -Compress",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                import json
+
+                raw = json.loads(proc.stdout.strip())
+                items = raw if isinstance(raw, list) else ([raw] if isinstance(raw, dict) else [])
+                for item in items:
+                    gname = str(item.get("Name") or "").strip()
+                    if not gname or "microsoft basic" in gname.lower():
+                        continue
+                    low = gname.lower()
+                    vendor = "nvidia" if ("nvidia" in low or "geforce" in low or "rtx" in low or "gtx" in low) else (
+                        "amd" if ("amd" in low or "radeon" in low) else (
+                            "intel" if "intel" in low else "gpu"
+                        )
+                    )
+                    ram_bytes = int(item.get("AdapterRAM") or 0)
+                    vram_mb = int(ram_bytes // (1024 * 1024)) if ram_bytes > 0 else 0
+                    gpus.append({
+                        "name": gname,
+                        "vendor": vendor,
+                        "vram_total_mb": vram_mb,
+                    })
+        except Exception:
+            pass
+    with _STATIC_HW_LOCK:
+        _STATIC_GPUS_CACHE = list(gpus)
+    return gpus
+
 
 class _MemoryStatusEx(ctypes.Structure):
     _fields_ = [
@@ -92,6 +233,7 @@ def _query_nvidia_gpu() -> dict[str, Any]:
         vram_pct = round((vram_used / vram_total) * 100) if vram_total > 0 else 0
         return {
             "available": True,
+            "vendor": "nvidia",
             "name": name,
             "utilization_percent": max(0, min(100, util)),
             "vram_used_mb": vram_used,
@@ -111,6 +253,8 @@ def _query_readiness() -> dict[str, Any]:
 
     ffmpeg_ok = bool(shutil.which("ffmpeg"))
     nvenc_ok = False
+    qsv_ok = False
+    amf_ok = False
     if ffmpeg_ok:
         try:
             proc = subprocess.run(
@@ -121,9 +265,14 @@ def _query_readiness() -> dict[str, Any]:
                 check=False,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-            nvenc_ok = "h264_nvenc" in (proc.stdout or "")
+            enc_out = proc.stdout or ""
+            nvenc_ok = "h264_nvenc" in enc_out
+            qsv_ok = "h264_qsv" in enc_out
+            amf_ok = "h264_amf" in enc_out
         except Exception:
             nvenc_ok = False
+            qsv_ok = False
+            amf_ok = False
 
     cuda_ort = False
     dml_ort = False
@@ -157,6 +306,8 @@ def _query_readiness() -> dict[str, Any]:
     result = {
         "ffmpeg": ffmpeg_ok,
         "nvenc": nvenc_ok,
+        "qsv": qsv_ok,
+        "amf": amf_ok,
         "cuda_ort": cuda_ort,
         "directml_ort": dml_ort,
         "lama_model": lama_ready,
@@ -238,8 +389,30 @@ def get_hardware_snapshot(*, force: bool = False) -> dict[str, Any]:
             return dict(_CACHE_DATA)
 
     gpu = _query_nvidia_gpu()
+    all_gpus = _query_windows_video_controllers()
+    cpu = _query_cpu_info()
     memory = _query_memory_windows()
     readiness = _query_readiness()
+    if not gpu.get("available") and all_gpus:
+        primary_alt = next((g for g in all_gpus if g["vendor"] in {"amd", "intel"}), all_gpus[0])
+        gpu = {
+            "available": True,
+            "vendor": primary_alt["vendor"],
+            "name": primary_alt["name"],
+            "utilization_percent": cpu.get("utilization_percent", 0),
+            "vram_used_mb": 0,
+            "vram_total_mb": primary_alt.get("vram_total_mb", 0),
+            "vram_percent": 0,
+            "temperature_c": 0,
+        }
+    active_encoder = "libx264"
+    if readiness.get("nvenc") and gpu.get("vendor") == "nvidia":
+        active_encoder = "h264_nvenc"
+    elif readiness.get("amf") and (gpu.get("vendor") == "amd" or any(g["vendor"] == "amd" for g in all_gpus)):
+        active_encoder = "h264_amf"
+    elif readiness.get("qsv") and (gpu.get("vendor") == "intel" or cpu.get("vendor") == "intel" or any(g["vendor"] == "intel" for g in all_gpus)):
+        active_encoder = "h264_qsv"
+    readiness = {**readiness, "active_encoder": active_encoder}
     root = get_runtime_root()
     try:
         disk_usage = shutil.disk_usage(root if root.exists() else Path.cwd())
@@ -256,9 +429,11 @@ def get_hardware_snapshot(*, force: bool = False) -> dict[str, Any]:
     snapshot = {
         "ok": True,
         "timestamp": int(time.time()),
-        "cpu_cores": os.cpu_count() or 1,
+        "cpu_cores": cpu.get("cores", os.cpu_count() or 1),
+        "cpu": cpu,
         "memory": memory,
         "gpu": gpu,
+        "gpus": all_gpus,
         "disk": disk,
         "readiness": readiness,
         **advice,
