@@ -2923,6 +2923,36 @@ def studio_auto_pipeline_list(_: bool = Depends(require_token)):
     return {"ok": True, "runs": list_auto_pipeline_runs()}
 
 
+@app.post("/api/outputs/auto-thumbnail")
+def api_auto_generate_output_thumbnail(payload: dict[str, Any], _: bool = Depends(require_token)):
+    """Generate a 1280x720 CTR Thumbnail from a rendered output video using a Thumbnail Studio layout."""
+    from services.thumbnail_generator import generate_hook_thumbnail, save_output_thumbnail_from_data_url
+
+    vid = str(payload.get("video_id") or "").strip()
+    channel = str(payload.get("channel") or "default").strip() or "default"
+    mode = str(payload.get("mode") or "voiceover").strip() or "voiceover"
+    hook_text = str(payload.get("hook_text") or payload.get("title") or "").strip()
+    sub_text = str(payload.get("sub_text") or "").strip()
+    template = payload.get("template") if isinstance(payload.get("template"), dict) else None
+    if not vid:
+        raise HTTPException(status_code=400, detail="Thiếu video_id.")
+    res_file = find_result_file(channel, vid, mode) or find_result_file(channel, vid, "subtitle") or find_result_file(channel, vid, "voiceover")
+    if not res_file or not Path(res_file).is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy video thành phẩm để cắt khung hình.")
+    data_url = generate_hook_thumbnail(
+        Path(res_file),
+        hook_text[:44],
+        timestamp_seconds=float(payload.get("timestamp_seconds") or 8.0),
+        template=template,
+        sub_text=sub_text[:48],
+    )
+    try:
+        save_output_thumbnail_from_data_url(Path(res_file), data_url)
+    except Exception:
+        pass
+    return {"ok": True, "data_url": data_url}
+
+
 @app.post("/api/outputs/thumbnail")
 def api_save_output_thumbnail(payload: dict[str, Any], _: bool = Depends(require_token)):
     """Attach & save a 1280x720 Thumbnail Studio JPG directly alongside a rendered output video."""

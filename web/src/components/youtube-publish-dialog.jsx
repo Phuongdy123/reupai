@@ -16,6 +16,17 @@ export function YoutubePublishDialog({ client, item, connection, platformTabs, o
   const [tags, setTags] = useState((item.studioTags || []).join(", "));
   const [ctrTitles, setCtrTitles] = useState([]);
   const [ctrSeo, setCtrSeo] = useState(null);
+  const [thumbPreset, setThumbPreset] = useState("review");
+  const [savedThumbLayouts, setSavedThumbLayouts] = useState([]);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("reupai:thumb-layouts-v1");
+      if (raw) {
+        const list = JSON.parse(raw);
+        if (Array.isArray(list)) setSavedThumbLayouts(list);
+      }
+    } catch {}
+  }, []);
   const [instructions, setInstructions] = useState("");
   const [images, setImages] = useState([]);
   const [thumbnail, setThumbnail] = useState(item.studioThumbnail || "");
@@ -157,6 +168,92 @@ export function YoutubePublishDialog({ client, item, connection, platformTabs, o
     }
     setConfirmed(false);
   };
+  const autoFillAllAndPublish = async (autoPublishNow = false) => {
+    setBusy(autoPublishNow ? "autopublish" : "autofill");
+    setError("");
+    try {
+      const baseTitle = String(title || item.title || item.video_id || "Video ReupAI").trim();
+      const ctrRes = await client.json("/api/studio/ctr-titles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: baseTitle,
+          video_id: item.video_id,
+          channel: item.channel || "default",
+          instructions: instructions.trim(),
+        }),
+      });
+      if (!live.current) return;
+      const list = Array.isArray(ctrRes?.titles) ? ctrRes.titles.filter(Boolean) : [];
+      setCtrTitles(list);
+      setCtrSeo(ctrRes || null);
+
+      const nextTitle = (list[0] || baseTitle).slice(0, 100);
+      const hashLine = (ctrRes?.hashtags || []).join(" ");
+      const creditFooter = "\n\n🎬 Phụ đề Vietsub & thuyết minh tự động bởi ReupAI: https://www.reupai.cloud #ReupAI #VietsubAI";
+      const nextDesc = [ctrRes?.seo_description || "", hashLine].filter(Boolean).join("\n\n") + creditFooter;
+      const nextTagsArr = (ctrRes?.hashtags || []).map((h) => String(h).replace(/^#/, "")).filter(Boolean);
+
+      setTitle(nextTitle);
+      setDescription(nextDesc.slice(0, 5000));
+      if (nextTagsArr.length) setTags(nextTagsArr.join(", "));
+      if (!audience) setAudience("no");
+
+      // Generate real 1280x720 CTR Thumbnail from rendered video using selected Thumbnail Studio layout
+      let nextThumb = thumbnail;
+      try {
+        const customLay = savedThumbLayouts.find((x) => x.id === thumbPreset);
+        const tpl = customLay ? { ...customLay, enabled: true } : { enabled: true, preset: thumbPreset };
+        const thRes = await client.json("/api/outputs/auto-thumbnail", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            video_id: item.video_id,
+            channel: item.channel || "default",
+            mode: item.mode || "voiceover",
+            hook_text: nextTitle.slice(0, 40),
+            sub_text: String(ctrRes?.hook_3s || "").slice(0, 46),
+            template: tpl,
+          }),
+        });
+        if (live.current && thRes?.data_url) {
+          nextThumb = thRes.data_url;
+          setThumbnail(thRes.data_url);
+        }
+      } catch {}
+
+      if (autoPublishNow) {
+        if (!scheduleValid) {
+          setError("Chọn ngày và giờ đăng cách hiện tại ít nhất 1 phút.");
+          return;
+        }
+        setConfirmed(true);
+        sessionStorage.setItem(storageKey, requestId.current);
+        const result = await youtubeRequest(client, "uploads", {
+          method: "POST",
+          body: JSON.stringify({
+            ...identity,
+            request_id: requestId.current,
+            title: nextTitle,
+            description: nextDesc.slice(0, 5000),
+            tags: nextTagsArr,
+            thumbnail: nextThumb || null,
+            privacy: scheduleMode === "scheduled" ? "private" : privacy,
+            made_for_kids: (audience || "no") === "yes",
+            confirmed: true,
+            publish_at: publishAt ? new Date(publishAt).toISOString() : null,
+          }),
+        });
+        if (live.current) setJob(result);
+      } else {
+        setConfirmed(false);
+      }
+    } catch (requestError) {
+      if (live.current) setError(requestError?.message || "Không thể tự điền nội dung AI.");
+    } finally {
+      if (live.current) setBusy("");
+    }
+  };
   const fetchSeoTrends = async () => {
     const q = String(title || video?.title || instructions || "review phim").trim();
     if (!q) return;
@@ -255,7 +352,30 @@ export function YoutubePublishDialog({ client, item, connection, platformTabs, o
         {error && <p className="youtube-error" role="alert">{error}</p>}
         {job && <section className="youtube-upload-status" role="status"><strong>{job.state === "completed" ? "Đã tải lên YouTube" : job.state === "failed" ? "Chưa hoàn tất lượt đăng" : "Đang tải lên YouTube"}</strong><progress aria-label="Tiến độ tải lên YouTube" value={job.percent || 0} max="100" /><span>{job.percent || 0}%</span>{job.error && <p>{job.error}</p>}{job.warning && <p>{job.warning}</p>}{job.url && <a href={job.url} target="_blank" rel="noopener noreferrer">Mở video trên YouTube ↗</a>}{job.state === "completed" && <p>YouTube có thể cần thêm thời gian xử lý video. Chế độ: {job.privacy === "private" ? "Riêng tư" : job.privacy === "unlisted" ? "Không công khai" : job.privacy === "public" ? "Công khai" : "Chưa xác nhận; kiểm tra trong YouTube Studio"}.</p>}</section>}
         <fieldset disabled={locked} className="youtube-publish-fields">
-          <section className="youtube-ai-draft"><label>Yêu cầu cho AI (tùy chọn)<input value={instructions} onChange={e => setInstructions(e.target.value)} placeholder="Ví dụ: Tiêu đề ngắn, mô tả tiếng Việt, nhấn vào tập 3" maxLength={2000} /></label><small>Khi dùng AI, tiêu đề, phụ đề và ảnh đã chọn được gửi tới Gemini bằng project của bạn.</small><div className="library-actions"><button type="button" className="btn primary" onClick={generateCtrTitles}>{busy === "ctr" ? "Đang tạo 3 tiêu đề CTR…" : "🔥 Tạo 3 tiêu đề CTR cao"}</button><button type="button" className="btn secondary" onClick={suggest}><Icon name="sparkles" size={16} />{busy === "ai" ? "AI đang chuẩn bị…" : "AI gợi ý nội dung"}</button><button type="button" className="btn secondary" onClick={fetchSeoTrends}>{busy === "seo" ? "Đang soi Trend…" : "Soi Trend & Gắn Tag SEO"}</button></div>{ctrTitles.length > 0 && <div style={{ display: "flex", flexDirection: "column", gap: "5px", marginTop: "8px" }}><small style={{ color: "#fca5a5", fontWeight: 700 }}>Bấm chọn 1 trong 3 tiêu đề CTR cao để áp dụng ngay:</small>{ctrTitles.map((t, i) => <button key={i} type="button" onClick={() => applyCtrTitle(t)} style={{ textAlign: "left", padding: "6px 9px", borderRadius: "7px 2px 7px 2px", border: `1px solid ${title === t.slice(0, 100) ? "rgb(239 68 68 / 65%)" : "rgb(255 255 255 / 12%)"}`, background: title === t.slice(0, 100) ? "rgb(220 38 38 / 18%)" : "rgba(255,255,255,0.03)", color: "#f8fafc", fontSize: "12px", cursor: "pointer" }}>{i + 1}. {t}</button>)}</div>}{seoTrendNote && <small style={{ color: "#60a5fa", display: "block", marginTop: "6px" }}>{seoTrendNote}</small>}</section>
+          <section className="youtube-ai-draft">
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center", marginBottom: "8px", paddingBottom: "8px", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+              <button type="button" className="btn primary" onClick={() => autoFillAllAndPublish(false)} style={{ fontWeight: 700 }}>
+                {busy === "autofill" ? "⏳ AI đang điền toàn bộ…" : "✨ AI điền hết + Thumbnail AI"}
+              </button>
+              <button type="button" className="btn primary" onClick={() => autoFillAllAndPublish(true)} style={{ fontWeight: 800, background: "linear-gradient(135deg, #dc2626, #b91c1c)" }}>
+                {busy === "autopublish" ? "⏳ Đang AI điền & tự đăng…" : "⚡ AI điền hết & Tự đăng luôn"}
+              </button>
+              <select
+                aria-label="Bố cục Thumbnail AI"
+                value={thumbPreset}
+                onChange={(e) => setThumbPreset(e.target.value)}
+                style={{ minHeight: "32px", padding: "0 8px", borderRadius: "7px 2px 7px 2px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: "11.5px" }}
+              >
+                <option value="review">Bố cục Thumb: Review phim</option>
+                <option value="shock">Bố cục Thumb: Sốc / Drama</option>
+                <option value="top">Bố cục Thumb: Top danh sách</option>
+                <option value="mystery">Bố cục Thumb: Bí ẩn</option>
+                <option value="breaking">Bố cục Thumb: Tin nóng</option>
+                <option value="minimal">Bố cục Thumb: Tối giản</option>
+                {savedThumbLayouts.map((lay) => <option key={lay.id} value={lay.id}>★ Mẫu: {lay.name}</option>)}
+              </select>
+            </div>
+            <label>Yêu cầu cho AI (tùy chọn)<input value={instructions} onChange={e => setInstructions(e.target.value)} placeholder="Ví dụ: Tiêu đề ngắn, mô tả tiếng Việt, nhấn vào tập 3" maxLength={2000} /></label><small>Khi dùng AI, tiêu đề, phụ đề và ảnh đã chọn được gửi tới Gemini bằng project của bạn.</small><div className="library-actions"><button type="button" className="btn secondary" onClick={generateCtrTitles}>{busy === "ctr" ? "Đang tạo 3 tiêu đề CTR…" : "🔥 Tạo 3 tiêu đề CTR cao"}</button><button type="button" className="btn secondary" onClick={suggest}><Icon name="sparkles" size={16} />{busy === "ai" ? "AI đang chuẩn bị…" : "AI gợi ý nội dung"}</button><button type="button" className="btn secondary" onClick={fetchSeoTrends}>{busy === "seo" ? "Đang soi Trend…" : "Soi Trend & Gắn Tag SEO"}</button></div>{ctrTitles.length > 0 && <div style={{ display: "flex", flexDirection: "column", gap: "5px", marginTop: "8px" }}><small style={{ color: "#fca5a5", fontWeight: 700 }}>Bấm chọn 1 trong 3 tiêu đề CTR cao để áp dụng ngay:</small>{ctrTitles.map((t, i) => <button key={i} type="button" onClick={() => applyCtrTitle(t)} style={{ textAlign: "left", padding: "6px 9px", borderRadius: "7px 2px 7px 2px", border: `1px solid ${title === t.slice(0, 100) ? "rgb(239 68 68 / 65%)" : "rgb(255 255 255 / 12%)"}`, background: title === t.slice(0, 100) ? "rgb(220 38 38 / 18%)" : "rgba(255,255,255,0.03)", color: "#f8fafc", fontSize: "12px", cursor: "pointer" }}>{i + 1}. {t}</button>)}</div>}{seoTrendNote && <small style={{ color: "#60a5fa", display: "block", marginTop: "6px" }}>{seoTrendNote}</small>}</section>
           <label>Tiêu đề <small>{title.length}/100</small><input required maxLength={100} value={title} onChange={e => { setTitle(e.target.value); setConfirmed(false); }} /></label>
           <label>Mô tả và hashtag<textarea rows={6} value={description} onChange={e => { setDescription(e.target.value); setConfirmed(false); }} maxLength={5000} /></label>
           <label>Tag / từ khóa<input value={tags} onChange={e => { setTags(e.target.value); setConfirmed(false); }} placeholder="Các từ khóa, ngăn cách bằng dấu phẩy" /></label>

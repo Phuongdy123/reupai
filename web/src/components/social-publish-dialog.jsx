@@ -322,6 +322,56 @@ export function SocialPublishDialog({
     setConfirmed(false);
   };
 
+  const autoFillAndPublishSocial = async () => {
+    if (!hasSavedAuth) {
+      setError(`Hãy kết nối ${label} trước khi tự đăng.`);
+      return;
+    }
+    setBusy("autopublish");
+    setError("");
+    try {
+      const baseTitle = String(item.studioTitle || item.title || message || "Video ReupAI").trim();
+      const res = await client.json("/api/studio/ctr-titles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: baseTitle,
+          video_id: item.video_id || item.platform_video_id,
+          channel: item.channel || item.channel_key || "default",
+          instructions: instructions.trim(),
+        }),
+      });
+      if (!live.current) return;
+      const bestTitle = (res?.titles?.[0] || baseTitle).trim();
+      const hashLine = (res?.hashtags || []).join(" ");
+      const fullCaption = [bestTitle, res?.seo_description || "", hashLine]
+        .filter(Boolean)
+        .join("\n\n")
+        .slice(0, provider === "tiktok" ? 2200 : 5000);
+      setMessage(fullCaption);
+      setConfirmed(true);
+      const account_id = await signedInAccount();
+      requestId.current = requestId.current || crypto.randomUUID();
+      const pubRes = await youtubeRequest(client, `${endpoint}/publish`, {
+        method: "POST",
+        body: JSON.stringify({
+          ...videoIdentity(item),
+          account_id,
+          request_id: requestId.current,
+          message: fullCaption,
+          include_video: includeVideo,
+          confirmed: true,
+          ...(!storedInEngine && token ? { token, target_id: target?.id } : {}),
+        }),
+      });
+      if (live.current) setJob(pubRes);
+    } catch (requestError) {
+      if (live.current) setError(requestError?.message || `Không tự đăng lên ${label} được.`);
+    } finally {
+      if (live.current) setBusy("");
+    }
+  };
+
   const suggestCaption = async () => {
     setBusy("ai"); setError(""); setConfirmed(false);
     try {
@@ -611,7 +661,10 @@ export function SocialPublishDialog({
                         />
                       </label>
                       <div className="library-actions">
-                        <button type="button" className="btn primary" onClick={generateCtrTitles} disabled={busy === "ctr"}>
+                        <button type="button" className="btn primary" onClick={autoFillAndPublishSocial} disabled={working || !hasSavedAuth} style={{ fontWeight: 800 }}>
+                          {busy === "autopublish" ? "⏳ Đang AI điền & tự đăng…" : `⚡ AI điền hết & Tự đăng ${label}`}
+                        </button>
+                        <button type="button" className="btn secondary" onClick={generateCtrTitles} disabled={busy === "ctr"}>
                           {busy === "ctr" ? "Đang tạo 3 tiêu đề CTR…" : "🔥 Tạo 3 tiêu đề CTR cao"}
                         </button>
                         <button type="button" className="btn secondary" onClick={suggestCaption} disabled={busy === "ai"}>
