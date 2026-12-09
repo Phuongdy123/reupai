@@ -322,9 +322,9 @@ def _run_transcription(
         "condition_on_previous_text": False,
         "vad_filter": True,
         "vad_parameters": {
-            "threshold": 0.42,
-            "min_silence_duration_ms": 350,
-            "speech_pad_ms": 150,
+            "threshold": 0.22,
+            "min_silence_duration_ms": 500,
+            "speech_pad_ms": 250,
         },
     }
     if language:
