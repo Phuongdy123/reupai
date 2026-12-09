@@ -443,6 +443,11 @@ export function StudioPage({ mode = "youtube" }) {
   const [publishing, setPublishing] = useState(null);
   const [mediaTool, setMediaTool] = useState(null);
   const [taskPopup, setTaskPopup] = useState(null);
+  const [hotPanelOpen, setHotPanelOpen] = useState(true);
+  const [hotSource, setHotSource] = useState("cn");
+  const [hotSort, setHotSort] = useState("newest");
+  const [hotSearching, setHotSearching] = useState(false);
+  const [hotTranslatedQuery, setHotTranslatedQuery] = useState("");
   const listSectionRef = useRef(null);
   const pollRef = useRef(null);
 
@@ -779,9 +784,77 @@ export function StudioPage({ mode = "youtube" }) {
     }
   };
 
+  const searchHotInStudio = useCallback(async (rawKeyword, opts = {}) => {
+    const kw = String(rawKeyword ?? sourceUrl ?? "").trim();
+    if (!kw) {
+      setError("Hãy nhập từ khóa (vd: tổng tài, hoạt hình tiên hiệp, review phim) hoặc bấm 1 chủ đề hot bên dưới.");
+      return;
+    }
+    const targetSource = opts.source ?? hotSource;
+    const targetSort = opts.sort ?? hotSort;
+    setSourceUrl(kw);
+    setHotSearching(true);
+    setError(null);
+    setNotice(null);
+    setDouyinAuthNeeded(false);
+    try {
+      const data = await client.json("/api/discovery/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: targetSource,
+          query: kw,
+          cn_platforms: ["bilibili", "douyin", "rednote"],
+          prefer_series: isYoutube,
+          search_lang: "vi",
+          sort: targetSort,
+          limit: 24,
+        }),
+      });
+      const rawVids = Array.isArray(data?.videos) ? data.videos : [];
+      const mapped = rawVids.map((v) => ({
+        ...v,
+        video_id: v.video_id,
+        platform_video_id: v.video_id,
+        title: v.title || v.video_id,
+        url: v.url || "",
+        channel: v.channel || v.platform_label || targetSource,
+        platform: v.platform || targetSource,
+        cover_path: v.cover_path || "",
+        thumbnail: v.thumbnail || "",
+        duration: Number(v.duration || 0),
+        views: Number(v.view_count || v.views || 0),
+        play_count: Number(v.view_count || v.play_count || 0),
+        like_count: Number(v.like_count || 0),
+        upload_date: v.upload_date || "",
+        series_name: v.is_series ? (v.channel || kw) : "",
+      }));
+      setVideos(mapped);
+      setFitFilter("all");
+      setHotTranslatedQuery(data?.translated_query || "");
+      const sortLabel = { newest: "Mới nhất", likes: "Nhiều tim", hot: "Hot nhất", views: "Nhiều view", comments: "Nhiều tương tác" }[targetSort] || targetSort;
+      setNotice(`Đã tìm thấy ${mapped.length} video hot (${sortLabel}) cho “${kw}”${data?.translated_query ? ` → “${data.translated_query}”` : ""}. Bấm xử lý ngay bên dưới!`);
+      scrollToVideoList();
+    } catch (err) {
+      setError(cleanStudioError(err?.message || "Không tìm được nguồn video hot."));
+    } finally {
+      setHotSearching(false);
+    }
+  }, [client, hotSort, hotSource, isYoutube, scrollToVideoList, sourceUrl]);
+
   const handleScanUrl = async (event) => {
     event?.preventDefault();
-    await scanCurrentUrl(sourceUrl, true);
+    const raw = String(sourceUrl || "").trim();
+    if (!raw) {
+      setError("Hãy nhập từ khóa tìm video hot hoặc dán link kênh Bilibili / Douyin.");
+      return;
+    }
+    const looksLikeUrl = /^https?:\/\//i.test(raw) || /(bilibili\.com|douyin\.com|v\.douyin|youtube\.com|youtu\.be|tiktok\.com|xiaohongshu\.com|xhslink\.com)/i.test(raw);
+    if (looksLikeUrl) {
+      await scanCurrentUrl(raw, true);
+    } else {
+      await searchHotInStudio(raw);
+    }
   };
 
   const openDouyinNewTab = () => {
@@ -1103,10 +1176,10 @@ export function StudioPage({ mode = "youtube" }) {
             {sources.map((src) => <option key={src.id} value={src.id}>{src.name} ({src.platform})</option>)}
           </select>
           <input
-            aria-label="Link kênh nguồn"
+            aria-label="Tìm video hot theo từ khóa hoặc dán link kênh nguồn"
             value={sourceUrl}
             onChange={(e) => setSourceUrl(e.target.value)}
-            placeholder="Hoặc dán link kênh Bilibili / Douyin để quét chọn lọc..."
+            placeholder="Nhập từ khóa tìm video hot (vd: tổng tài, tiên hiệp) hoặc dán link Bilibili / Douyin..."
           />
           {isDouyinLink(sourceUrl) && (
             <button type="button" className="btn secondary" onClick={openDouyinNewTab} title="Mở Douyin trong tab mới của trình duyệt hiện tại để đăng nhập">
@@ -1114,14 +1187,140 @@ export function StudioPage({ mode = "youtube" }) {
               Tab Douyin
             </button>
           )}
-          <button type="submit" className="btn primary" disabled={scanning}>
+          <button type="submit" className="btn primary" disabled={scanning || hotSearching}>
             <Icon name="search" size={15} />
-            {scanning ? "Đang quét…" : "Quét & lọc nguồn"}
+            {scanning || hotSearching ? "Đang tìm…" : "Tìm hot / Quét nguồn"}
           </button>
-          <Link href="/discover" className="btn secondary" title="Tìm kiếm video Bilibili, Douyin, RedNote, YouTube theo từ khóa">
-            Khám phá nguồn ↗
-          </Link>
+          <button
+            type="button"
+            className={`btn ${hotPanelOpen ? "primary" : "secondary"}`}
+            aria-expanded={hotPanelOpen}
+            onClick={() => setHotPanelOpen((v) => !v)}
+            title="Mở bộ lọc tìm kiếm video hot ngay trong Studio"
+          >
+            🔥 Tìm nguồn hot {hotPanelOpen ? "▴" : "▾"}
+          </button>
         </form>
+
+        {hotPanelOpen && (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "8px",
+              padding: "10px 12px",
+              borderRadius: "10px 3px 10px 3px",
+              border: "1px solid rgb(239 68 68 / 32%)",
+              background: "rgba(220, 38, 38, 0.06)",
+              fontSize: "12px",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+              <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                <span className="muted" style={{ fontSize: "11.5px", fontWeight: 700 }}>Chủ đề hot:</span>
+                {(isYoutube
+                  ? ["tổng tài", "hoạt hình tiên hiệp", "xuyên không", "truyện tranh động", "review phim", "chiến thần", "báo thù"]
+                  : ["tổng tài", "hài hước", "xuyên không", "review nhanh", "mẹo hay", "báo thù", "hoạt hình"]
+                ).map((topic) => (
+                  <button
+                    key={topic}
+                    type="button"
+                    disabled={hotSearching}
+                    onClick={() => void searchHotInStudio(topic)}
+                    style={{
+                      padding: "4px 10px",
+                      borderRadius: "6px 2px 6px 2px",
+                      border: `1px solid ${sourceUrl.trim() === topic ? "rgb(239 68 68 / 65%)" : "rgb(255 255 255 / 14%)"}`,
+                      background: sourceUrl.trim() === topic ? "rgb(220 38 38 / 22%)" : "rgba(15, 15, 20, 0.65)",
+                      color: sourceUrl.trim() === topic ? "#fecaca" : "#e2e8f0",
+                      fontSize: "11.5px",
+                      fontWeight: sourceUrl.trim() === topic ? 700 : 500,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {topic}
+                  </button>
+                ))}
+              </div>
+              <Link href="/discover" style={{ fontSize: "11.5px", color: "#fca5a5", textDecoration: "none", fontWeight: 600 }}>
+                Mở toàn trang Khám phá ↗
+              </Link>
+            </div>
+            <div style={{ display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap" }}>
+              <div style={{ display: "flex", gap: "5px", alignItems: "center", flexWrap: "wrap" }}>
+                <span className="muted" style={{ fontSize: "11.5px" }}>Nguồn:</span>
+                {[
+                  ["cn", "Kho TQ (Bili · Douyin · RedNote)"],
+                  ["cn_series", "Bộ Series"],
+                  ["youtube", "YouTube & CC"],
+                  ["all_platforms", "Tất cả"],
+                ].map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    aria-pressed={hotSource === k}
+                    onClick={() => {
+                      setHotSource(k);
+                      if (sourceUrl.trim() && !/^https?:\/\//i.test(sourceUrl.trim())) {
+                        void searchHotInStudio(sourceUrl, { source: k });
+                      }
+                    }}
+                    style={{
+                      padding: "3px 9px",
+                      borderRadius: "6px 2px 6px 2px",
+                      border: `1px solid ${hotSource === k ? "rgb(239 68 68 / 60%)" : "rgb(255 255 255 / 12%)"}`,
+                      background: hotSource === k ? "rgb(220 38 38 / 18%)" : "rgba(255,255,255,0.03)",
+                      color: hotSource === k ? "#fecaca" : "#cbd5e1",
+                      fontSize: "11px",
+                      fontWeight: hotSource === k ? 700 : 500,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: "flex", gap: "5px", alignItems: "center", flexWrap: "wrap" }}>
+                <span className="muted" style={{ fontSize: "11.5px" }}>Bộ lọc:</span>
+                {[
+                  ["newest", "Mới nhất"],
+                  ["likes", "Nhiều tim"],
+                  ["hot", "Hot nhất"],
+                  ["views", "Nhiều view"],
+                  ["comments", "Nhiều tương tác"],
+                ].map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    aria-pressed={hotSort === k}
+                    onClick={() => {
+                      setHotSort(k);
+                      const kw = sourceUrl.trim() && !/^https?:\/\//i.test(sourceUrl.trim()) ? sourceUrl.trim() : "tổng tài";
+                      void searchHotInStudio(kw, { sort: k });
+                    }}
+                    style={{
+                      padding: "3px 9px",
+                      borderRadius: "6px 2px 6px 2px",
+                      border: `1px solid ${hotSort === k ? "rgb(239 68 68 / 60%)" : "rgb(255 255 255 / 12%)"}`,
+                      background: hotSort === k ? "rgb(220 38 38 / 18%)" : "rgba(255,255,255,0.03)",
+                      color: hotSort === k ? "#fecaca" : "#cbd5e1",
+                      fontSize: "11px",
+                      fontWeight: hotSort === k ? 700 : 500,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              {hotTranslatedQuery && (
+                <span style={{ fontSize: "11px", color: "#fca5a5" }}>
+                  Đã dịch TQ: <strong>{hotTranslatedQuery}</strong>
+                </span>
+              )}
+            </div>
+          </div>
+        )}
 
         {(douyinAuthNeeded || isDouyinAuthError(error)) && (
           <div className="douyin-auth-bar" role="region" aria-label="Đăng nhập Douyin">
