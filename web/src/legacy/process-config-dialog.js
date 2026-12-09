@@ -485,6 +485,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     </div>
                     <div class="process-interval-head">
                         <button type="button" class="btn primary" id="processCleanVideoBtn">${uiIcon('sparkles', 16)} Làm sạch tất cả bằng AI</button>
+                        <button type="button" class="btn secondary" id="processCleanVideoDownloadBtn" hidden>${uiIcon('download', 15)} Tải video sạch (Không sub/dịch)</button>
                         <button type="button" class="btn secondary" id="processCleanVideoRestoreBtn" hidden>Khôi phục video gốc</button>
                     </div>
                     <div class="process-ai-clean-progress" id="processCleanVideoProgress" hidden><span id="processCleanVideoProgressFill"></span></div>

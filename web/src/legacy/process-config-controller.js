@@ -1203,6 +1203,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     // Lọc video nhiều sub / vùng mờ: AI làm sạch toàn bộ rồi mới xử lý như bình thường.
     const cleanBtn = dialog.querySelector('#processCleanVideoBtn');
     const cleanRestoreBtn = dialog.querySelector('#processCleanVideoRestoreBtn');
+    const cleanDownloadBtn = dialog.querySelector('#processCleanVideoDownloadBtn');
     const cleanStatus = dialog.querySelector('#processCleanVideoStatus');
     const cleanProgress = dialog.querySelector('#processCleanVideoProgress');
     const cleanFill = dialog.querySelector('#processCleanVideoProgressFill');
@@ -1227,7 +1228,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             if (cleanFill) cleanFill.style.width = `${pct}%`;
             if (cleanStatus) cleanStatus.textContent = state?.message || (status === 'completed' ? 'Video đã được làm sạch bằng AI.' : cleanStatus.textContent);
             cleanBtn.disabled = status === 'processing';
-            if (cleanRestoreBtn) cleanRestoreBtn.hidden = !(state?.cleaned || state?.has_raw_backup && state?.status === 'completed');
+            const isCleanedDone = Boolean(state?.cleaned || (state?.has_raw_backup && state?.status === 'completed'));
+            if (cleanRestoreBtn) cleanRestoreBtn.hidden = !isCleanedDone;
+            if (cleanDownloadBtn) cleanDownloadBtn.hidden = !isCleanedDone;
         };
         const pollClean = async () => {
             for (let i = 0; i < 1800 && isCurrent(); i += 1) {
@@ -1303,6 +1306,25 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 if (isCurrent()) cleanBtn.disabled = false;
             }
         };
+        if (cleanDownloadBtn) {
+            cleanDownloadBtn.onclick = async () => {
+                const dlPath = `/api/preview/source/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(cleanChannel())}`;
+                const fname = `${video.video_id}_clean_ai.mp4`;
+                if (window.reupEngineClient?.downloadFile) {
+                    cleanDownloadBtn.disabled = true;
+                    try {
+                        await window.reupEngineClient.downloadFile(dlPath, fname);
+                        if (cleanStatus) cleanStatus.textContent = `Đã gửi video sạch (${fname}) tới trình duyệt để tải về (không chèn sub/dịch).`;
+                    } catch (err) {
+                        window.alert?.(err?.message || 'Không thể tải video sạch.');
+                    } finally {
+                        if (isCurrent()) cleanDownloadBtn.disabled = false;
+                    }
+                } else {
+                    window.open(dlPath, '_blank', 'noopener');
+                }
+            };
+        }
         if (cleanRestoreBtn) {
             cleanRestoreBtn.onclick = async () => {
                 cleanRestoreBtn.disabled = true;
@@ -1316,6 +1338,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                     if (noSub) noSub.checked = false;
                     if (cleanStatus) cleanStatus.textContent = 'Đã khôi phục video gốc chưa làm sạch.';
                     cleanRestoreBtn.hidden = true;
+                    if (cleanDownloadBtn) cleanDownloadBtn.hidden = true;
                     outputSummary.refresh?.();
                 } catch (error) {
                     window.alert?.(error?.message || 'Không khôi phục được video gốc.');
@@ -1331,7 +1354,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                     if (state.status === 'processing') { showCleanState(state); void pollClean(); }
                     else if (state.cleaned) {
                         if (cleanRestoreBtn) cleanRestoreBtn.hidden = false;
-                        if (cleanStatus) cleanStatus.textContent = state.message || 'Video này đã được AI làm sạch trước đó.';
+                        if (cleanDownloadBtn) cleanDownloadBtn.hidden = false;
+                        if (cleanStatus) cleanStatus.textContent = state.message || 'Video này đã được AI làm sạch trước đó. Bạn có thể tải video sạch ngay.';
                     }
                 })
                 .catch(() => {});
