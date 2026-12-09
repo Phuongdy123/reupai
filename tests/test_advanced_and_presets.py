@@ -328,6 +328,31 @@ class AdvancedAndPresetsTests(unittest.TestCase):
         self.assertIn("TIÊU ĐỀ / NGỮ CẢNH VIDEO", prompt)
         self.assertIn("SỬA LỖI NGHE NHẦM ĐỒNG ÂM", prompt)
 
+    def test_transcriber_preserves_silent_intro_instead_of_pulling_first_cue_to_zero(self):
+        from services.transcriber import _tighten_segment_timestamps
+
+        # Case 1: Whisper stretched 5-char line from 0.08s -> 11.75s across silent intro
+        s1, e1 = _tighten_segment_timestamps(0.08, 11.75, "豆角的味道", words=None, prev_end=0.0)
+        self.assertGreaterEqual(s1, 8.0)
+        self.assertAlmostEqual(e1, 11.75, places=2)
+
+        # Case 2: Word-level timestamps show actual speech starts at 9.8s
+        class _Word:
+            def __init__(self, start, end, word):
+                self.start = start
+                self.end = end
+                self.word = word
+
+        s2, e2 = _tighten_segment_timestamps(
+            0.08,
+            11.75,
+            "臭脚的味道",
+            words=[_Word(9.8, 10.6, "臭脚"), _Word(10.6, 11.5, "的味道")],
+            prev_end=0.0,
+        )
+        self.assertGreaterEqual(s2, 9.5)
+        self.assertLessEqual(e2, 11.75)
+
 
 if __name__ == "__main__":
     unittest.main()

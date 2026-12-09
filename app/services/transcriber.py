@@ -267,6 +267,41 @@ def _is_cuda_runtime_error(error: Exception) -> bool:
     ))
 
 
+def _estimate_max_speech_duration(text: str) -> float:
+    """Estimate a generous upper bound for how long a subtitle line is actually spoken."""
+    clean = " ".join(str(text or "").strip().split())
+    if not clean:
+        return 1.5
+    cjk_chars = sum(1 for ch in clean if "\u4e00" <= ch <= "\u9fff" or "\u3040" <= ch <= "\u30ff" or "\uac00" <= ch <= "\ud7af")
+    if cjk_chars >= max(2, len(clean) // 3):
+        return max(2.2, min(12.0, cjk_chars * 0.38 + 1.4))
+    words = len(clean.split())
+    return max(2.2, min(14.0, words * 0.65 + 1.5))
+
+
+def _tighten_segment_timestamps(segment_start: float, segment_end: float, text: str, words=None, prev_end: float = 0.0) -> tuple[float, float]:
+    """Keep silent intro/pauses empty instead of stretching a later line back to 00:00."""
+    start = max(prev_end, float(segment_start))
+    end = max(start, float(segment_end))
+
+    # 1. Prefer exact Whisper word-level timestamps when available
+    if words:
+        valid_starts = [float(w.start) for w in words if getattr(w, "start", None) is not None and str(getattr(w, "word", "")).strip()]
+        valid_ends = [float(w.end) for w in words if getattr(w, "end", None) is not None and str(getattr(w, "word", "")).strip()]
+        if valid_starts and valid_ends:
+            w_start = max(prev_end, valid_starts[0] - 0.08)
+            w_end = max(w_start + 0.15, min(end, valid_ends[-1] + 0.08))
+            start, end = w_start, w_end
+
+    # 2. Safety clamp: if a short sentence still spans way too much leading silence (e.g. 00:00 -> 00:11 for 5 chars),
+    # shift start closer to where speech ends so silent intro (00:00 -> 00:05+) stays completely empty.
+    max_natural = _estimate_max_speech_duration(text)
+    if (end - start) > (max_natural + 2.5):
+        start = max(prev_end, end - max_natural)
+
+    return round(start, 3), round(max(start + 0.1, end), 3)
+
+
 def _run_transcription(
     model,
     audio,
@@ -283,12 +318,13 @@ def _run_transcription(
         "best_of": 1,
         "temperature": 0.0,
         "without_timestamps": False,
+        "word_timestamps": True,
         "condition_on_previous_text": False,
         "vad_filter": True,
         "vad_parameters": {
-            "threshold": 0.28,
-            "min_silence_duration_ms": 280,
-            "speech_pad_ms": 250,
+            "threshold": 0.42,
+            "min_silence_duration_ms": 350,
+            "speech_pad_ms": 150,
         },
     }
     if language:
@@ -296,17 +332,37 @@ def _run_transcription(
     try:
         segments, info = model.transcribe(audio, **options)
     except Exception as error:
-        if "vad" in str(error).lower() or "onnx" in str(error).lower():
+        err_low = str(error).lower()
+        if "word_timestamps" in err_low:
+            options.pop("word_timestamps", None)
+            segments, info = model.transcribe(audio, **options)
+        elif "vad" in err_low or "onnx" in err_low:
             options.pop("vad_filter", None)
             options.pop("vad_parameters", None)
             segments, info = model.transcribe(audio, **options)
         else:
             raise
     decoded = []
+    prev_end = 0.0
     for segment in segments:
+        txt = str(getattr(segment, "text", "") or "").strip()
+        if txt:
+            tight_start, tight_end = _tighten_segment_timestamps(
+                float(segment.start),
+                float(segment.end),
+                txt,
+                words=getattr(segment, "words", None),
+                prev_end=prev_end,
+            )
+            try:
+                segment.start = tight_start
+                segment.end = tight_end
+            except Exception:
+                pass
+            prev_end = tight_end
         decoded.append(segment)
-        if on_segment:
-            on_segment({"start": float(segment.start), "end": float(segment.end), "text": str(segment.text).strip()})
+        if on_segment and txt:
+            on_segment({"start": float(segment.start), "end": float(segment.end), "text": txt})
         if on_progress and progress_total and progress_total > 0:
             on_progress(min(progress_offset + float(segment.end), progress_total), progress_total)
     return decoded, info
