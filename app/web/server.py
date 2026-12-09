@@ -1461,12 +1461,19 @@ def enrich_video(
         is not None
     )
 
+    jdir_status = job_dir_for(channel, video_id)
+    srt_result_exists = any(file_ok(jdir_status / name) for name in ("final_sub.srt", "final_sub.txt", "vietnamese.srt"))
+
     result[
         "has_subtitle_result"
     ] = (
         subtitle_file
         is not None
     )
+
+    result[
+        "has_srt_result"
+    ] = srt_result_exists
 
     result[
         "has_voice_result"

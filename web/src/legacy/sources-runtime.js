@@ -2193,6 +2193,7 @@ function renderCardResultRow(card, video) {
     );
     const hasSub = Boolean(video.has_subtitle_result);
     const hasVoice = Boolean(video.has_voice_result);
+    const hasSrt = Boolean(video.has_srt_result);
 
     group.innerHTML = '';
 
@@ -2237,7 +2238,33 @@ function renderCardResultRow(card, video) {
         group.appendChild(publishBtn);
     }
 
-    row.hidden = !(hasSub || hasVoice || (dynamic && dynamic.childElementCount > 0));
+    if (hasSrt) {
+        const srtBtn = document.createElement('button');
+        srtBtn.type = 'button';
+        srtBtn.className = 'result-chip result-download-btn result-srt-btn';
+        srtBtn.title = 'Tải file phụ đề SRT (Text) song ngữ Trung + Việt';
+        srtBtn.innerHTML = `${uiIcon('download', 13)}<span>Tải SRT (Text)</span>`;
+        srtBtn.onclick = async () => {
+            const dlMode = hasVoice ? 'voiceover' : 'subtitle';
+            const dlPath = `/api/result/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(channel)}&mode=${encodeURIComponent(dlMode)}&output_format=txt`;
+            const fname = `${video.video_id}_srt.txt`;
+            if (window.reupEngineClient?.downloadFile) {
+                srtBtn.disabled = true;
+                try {
+                    await window.reupEngineClient.downloadFile(dlPath, fname);
+                } catch (err) {
+                    alert(err?.message || 'Không thể tải tệp SRT (Text).');
+                } finally {
+                    srtBtn.disabled = false;
+                }
+            } else {
+                window.open(dlPath, '_blank', 'noopener');
+            }
+        };
+        group.appendChild(srtBtn);
+    }
+
+    row.hidden = !(hasSub || hasVoice || hasSrt || (dynamic && dynamic.childElementCount > 0));
 }
 
 
@@ -3256,31 +3283,10 @@ async function pollProcess(
                     true;
             }
 
-            const srtOnly = data.output_format === 'srt';
-            dynamicResults.innerHTML = srtOnly ? `
-                <button type="button" class="secondary download-finished download-srt-btn">${uiIcon('download', 15)} Tải SRT (Text)</button>
-            ` : '';
-            if (srtOnly) {
-                const btn = dynamicResults.querySelector('.download-srt-btn');
-                if (btn) {
-                    btn.addEventListener('click', async () => {
-                        const dlPath = `/api/result/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(channel)}&mode=${encodeURIComponent(mode)}&output_format=txt`;
-                        const fname = `${video.video_id}_srt.txt`;
-                        if (window.reupEngineClient?.downloadFile) {
-                            btn.disabled = true;
-                            try {
-                                await window.reupEngineClient.downloadFile(dlPath, fname);
-                            } catch (err) {
-                                alert(err?.message || 'Không thể tải tệp SRT (Text).');
-                            } finally {
-                                btn.disabled = false;
-                            }
-                        } else {
-                            window.open(dlPath, '_blank', 'noopener');
-                        }
-                    });
-                }
+            if (data.output_format === 'srt') {
+                video.has_srt_result = true;
             }
+            if (dynamicResults) dynamicResults.innerHTML = '';
 
             renderCardResultRow(card, video);
 
@@ -6987,6 +6993,7 @@ async function loadDownloadedLibrarySources() {
                 downloaded: true,
                 has_subtitle_result: Boolean(item.has_subtitle_result || prev.has_subtitle_result || modes?.has('subtitle')),
                 has_voice_result: Boolean(item.has_voice_result || prev.has_voice_result || modes?.has('voiceover')),
+                has_srt_result: Boolean(item.has_srt_result || prev.has_srt_result || modes?.has('srt')),
             });
         }
 
