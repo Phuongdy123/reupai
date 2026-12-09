@@ -2923,6 +2923,33 @@ def studio_auto_pipeline_list(_: bool = Depends(require_token)):
     return {"ok": True, "runs": list_auto_pipeline_runs()}
 
 
+@app.post("/api/studio/ctr-titles")
+def studio_generate_ctr_titles(payload: dict[str, Any], _: bool = Depends(require_token)):
+    """Generate 3 high-CTR Vietnamese titles + SEO description + hashtags for any video publish dialog."""
+    from services.ai_recap_studio import generate_recap_script
+
+    title = str(payload.get("title") or "").strip() or "Video ReupAI"
+    source_text = str(payload.get("source_text") or payload.get("instructions") or title).strip()
+    style = str(payload.get("style") or "dramatic").strip()
+    res = generate_recap_script(
+        title=title,
+        source_text=source_text,
+        style=style,
+        target_minutes=2,
+        language="vi",
+    )
+    titles = [str(t).strip() for t in (res.get("titles") or []) if str(t).strip()][:3]
+    if not titles:
+        titles = [title[:100]]
+    return {
+        "ok": True,
+        "titles": titles,
+        "hook_3s": str(res.get("hook_3s") or ""),
+        "seo_description": str(res.get("seo_description") or ""),
+        "hashtags": [str(h) for h in (res.get("hashtags") or []) if str(h).strip()],
+    }
+
+
 @app.post("/api/studio/shorts-theme/ai-generate")
 def studio_shorts_theme_ai_generate(payload: dict[str, Any], _: bool = Depends(require_token)):
     """Generate a reusable 9:16 Shorts Theme (colors, title, caption, stylized top/bottom artwork)."""

@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useEngine } from "./engine-provider";
+import { useYoutubeConnection } from "./youtube-connection";
 import { VideoCover } from "./library-ui";
+import { YoutubePublishDialog } from "./youtube-publish-dialog";
+import { SocialPublishDialog } from "./social-publish-dialog";
 
 const STYLE_OPTIONS = [
   ["dramatic", "Kịch tính · Gay cấn"],
@@ -87,7 +90,10 @@ function RecapVideoCover({ client, video, selected = false }) {
 export function RecapStudioPage() {
   const router = useRouter();
   const { status, client } = useEngine();
+  const { connection: ytConnection } = useYoutubeConnection();
   const connected = status === "connected";
+  const [publishPlatform, setPublishPlatform] = useState("youtube");
+  const [publishDialogItem, setPublishDialogItem] = useState(null);
 
   const [activeTab, setActiveTab] = useState("recap");
   const [libraryVideos, setLibraryVideos] = useState([]);
@@ -538,16 +544,78 @@ export function RecapStudioPage() {
 
                 {recap.titles?.length > 0 && (
                   <div>
-                    <strong style={{ fontSize: "12px", display: "block", marginBottom: "6px" }}>3 Tiêu đề CTR cao</strong>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
-                      {recap.titles.map((t, i) => (
-                        <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: "8px", padding: "6px 9px", borderRadius: "7px 2px 7px 2px", background: "rgb(255 255 255 / 3%)", fontSize: "12px" }}>
-                          <span>{i + 1}. {t}</span>
-                          <button type="button" className="btn" style={{ padding: "2px 7px", fontSize: "10.5px" }} onClick={() => copyText(`t${i}`, t)}>
-                            {copied === `t${i}` ? "✓" : "Copy"}
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "6px" }}>
+                      <strong style={{ fontSize: "12px" }}>3 Tiêu đề CTR cao · Áp dụng đăng ngay hoặc hẹn giờ</strong>
+                      <div style={{ display: "flex", gap: "4px", alignItems: "center" }}>
+                        {[["youtube", "YouTube"], ["facebook", "Facebook"], ["tiktok", "TikTok"]].map(([pk, plbl]) => (
+                          <button
+                            key={pk}
+                            type="button"
+                            onClick={() => setPublishPlatform(pk)}
+                            style={{
+                              padding: "2px 8px",
+                              borderRadius: "6px 2px 6px 2px",
+                              border: `1px solid ${publishPlatform === pk ? "rgb(239 68 68 / 65%)" : "rgb(255 255 255 / 12%)"}`,
+                              background: publishPlatform === pk ? "rgb(220 38 38 / 20%)" : "rgba(255,255,255,0.03)",
+                              color: publishPlatform === pk ? "#fecaca" : "#94a3b8",
+                              fontSize: "10.5px",
+                              fontWeight: publishPlatform === pk ? 700 : 500,
+                              cursor: "pointer",
+                            }}
+                          >
+                            {plbl}
                           </button>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                      {recap.titles.map((t, i) => {
+                        const openWithCtr = (scheduleMode) => {
+                          const picked = libraryVideos.find((v) => `${v.channel}:${v.video_id}` === selectedVideoKey);
+                          if (!picked) {
+                            setError("Hãy chọn 1 video ở danh sách bên trái trước khi áp dụng tiêu đề đăng.");
+                            return;
+                          }
+                          if (publishPlatform === "youtube" && !ytConnection?.channel?.id) {
+                            setError("Chưa kết nối kênh YouTube — hãy kết nối ở mục Cài đặt hoặc chọn Facebook / TikTok.");
+                            return;
+                          }
+                          setError("");
+                          const hashLine = (recap.hashtags || []).join(" ");
+                          const seoDesc = [recap.seo_description || "", hashLine].filter(Boolean).join("\n\n");
+                          setPublishDialogItem({
+                            platform: publishPlatform,
+                            item: {
+                              video_id: picked.video_id,
+                              channel: picked.channel || "default",
+                              mode: picked.mode || "voiceover",
+                              title: picked.title || picked.video_id,
+                              studioTitle: t,
+                              studioDescription: seoDesc,
+                              studioTags: (recap.hashtags || []).map((h) => String(h).replace(/^#/, "")),
+                              initialScheduleMode: scheduleMode,
+                            },
+                          });
+                        };
+                        return (
+                          <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", padding: "7px 9px", borderRadius: "7px 2px 7px 2px", background: "rgb(255 255 255 / 3%)", border: "1px solid rgb(255 255 255 / 7%)", fontSize: "12px", flexWrap: "wrap" }}>
+                            <span style={{ flex: "1 1 200px" }}>{i + 1}. {t}</span>
+                            <div style={{ display: "flex", gap: "5px", flexShrink: 0 }}>
+                              <button type="button" className="btn primary" style={{ padding: "3px 8px", fontSize: "10.5px", minHeight: "26px" }} onClick={() => openWithCtr("now")}>
+                                🚀 Đăng ngay
+                              </button>
+                              {publishPlatform === "youtube" && (
+                                <button type="button" className="btn secondary" style={{ padding: "3px 8px", fontSize: "10.5px", minHeight: "26px" }} onClick={() => openWithCtr("scheduled")}>
+                                  🕒 Hẹn giờ
+                                </button>
+                              )}
+                              <button type="button" className="btn" style={{ padding: "3px 7px", fontSize: "10.5px", minHeight: "26px" }} onClick={() => copyText(`t${i}`, t)}>
+                                {copied === `t${i}` ? "✓" : "Copy"}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -655,6 +723,23 @@ export function RecapStudioPage() {
             </div>
           )}
         </section>
+      )}
+
+      {publishDialogItem && client && publishDialogItem.platform === "youtube" && ytConnection?.channel?.id && (
+        <YoutubePublishDialog
+          client={client}
+          item={publishDialogItem.item}
+          connection={ytConnection}
+          onClose={() => setPublishDialogItem(null)}
+        />
+      )}
+      {publishDialogItem && client && (publishDialogItem.platform === "facebook" || publishDialogItem.platform === "tiktok") && (
+        <SocialPublishDialog
+          client={client}
+          item={publishDialogItem.item}
+          initialProvider={publishDialogItem.platform}
+          onClose={() => setPublishDialogItem(null)}
+        />
       )}
     </div>
   );

@@ -36,7 +36,11 @@ export function SocialPublishDialog({
   const [token, setToken] = useState("");
   const [target, setTarget] = useState(null);
   const [fbPages, setFbPages] = useState([]);
-  const [message, setMessage] = useState(item.title || "");
+  const [message, setMessage] = useState(
+    [item.studioTitle || item.title || "", item.studioDescription || ""].filter(Boolean).join("\n\n").slice(0, 5000),
+  );
+  const [ctrTitles, setCtrTitles] = useState([]);
+  const [ctrSeo, setCtrSeo] = useState(null);
   const [instructions, setInstructions] = useState("");
   const [includeVideo, setIncludeVideo] = useState(true);
   const [confirmed, setConfirmed] = useState(false);
@@ -283,6 +287,39 @@ export function SocialPublishDialog({
       }
     } catch (failure) { if (live.current) setError(failure.message); }
     finally { if (live.current) setBusy(""); }
+  };
+
+  const generateCtrTitles = async () => {
+    const baseTitle = String(item.studioTitle || item.title || message || "").trim();
+    if (!baseTitle) return;
+    setBusy("ctr"); setError(""); setConfirmed(false);
+    try {
+      const res = await client.json("/api/studio/ctr-titles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: baseTitle,
+          video_id: item.video_id || item.platform_video_id,
+          channel: item.channel || item.channel_key || "default",
+          instructions: instructions.trim(),
+        }),
+      });
+      if (!live.current) return;
+      const list = Array.isArray(res?.titles) ? res.titles.filter(Boolean) : [];
+      setCtrTitles(list);
+      setCtrSeo(res || null);
+    } catch (requestError) {
+      if (live.current) setError(requestError?.message || "Chưa tạo được 3 tiêu đề CTR cao.");
+    } finally {
+      if (live.current) setBusy("");
+    }
+  };
+
+  const applyCtrToCaption = (chosenTitle) => {
+    const hashLine = (ctrSeo?.hashtags || []).join(" ");
+    const full = [chosenTitle, ctrSeo?.seo_description || "", hashLine].filter(Boolean).join("\n\n");
+    setMessage(full.slice(0, provider === "tiktok" ? 2200 : 5000));
+    setConfirmed(false);
   };
 
   const suggestCaption = async () => {
@@ -574,6 +611,9 @@ export function SocialPublishDialog({
                         />
                       </label>
                       <div className="library-actions">
+                        <button type="button" className="btn primary" onClick={generateCtrTitles} disabled={busy === "ctr"}>
+                          {busy === "ctr" ? "Đang tạo 3 tiêu đề CTR…" : "🔥 Tạo 3 tiêu đề CTR cao"}
+                        </button>
                         <button type="button" className="btn secondary" onClick={suggestCaption} disabled={busy === "ai"}>
                           <Icon name="sparkles" size={16} />
                           {busy === "ai" ? "AI đang soạn…" : `AI gợi ý nội dung ${label}`}
@@ -584,6 +624,21 @@ export function SocialPublishDialog({
                           </button>
                         )}
                       </div>
+                      {ctrTitles.length > 0 && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: "5px", marginTop: "8px" }}>
+                          <small style={{ color: "#fca5a5", fontWeight: 700 }}>Bấm chọn 1 tiêu đề CTR cao để áp dụng vào bài đăng:</small>
+                          {ctrTitles.map((t, i) => (
+                            <button
+                              key={i}
+                              type="button"
+                              onClick={() => applyCtrToCaption(t)}
+                              style={{ textAlign: "left", padding: "6px 9px", borderRadius: "7px 2px 7px 2px", border: "1px solid rgb(255 255 255 / 12%)", background: "rgba(255,255,255,0.03)", color: "#f8fafc", fontSize: "12px", cursor: "pointer" }}
+                            >
+                              {i + 1}. {t}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </section>
 
                     {provider === "facebook" ? (
