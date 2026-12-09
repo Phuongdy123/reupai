@@ -380,7 +380,7 @@ class AdvancedAndPresetsTests(unittest.TestCase):
             txt_content = txt_out.read_text(encoding="utf-8-sig")
             self.assertIn("你好世界", txt_content)
             self.assertIn("Xin chào thế giới", txt_content)
-            self.assertNotIn("-->", txt_content)
+            self.assertIn("-->", txt_content)
 
         # Verify api_result upgrades monolingual/missing final_sub.srt to bilingual when chinese.srt exists
         import web.server as srv

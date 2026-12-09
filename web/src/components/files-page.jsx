@@ -43,7 +43,16 @@ export function FilesPage({ kind }) {
     const value = normalized(item);
     if (!value.file_path) { setError("Không tìm thấy đường dẫn file video. Làm mới thư viện rồi thử lại."); return; }
     setBusy(`${item.video_id}-${item.mode || "source"}`); setError(null);
-    try { await client.downloadFile(value.file_path, `${item.video_id}-${item.mode || "source"}.${isSubtitleFile(item) ? "srt" : "mp4"}`); setNotice("Đã gửi file tới trình duyệt để tải về."); }
+    try {
+      if (isSubtitleFile(item)) {
+        const apiPath = `/api/result/${encodeURIComponent(item.video_id)}?channel=${encodeURIComponent(item.channel || "default")}&mode=${encodeURIComponent(item.mode === "srt" ? "subtitle" : (item.mode || "subtitle"))}&output_format=txt`;
+        await client.downloadFile(apiPath, `${item.video_id}_srt.txt`);
+        setNotice("Đã gửi file SRT (Text) song ngữ tới trình duyệt.");
+      } else {
+        await client.downloadFile(value.file_path, `${item.video_id}-${item.mode || "source"}.mp4`);
+        setNotice("Đã gửi file tới trình duyệt để tải về.");
+      }
+    }
     catch (requestError) { setError(requestError.message || "Không thể tải file local."); }
     finally { setBusy(null); }
   };
@@ -51,22 +60,13 @@ export function FilesPage({ kind }) {
     if (!item.srt_file_path) { setError("Chưa có tệp phụ đề SRT cho video này."); return; }
     const key = `${item.video_id}-${item.mode || "source"}-srt`;
     setBusy(key); setError(null);
-    try { await client.downloadFile(item.srt_file_path, `${item.video_id}.srt`); setNotice("Đã gửi tệp phụ đề SRT tới trình duyệt."); }
-    catch (requestError) { setError(requestError.message || "Không thể tải tệp SRT local."); }
-    finally { setBusy(null); }
-  };
-  const downloadTxt = async (item) => {
-    const key = `${item.video_id}-${item.mode || "source"}-txt`;
-    setBusy(key); setError(null);
     try {
       const apiPath = `/api/result/${encodeURIComponent(item.video_id)}?channel=${encodeURIComponent(item.channel || "default")}&mode=${encodeURIComponent(item.mode === "srt" ? "subtitle" : (item.mode || "voiceover"))}&output_format=txt`;
-      await client.downloadFile(apiPath, `${item.video_id}-text.txt`);
-      setNotice("Đã gửi file Text (.txt) tới trình duyệt để mở bằng Notepad.");
-    } catch (requestError) {
-      setError(requestError.message || "Không thể tải file Text (.txt).");
-    } finally {
-      setBusy(null);
+      await client.downloadFile(apiPath, `${item.video_id}_srt.txt`);
+      setNotice("Đã gửi file SRT (Text) song ngữ tới trình duyệt.");
     }
+    catch (requestError) { setError(requestError.message || "Không thể tải tệp SRT (Text)."); }
+    finally { setBusy(null); }
   };
   const openPreview = (item) => { const value = normalized(item); if (!value.file_path) setError("Không tìm thấy file local để xem trước."); else setPreview(value); };
   if (status !== "connected") return <EngineGate status={status} connect={connect} check={check} title={title} />;
@@ -77,7 +77,7 @@ export function FilesPage({ kind }) {
       {loading && <Loading label="Đang đọc thư viện trên máy" />}
       {!loading && !items.length && <div className="empty-state">{isOutputs ? <>Chưa tìm thấy thành phẩm. Chạy Vietsub hoặc Voice từ <Link className="text-link" href="/sources">Nguồn video</Link> để tạo video hoàn tất.</> : <>Chưa có video tải về. Vào <Link className="text-link" href="/sources">Nguồn video</Link> để tải video đầu tiên.</>}</div>}
       {!loading && items.length > 0 && !filtered.length && <div className="empty-state">Không có video phù hợp bộ lọc. <button className="text-link" onClick={() => { setQuery(""); setMode(""); }}>Xóa bộ lọc</button></div>}
-      {!loading && filtered.length > 0 && <div className={`library-grid${isOutputs ? " outputs-grid" : " downloads-grid"}`}>{filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((item) => <article className={`library-card${isOutputs ? " output-library-card" : " download-library-card"}`} key={`${item.video_id}-${item.mode || "source"}`}><VideoCover client={client} video={item} previewPath={isSubtitleFile(item) ? undefined : normalized(item).file_path}>{isOutputs ? <span className="mode-badge">{item.mode_label || (item.mode === "voiceover" ? "Vietsub + Voice" : "Vietsub")}</span> : <span className="mode-badge is-source-ready">Đã tải sẵn</span>}</VideoCover><div className="library-body"><h3>{item.title || item.video_id}</h3><div className="library-meta"><span>{item.video_id}</span>{item.size_text && <span>{item.size_text}</span>}{item.updated_at && <span>{dateText(item.updated_at)}</span>}</div><div className="library-actions">{!isSubtitleFile(item) && <button className={`btn ${isOutputs ? "primary" : "secondary"}`} onClick={() => openPreview(item)}><Icon name="play" size={16} />Xem</button>}<button className="btn secondary" disabled={busy === `${item.video_id}-${item.mode || "source"}`} onClick={() => download(item)}><Icon name="download" size={16} />{busy === `${item.video_id}-${item.mode || "source"}` ? "Đang tải…" : isSubtitleFile(item) ? "Tải SRT" : "Tải"}</button>{isOutputs && !isSubtitleFile(item) && item.srt_file_path && <button className="btn secondary" disabled={busy === `${item.video_id}-${item.mode || "source"}-srt`} onClick={() => downloadSrt(item)}><Icon name="captions" size={16} />{busy === `${item.video_id}-${item.mode || "source"}-srt` ? "Đang tải SRT…" : "Tải SRT"}</button>}{(isOutputs && (isSubtitleFile(item) || item.srt_file_path)) && <button className="btn secondary" disabled={busy === `${item.video_id}-${item.mode || "source"}-txt`} onClick={() => downloadTxt(item)}><Icon name="download" size={15} />{busy === `${item.video_id}-${item.mode || "source"}-txt` ? "Đang tải TXT…" : "Tải TXT (Text)"}</button>}{isOutputs && !isSubtitleFile(item) && <button className="btn secondary" title="Đăng lên nền tảng liên kết (YouTube · Facebook · TikTok)" onClick={() => setPublishTarget({ item })}><ThreePlatformIcons size={13} />Đăng lên nền tảng liên kết</button>}{isOutputs && !isSubtitleFile(item) && <button className="btn secondary output-edit-result" onClick={() => setEditor(item)}><Icon name="settings" size={15} />Chỉnh sửa kết quả</button>}{!isOutputs && <Link className="btn primary download-process-cta" href={sourceHref(item)}><Icon name="spark" size={16} />Xử lý AI · Vietsub / Voice</Link>}</div></div></article>)}</div>}
+      {!loading && filtered.length > 0 && <div className={`library-grid${isOutputs ? " outputs-grid" : " downloads-grid"}`}>{filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((item) => <article className={`library-card${isOutputs ? " output-library-card" : " download-library-card"}`} key={`${item.video_id}-${item.mode || "source"}`}><VideoCover client={client} video={item} previewPath={isSubtitleFile(item) ? undefined : normalized(item).file_path}>{isOutputs ? <span className="mode-badge">{item.mode_label || (item.mode === "voiceover" ? "Vietsub + Voice" : "Vietsub")}</span> : <span className="mode-badge is-source-ready">Đã tải sẵn</span>}</VideoCover><div className="library-body"><h3>{item.title || item.video_id}</h3><div className="library-meta"><span>{item.video_id}</span>{item.size_text && <span>{item.size_text}</span>}{item.updated_at && <span>{dateText(item.updated_at)}</span>}</div><div className="library-actions">{!isSubtitleFile(item) && <button className={`btn ${isOutputs ? "primary" : "secondary"}`} onClick={() => openPreview(item)}><Icon name="play" size={16} />Xem</button>}<button className="btn secondary" disabled={busy === `${item.video_id}-${item.mode || "source"}`} onClick={() => download(item)}><Icon name="download" size={16} />{busy === `${item.video_id}-${item.mode || "source"}` ? "Đang tải…" : isSubtitleFile(item) ? "Tải SRT" : "Tải"}</button>{isOutputs && !isSubtitleFile(item) && item.srt_file_path && <button className="btn secondary" disabled={busy === `${item.video_id}-${item.mode || "source"}-srt`} onClick={() => downloadSrt(item)}><Icon name="captions" size={16} />{busy === `${item.video_id}-${item.mode || "source"}-srt` ? "Đang tải SRT…" : "Tải SRT (Text)"}</button>}{isOutputs && !isSubtitleFile(item) && <button className="btn secondary" title="Đăng lên nền tảng liên kết (YouTube · Facebook · TikTok)" onClick={() => setPublishTarget({ item })}><ThreePlatformIcons size={13} />Đăng lên nền tảng liên kết</button>}{isOutputs && !isSubtitleFile(item) && <button className="btn secondary output-edit-result" onClick={() => setEditor(item)}><Icon name="settings" size={15} />Chỉnh sửa kết quả</button>}{!isOutputs && <Link className="btn primary download-process-cta" href={sourceHref(item)}><Icon name="spark" size={16} />Xử lý AI · Vietsub / Voice</Link>}</div></div></article>)}</div>}
       {!loading && <Pager page={page} total={filtered.length} pageSize={PAGE_SIZE} onChange={setPage} />}
     </section>
     {preview && <PreviewDialog client={client} item={preview} onClose={() => setPreview(null)} onError={setError} onPublish={isOutputs ? item => { setPreview(null); setPublishTarget({ item }); } : undefined} onEdit={isOutputs ? item => { setPreview(null); setEditor(item); } : undefined} />}

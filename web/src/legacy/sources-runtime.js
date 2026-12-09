@@ -3258,22 +3258,20 @@ async function pollProcess(
 
             const srtOnly = data.output_format === 'srt';
             dynamicResults.innerHTML = srtOnly ? `
-                <button type="button" class="secondary download-finished download-srt-btn">${uiIcon('download', 15)} Tải SRT</button>
-                <button type="button" class="secondary download-finished download-txt-btn">${uiIcon('download', 15)} Tải TXT (Text)</button>
+                <button type="button" class="secondary download-finished download-srt-btn">${uiIcon('download', 15)} Tải SRT (Text)</button>
             ` : '';
             if (srtOnly) {
-                const bindSubDl = (selector, fmt, ext) => {
-                    const btn = dynamicResults.querySelector(selector);
-                    if (!btn) return;
+                const btn = dynamicResults.querySelector('.download-srt-btn');
+                if (btn) {
                     btn.addEventListener('click', async () => {
-                        const dlPath = `/api/result/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(channel)}&mode=${encodeURIComponent(mode)}&output_format=${fmt}`;
-                        const fname = `${video.video_id}.${ext}`;
+                        const dlPath = `/api/result/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(channel)}&mode=${encodeURIComponent(mode)}&output_format=txt`;
+                        const fname = `${video.video_id}_srt.txt`;
                         if (window.reupEngineClient?.downloadFile) {
                             btn.disabled = true;
                             try {
                                 await window.reupEngineClient.downloadFile(dlPath, fname);
                             } catch (err) {
-                                alert(err?.message || `Không thể tải tệp .${ext}.`);
+                                alert(err?.message || 'Không thể tải tệp SRT (Text).');
                             } finally {
                                 btn.disabled = false;
                             }
@@ -3281,9 +3279,7 @@ async function pollProcess(
                             window.open(dlPath, '_blank', 'noopener');
                         }
                     });
-                };
-                bindSubDl('.download-srt-btn', 'srt', 'srt');
-                bindSubDl('.download-txt-btn', 'txt', 'txt');
+                }
             }
 
             renderCardResultRow(card, video);
