@@ -373,6 +373,15 @@ class AdvancedAndPresetsTests(unittest.TestCase):
             self.assertIn("救大命", content)
             self.assertIn("Trời ơi cứu mạng", content)
 
+            txt_out = tdir / "final_sub.txt"
+            self.assertTrue(txt_out.exists())
+            txt_bytes = txt_out.read_bytes()
+            self.assertTrue(txt_bytes.startswith(b"\xef\xbb\xbf"))
+            txt_content = txt_out.read_text(encoding="utf-8-sig")
+            self.assertIn("你好世界", txt_content)
+            self.assertIn("Xin chào thế giới", txt_content)
+            self.assertNotIn("-->", txt_content)
+
         box = _resolve_ocr_pixel_box({"x": 0.1, "y": 0.75, "width": 0.8, "height": 0.15}, 1280, 720)
         self.assertIsNotNone(box)
         self.assertEqual(len(box), 4)

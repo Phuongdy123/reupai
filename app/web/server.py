@@ -6215,12 +6215,35 @@ def api_result(
         )
     )
 
-    if output_format not in {"video", "srt"}:
+    if output_format not in {"video", "srt", "txt"}:
         raise HTTPException(status_code=400, detail="Định dạng kết quả không hợp lệ.")
     if output_format == "srt":
         result_file = job_dir_for(channel, video_id) / "final_sub.srt"
         if not file_ok(result_file):
-            result_file = None
+            result_file = job_dir_for(channel, video_id) / "vietnamese.srt"
+            if not file_ok(result_file):
+                result_file = None
+    elif output_format == "txt":
+        jdir = job_dir_for(channel, video_id)
+        txt_file = jdir / "final_sub.txt"
+        if not file_ok(txt_file):
+            # Build plain text on the fly from bilingual / Vietnamese SRT if needed
+            from services.subtitle_export import _parse_srt_blocks
+            vi_p = jdir / "vietnamese.srt"
+            zh_p = jdir / "chinese.srt"
+            srt_p = jdir / "final_sub.srt"
+            blocks = []
+            if file_ok(srt_p):
+                blocks = _parse_srt_blocks(srt_p.read_text(encoding="utf-8-sig"))
+            elif file_ok(vi_p):
+                vi_b = _parse_srt_blocks(vi_p.read_text(encoding="utf-8-sig"))
+                zh_b = _parse_srt_blocks(zh_p.read_text(encoding="utf-8-sig")) if file_ok(zh_p) else []
+                for idx, b in enumerate(vi_b):
+                    orig = zh_b[idx]["text"] if idx < len(zh_b) else ""
+                    blocks.append({"text": f"{orig}\n{b['text']}" if orig and orig != b["text"] else b["text"]})
+            if blocks:
+                txt_file.write_text("\r\n\r\n".join(b["text"].replace("\n", "\r\n") for b in blocks).rstrip() + "\r\n", encoding="utf-8-sig")
+        result_file = txt_file if file_ok(txt_file) else None
 
     if not result_file:
 
@@ -6243,13 +6266,15 @@ def api_result(
 
     if output_format == "srt":
         filename = f"{video_id}_vi.srt"
+    elif output_format == "txt":
+        filename = f"{video_id}_text.txt"
 
     return FileResponse(
         path=str(
             result_file
         ),
         media_type=
-            "application/x-subrip" if output_format == "srt" else "video/mp4",
+            "text/plain; charset=utf-8" if output_format in {"srt", "txt"} else "video/mp4",
         filename=
             filename,
         headers={

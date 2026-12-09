@@ -3258,28 +3258,32 @@ async function pollProcess(
 
             const srtOnly = data.output_format === 'srt';
             dynamicResults.innerHTML = srtOnly ? `
-                <button type="button" class="secondary download-finished download-srt-btn">${uiIcon('download', 15)} Tải SRT (Song ngữ)</button>
+                <button type="button" class="secondary download-finished download-srt-btn">${uiIcon('download', 15)} Tải SRT</button>
+                <button type="button" class="secondary download-finished download-txt-btn">${uiIcon('download', 15)} Tải TXT (Text)</button>
             ` : '';
             if (srtOnly) {
-                const srtBtn = dynamicResults.querySelector('.download-srt-btn');
-                if (srtBtn) {
-                    srtBtn.addEventListener('click', async () => {
-                        const dlPath = `/api/result/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(channel)}&mode=${encodeURIComponent(mode)}&output_format=srt`;
-                        const fname = `${video.video_id}.srt`;
+                const bindSubDl = (selector, fmt, ext) => {
+                    const btn = dynamicResults.querySelector(selector);
+                    if (!btn) return;
+                    btn.addEventListener('click', async () => {
+                        const dlPath = `/api/result/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(channel)}&mode=${encodeURIComponent(mode)}&output_format=${fmt}`;
+                        const fname = `${video.video_id}.${ext}`;
                         if (window.reupEngineClient?.downloadFile) {
-                            srtBtn.disabled = true;
+                            btn.disabled = true;
                             try {
                                 await window.reupEngineClient.downloadFile(dlPath, fname);
                             } catch (err) {
-                                alert(err?.message || 'Không thể tải tệp SRT.');
+                                alert(err?.message || `Không thể tải tệp .${ext}.`);
                             } finally {
-                                srtBtn.disabled = false;
+                                btn.disabled = false;
                             }
                         } else {
                             window.open(dlPath, '_blank', 'noopener');
                         }
                     });
-                }
+                };
+                bindSubDl('.download-srt-btn', 'srt', 'srt');
+                bindSubDl('.download-txt-btn', 'txt', 'txt');
             }
 
             renderCardResultRow(card, video);

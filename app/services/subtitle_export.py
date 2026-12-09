@@ -72,4 +72,13 @@ def export_subtitle_file(
     # UTF-8 with BOM + CRLF so Windows Notepad, CapCut, Premiere, and VLC open Vietnamese + Chinese cleanly.
     temporary.write_text(out_content, encoding="utf-8-sig")
     temporary.replace(destination)
+
+    # Also write a plain-text (.txt) file (clean readable lines, opens directly in Notepad on double-click)
+    txt_blocks = [blk["text"].replace("\n", "\r\n") for blk in final_blocks]
+    txt_content = "\r\n\r\n".join(txt_blocks).rstrip() + "\r\n"
+    txt_dest = job_dir / "final_sub.txt"
+    txt_tmp = txt_dest.with_suffix(".txt.tmp")
+    txt_tmp.write_text(txt_content, encoding="utf-8-sig")
+    txt_tmp.replace(txt_dest)
+
     return destination
