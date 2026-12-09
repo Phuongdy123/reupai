@@ -155,24 +155,37 @@ def generate_recap_script(
         if translator._is_offline_mode():
             return _fallback_recap(clean_title, excerpt, style_key, mins)
 
+        from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FutureTimeout
+
+        def _invoke_model(m_name: str) -> str:
+            if translator.OAUTH_CREDENTIALS:
+                return translator._oauth_generate_content(m_name, prompt)
+            resp = translator.client.models.generate_content(
+                model=m_name,
+                contents=prompt,
+                config=genai_types.GenerateContentConfig(
+                    temperature=0.65,
+                    response_mime_type="application/json",
+                ),
+            )
+            return resp.text or ""
+
         for model in translator.GEMINI_MODELS:
             if not model or translator._is_model_exhausted(model):
                 continue
+            if not translator.OAUTH_CREDENTIALS and translator.client is None:
+                break
             try:
-                if translator.OAUTH_CREDENTIALS:
-                    text_out = translator._oauth_generate_content(model, prompt)
-                elif translator.client is not None:
-                    resp = translator.client.models.generate_content(
-                        model=model,
-                        contents=prompt,
-                        config=genai_types.GenerateContentConfig(
-                            temperature=0.65,
-                            response_mime_type="application/json",
-                        ),
-                    )
-                    text_out = resp.text or ""
+                _pool = ThreadPoolExecutor(max_workers=1)
+                fut = _pool.submit(_invoke_model, model)
+                try:
+                    text_out = fut.result(timeout=14.0)
+                except _FutureTimeout:
+                    _pool.shutdown(wait=False, cancel_futures=True)
+                    translator._mark_model_exhausted(model, ttl=90, permanent=False)
+                    continue
                 else:
-                    break
+                    _pool.shutdown(wait=False)
                 result = _parse_recap_payload(text_out, model)
                 if result:
                     return result

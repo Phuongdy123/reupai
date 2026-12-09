@@ -231,6 +231,7 @@ export function RecapStudioPage() {
     try {
       const data = await client.json("/api/studio/recap/generate", {
         method: "POST",
+        timeoutMs: 120000,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: t,
@@ -277,6 +278,7 @@ export function RecapStudioPage() {
     try {
       const applied = await client.json("/api/studio/recap/apply", {
         method: "POST",
+        timeoutMs: 60000,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           video_id: picked.video_id,

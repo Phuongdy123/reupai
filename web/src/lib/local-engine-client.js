@@ -2,7 +2,7 @@ const DEFAULT_ENGINE_URL = "http://127.0.0.1:17888";
 const SESSION_KEY = "reupai.local-engine.session";
 const GRANT_KEY = "reupai.local-engine.grant";
 const STATE_KEY = "reupai.local-engine.state";
-const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 45000;
 
 function isBrowser() {
   return typeof window !== "undefined";
@@ -26,9 +26,18 @@ async function fetchWithTimeout(url, options = {}, fallbackTimeout = DEFAULT_REQ
   const onAbort = () => controller.abort(signal.reason);
   if (signal?.aborted) onAbort();
   else signal?.addEventListener("abort", onAbort, { once: true });
-  const timer = window.setTimeout(() => controller.abort(), duration);
+  const timer = window.setTimeout(() => {
+    const err = new Error("Yêu cầu quá thời gian chờ phản hồi từ AI / Local Engine. Vui lòng thử lại.");
+    err.name = "TimeoutError";
+    controller.abort(err);
+  }, duration);
   try {
     return await window.fetch(url, { ...fetchOptions, signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.aborted && controller.signal.reason instanceof Error) {
+      throw controller.signal.reason;
+    }
+    throw err;
   } finally {
     window.clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
