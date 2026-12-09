@@ -1954,7 +1954,7 @@ def translate_srt(
         if not subtitles:
             raise RuntimeError("Transcript phụ đề rỗng.")
 
-        if auto_glossary and hasattr(translator, "extract_auto_glossary"):
+        if auto_glossary and len(subtitles) > 25 and hasattr(translator, "extract_auto_glossary"):
             try:
                 print("\n[AUTO GLOSSARY] AI dang nhan dien ten nhan vat & dat ten Han Viet tu loi thoai...")
                 auto_entries = translator.extract_auto_glossary(
