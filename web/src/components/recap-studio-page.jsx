@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useEngine } from "./engine-provider";
+import { VideoCover } from "./library-ui";
 
 const STYLE_OPTIONS = [
   ["dramatic", "Kịch tính · Gay cấn"],
@@ -50,6 +51,39 @@ function buildCalendarDays(niche, totalDays) {
   });
 }
 
+function recapCoverUrl(video) {
+  const url = String(video.cover_url || video.thumbnail || "").trim();
+  if (url.startsWith("//")) return `https:${url}`;
+  return /^https?:\/\//i.test(url) ? url : "";
+}
+
+function RecapVideoCover({ client, video, selected = false }) {
+  if (!video) return null;
+  const channel = video.channel || "default";
+  const videoId = encodeURIComponent(video.video_id);
+  const params = new URLSearchParams({ channel });
+  if (video.is_output) params.set("mode", video.mode || "subtitle");
+  const previewPath = video.is_output
+    ? `/api/stream/${videoId}?${params}`
+    : `/api/preview/source/${videoId}?${params}`;
+
+  return (
+    <VideoCover
+      client={client}
+      video={video}
+      previewPath={previewPath}
+      decorative
+      style={{
+        width: selected ? 56 : 68,
+        height: selected ? 34 : 40,
+        borderRadius: "6px 2px 6px 2px",
+        flexShrink: 0,
+        overflow: "hidden",
+      }}
+    />
+  );
+}
+
 export function RecapStudioPage() {
   const router = useRouter();
   const { status, client } = useEngine();
@@ -57,7 +91,6 @@ export function RecapStudioPage() {
 
   const [activeTab, setActiveTab] = useState("recap");
   const [libraryVideos, setLibraryVideos] = useState([]);
-  const [thumbMap, setThumbMap] = useState({});
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
   const [selectedVideoKey, setSelectedVideoKey] = useState("");
@@ -85,28 +118,17 @@ export function RecapStudioPage() {
     if (!connected || !client) return;
     try {
       const res = await client.json("/api/studio/recap/sources", { cache: "no-store" });
-      const vids = res?.videos || [];
-      setLibraryVideos(vids);
-      // Resolve proxied thumbnails via media tickets so Bilibili/Douyin covers load reliably
-      const toResolve = vids.filter((v) => v.cover_path).slice(0, 30);
-      Promise.all(
-        toResolve.map(async (v) => {
-          try {
-            const tk = await client.json("/api/media/tickets", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ path: v.cover_path, filename: "cover.jpg", download: "0" }),
-            });
-            return tk?.url ? [`${v.channel}:${v.video_id}`, `${client.baseUrl}${tk.url}`] : null;
-          } catch {
-            return null;
-          }
-        })
-      ).then((pairs) => {
-        const next = {};
-        pairs.forEach((p) => { if (p) next[p[0]] = p[1]; });
-        setThumbMap(next);
-      });
+      const videos = res?.videos || [];
+      // Engine 0.2.74 omits cover_url from recap results. Read the same library's metadata.
+      let libraryCovers = new Map();
+      if (videos.some((video) => !recapCoverUrl(video))) {
+        const library = await client.json("/api/library/videos?limit=200", { cache: "no-store" }).catch(() => null);
+        libraryCovers = new Map((library?.videos || []).map((video) => [video.video_id, recapCoverUrl(video)]));
+      }
+      setLibraryVideos(videos.map((video) => ({
+        ...video,
+        cover_url: recapCoverUrl(video) || libraryCovers.get(video.video_id) || "",
+      })));
     } catch {}
   }, [connected, client]);
 
@@ -297,7 +319,6 @@ export function RecapStudioPage() {
               </div>
               {(() => {
                 const activeVid = libraryVideos.find((v) => `${v.channel}:${v.video_id}` === selectedVideoKey);
-                const activeThumb = activeVid ? (activeVid.thumbnail || "") : "";
                 const qLower = pickerSearch.trim().toLowerCase();
                 const visibleVids = qLower
                   ? libraryVideos.filter((v) => (v.title || "").toLowerCase().includes(qLower) || (v.video_id || "").toLowerCase().includes(qLower))
@@ -322,11 +343,7 @@ export function RecapStudioPage() {
                         textAlign: "left",
                       }}
                     >
-                      {activeThumb ? (
-                        <img src={activeThumb} alt="" referrerPolicy="no-referrer" style={{ width: "56px", height: "34px", objectFit: "cover", borderRadius: "6px 2px 6px 2px", flexShrink: 0, background: "#000" }} />
-                      ) : (
-                        <span style={{ width: "56px", height: "34px", borderRadius: "6px 2px 6px 2px", background: "rgb(255 255 255 / 6%)", display: "grid", placeItems: "center", fontSize: "10px", color: "#94a3b8", flexShrink: 0 }}>VIDEO</span>
-                      )}
+                      <RecapVideoCover client={client} video={activeVid} selected />
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <strong style={{ display: "block", fontSize: "12px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                           {activeVid ? activeVid.title : `-- Bấm chọn video có ảnh xem trước (${libraryVideos.length} video) --`}
@@ -352,7 +369,6 @@ export function RecapStudioPage() {
                           visibleVids.map((v) => {
                             const k = `${v.channel}:${v.video_id}`;
                             const isSel = k === selectedVideoKey;
-                            const tUrl = v.thumbnail || "";
                             return (
                               <button
                                 key={k}
@@ -371,11 +387,7 @@ export function RecapStudioPage() {
                                   textAlign: "left",
                                 }}
                               >
-                                {tUrl ? (
-                                  <img src={tUrl} alt="" loading="lazy" referrerPolicy="no-referrer" style={{ width: "68px", height: "40px", objectFit: "cover", borderRadius: "6px 2px 6px 2px", flexShrink: 0, background: "#000" }} />
-                                ) : (
-                                  <span style={{ width: "68px", height: "40px", borderRadius: "6px 2px 6px 2px", background: "rgb(255 255 255 / 6%)", display: "grid", placeItems: "center", fontSize: "10px", color: "#64748b", flexShrink: 0 }}>NO IMG</span>
-                                )}
+                                <RecapVideoCover client={client} video={v} />
                                 <span style={{ flex: 1, minWidth: 0 }}>
                                   <strong style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", fontSize: "11.5px", lineHeight: 1.3 }}>
                                     {v.title}

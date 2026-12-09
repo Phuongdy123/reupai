@@ -588,10 +588,6 @@ html[data-theme="light"] body.theme-xports .channel-analytics :is(header p, head
   color: var(--ds-text-muted);
 }
 
-html[data-theme="light"] body.theme-xports .channel-analytics-bar {
-  background: var(--ds-surface-active);
-}
-
 html[data-theme="light"] body.theme-xports .channel-analytics-card li {
   border-color: var(--ds-border-subtle);
 }

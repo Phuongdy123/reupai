@@ -160,7 +160,7 @@ export function Pager({ page, total, pageSize, onChange }) {
   };
   return <nav ref={pagerRef} className="bottom-pages" aria-label="Phân trang"><button type="button" className="bottom-page-btn" disabled={page === 1} onClick={() => goToPage(page - 1)}>Trước</button>{visible.map((n, i) => <span key={n}>{i > 0 && n - visible[i - 1] > 1 && <span className="bottom-page-dots">…</span>}<button type="button" className={`bottom-page-btn ${page === n ? "active" : ""}`} aria-label={`Trang ${n}`} aria-current={page === n ? "page" : undefined} onClick={() => goToPage(n)}>{n}</button></span>)}<button type="button" className="bottom-page-btn" disabled={page === pages} onClick={() => goToPage(page + 1)}>Sau</button></nav>;
 }
-export function VideoCover({ client, video, children, previewPath }) {
+export function VideoCover({ client, video, children, previewPath, decorative = false, style }) {
   const coverRef = useRef(null);
   const [url, setUrl] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
@@ -201,14 +201,36 @@ export function VideoCover({ client, video, children, previewPath }) {
     loadCover();
     return () => { alive = false; controller.abort(); if (blobUrl) URL.revokeObjectURL(blobUrl); };
   }, [client, shouldLoad, video.cover_url, previewPath]);
-  return <div className="library-cover" ref={coverRef}>{url ? <img src={url} alt={video.title || video.video_id} loading="lazy" decoding="async" /> : previewUrl ? <video className="library-preview" crossOrigin="anonymous" src={previewUrl} muted playsInline preload="metadata" aria-label={`Xem trước ${video.title || video.video_id}`} onLoadedMetadata={(event) => { event.currentTarget.currentTime = Math.min(.1, event.currentTarget.duration || 0); }} /> : <div className="no-cover"><Icon name="play" size={30} /></div>}{children}</div>;
+  const Cover = decorative ? "span" : "div";
+  return (
+    <Cover className="library-cover" ref={coverRef} aria-hidden={decorative || undefined} style={style}>
+      {url ? (
+        <img src={url} alt={decorative ? "" : video.title || video.video_id} loading="lazy" decoding="async" />
+      ) : previewUrl ? (
+        <video
+          className="library-preview"
+          crossOrigin="anonymous"
+          src={previewUrl}
+          muted
+          playsInline
+          preload="metadata"
+          aria-label={decorative ? undefined : `Xem trước ${video.title || video.video_id}`}
+          onLoadedMetadata={(event) => { event.currentTarget.currentTime = Math.min(.1, event.currentTarget.duration || 0); }}
+        />
+      ) : (
+        <Cover className="no-cover"><Icon name="play" size={decorative ? 16 : 30} /></Cover>
+      )}
+      {children}
+    </Cover>
+  );
 }
-export function PreviewDialog({ client, item, onClose, onError, onEdit, onPublish, onSocial }) {
+export function PreviewDialog({ client, item, onClose, onError, onEdit, onPublish, onSocial, defaultSafeZone = false }) {
   const [url, setUrl] = useState(null);
   const [error, setError] = useState(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState(null);
   const [downloadNotice, setDownloadNotice] = useState(null);
+  const [showSafeZone, setShowSafeZone] = useState(Boolean(defaultSafeZone));
   useEffect(() => {
     let alive = true;
     setUrl(null); setError(null); setDownloadError(null); setDownloadNotice(null);
@@ -234,7 +256,7 @@ export function PreviewDialog({ client, item, onClose, onError, onEdit, onPublis
       onError?.(message); setDownloadError(message);
     } finally { setDownloading(false); }
   };
-  return <div className="modal open" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal-box result-preview-dialog" role="dialog" aria-modal="true" aria-label={`Xem video ${item.title || item.video_id}`}><div className="modal-head"><strong className="modal-title">{item.mode_label || modeLabel(item.mode)} · {item.title || item.video_id}</strong><button className="btn secondary" onClick={onClose} aria-label="Đóng video">×</button></div><div className="result-preview-layout"><div className="result-preview-video">{error ? <ErrorMessage error={error} /> : url ? <video crossOrigin="anonymous" src={url} controls playsInline autoPlay /> : <Loading label="Đang mở video trên máy" />}</div><aside className="library-body result-preview-actions"><small>THÀNH PHẨM CỦA BẠN</small><h3>Hoàn thiện &amp; đăng video</h3><div className="library-meta"><span>{item.video_id}</span>{item.size_text && <span>{item.size_text}</span>}{item.updated_at && <span>{dateText(item.updated_at)}</span>}</div><ErrorMessage error={downloadError} retry={downloading ? null : download} /><Notice>{downloadNotice}</Notice>{onEdit && <div className="result-action-card"><strong className="result-card-title"><span className="result-card-icon"><Icon name="edit" size={14} /></span>Chỉnh sửa thành phẩm</strong><p>Sửa bản dịch, thời gian và giọng đọc.</p><button type="button" className="btn secondary" onClick={()=>onEdit(item)}><Icon name="edit" size={14} />Chỉnh sửa</button></div>}{(onPublish || onSocial) && <div className="result-action-card youtube-action-card"><strong className="result-card-title"><span className="result-card-icon"><ThreePlatformIcons size={14} /></span>Đăng lên nền tảng liên kết</strong><p>Đăng lên YouTube, Facebook Page hoặc TikTok.</p><button type="button" className="btn primary" onClick={() => (onPublish || onSocial)(item)}><ThreePlatformIcons size={14} />Đăng lên nền tảng liên kết</button></div>}<button className="btn primary" disabled={downloading || !item.file_path} aria-busy={downloading} onClick={download}><Icon name="download" size={16} />{downloading ? "Đang đọc file local…" : "Tải file"}</button>{downloading && <p className="muted" role="status">Đang nhận file từ Local Engine; tiến trình phụ thuộc kích thước video.</p>}</aside></div></section></div>;
+  return <div className="modal open" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal-box result-preview-dialog" role="dialog" aria-modal="true" aria-label={`Xem video ${item.title || item.video_id}`}><div className="modal-head"><strong className="modal-title">{item.mode_label || modeLabel(item.mode)} · {item.title || item.video_id}</strong><div style={{ display: "flex", gap: "8px", alignItems: "center" }}><button type="button" className={`btn ${showSafeZone ? "primary" : "secondary"}`} onClick={() => setShowSafeZone((v) => !v)}>Khung Safe-Zone 9:16</button><button className="btn secondary" onClick={onClose} aria-label="Đóng video">×</button></div></div><div className="result-preview-layout"><div className="result-preview-video" style={{ position: "relative" }}>{error ? <ErrorMessage error={error} /> : url ? <video crossOrigin="anonymous" src={url} controls playsInline autoPlay /> : <Loading label="Đang mở video trên máy" />}{showSafeZone && <div className="safezone-overlay" aria-hidden="true"><div className="safezone-top-bar">Vùng an toàn Tiêu đề (tránh tai thỏ)</div><div className="safezone-right-rail"><span>♥<small>128K</small></span><span>💬<small>2.4K</small></span><span>↗<small>Share</small></span></div><div className="safezone-bottom-caption"><strong>@kenh_cua_ban</strong><span>Vùng chữ mô tả TikTok / Shorts (tránh đặt phụ đề thấp hơn mức này)</span></div></div>}</div><aside className="library-body result-preview-actions"><small>THÀNH PHẨM CỦA BẠN</small><h3>Hoàn thiện &amp; đăng video</h3><div className="library-meta"><span>{item.video_id}</span>{item.size_text && <span>{item.size_text}</span>}{item.updated_at && <span>{dateText(item.updated_at)}</span>}</div><ErrorMessage error={downloadError} retry={downloading ? null : download} /><Notice>{downloadNotice}</Notice>{onEdit && <div className="result-action-card"><strong className="result-card-title"><span className="result-card-icon"><Icon name="edit" size={14} /></span>Chỉnh sửa thành phẩm</strong><p>Sửa bản dịch, thời gian và giọng đọc.</p><button type="button" className="btn secondary" onClick={()=>onEdit(item)}><Icon name="edit" size={14} />Chỉnh sửa</button></div>}{(onPublish || onSocial) && <div className="result-action-card youtube-action-card"><strong className="result-card-title"><span className="result-card-icon"><ThreePlatformIcons size={14} /></span>Đăng lên nền tảng liên kết</strong><p>Đăng lên YouTube, Facebook Page hoặc TikTok.</p><button type="button" className="btn primary" onClick={() => (onPublish || onSocial)(item)}><ThreePlatformIcons size={14} />Đăng lên nền tảng liên kết</button></div>}<button className="btn primary" disabled={downloading || !item.file_path} aria-busy={downloading} onClick={download}><Icon name="download" size={16} />{downloading ? "Đang đọc file local…" : "Tải file"}</button>{downloading && <p className="muted" role="status">Đang nhận file từ Local Engine; tiến trình phụ thuộc kích thước video.</p>}</aside></div></section></div>;
 }
 export function LibraryVideoCard({ client, video, selected, onSelect, onFavorite, onDownload, onPreview, onRemove, busy, collectionAction, sourceFile }) {
   const id = video.video_id || video.platform_video_id;

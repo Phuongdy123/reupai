@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { ErrorMessage, Notice } from "./library-ui";
 import { youtubeRequest } from "../lib/youtube-client";
 
@@ -161,12 +162,14 @@ export function ShortsHighlightsDialog({ client, item, onClose }) {
 }
 
 export function MergeStudioDialog({ client, episodes, modes, onClose }) {
+  const router = useRouter();
   const [items, setItems] = useState(episodes);
   const [mode, setMode] = useState(modes[0]);
   const [name, setName] = useState(episodes[0].series_name || "Full Bộ");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [playing, setPlaying] = useState(false);
+  const [copiedChapters, setCopiedChapters] = useState(false);
   const [error, setError] = useState("");
 
   function move(index, shift) {
@@ -231,19 +234,75 @@ export function MergeStudioDialog({ client, episodes, modes, onClose }) {
       </div>
       <ErrorMessage error={error} />
       {playing && result?.download_url && <LocalMedia client={client} path={result.download_url} />}
-      {result?.chapters_text && <label className="studio-tool-fields">Mốc chương YouTube<textarea readOnly rows={5} value={result.chapters_text} onFocus={(event) => event.currentTarget.select()} /></label>}
+      {result?.chapters_text && (
+        <div className="studio-tool-fields" style={{ flexDirection: "column", alignItems: "stretch" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <strong style={{ fontSize: "12.5px" }}>Mốc chương YouTube (Chapters)</strong>
+            <div style={{ display: "flex", gap: "6px" }}>
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => {
+                  navigator.clipboard?.writeText(result.chapters_text).then(() => {
+                    setCopiedChapters(true);
+                    setTimeout(() => setCopiedChapters(false), 1600);
+                  }).catch(() => {});
+                }}
+              >
+                {copiedChapters ? "Đã copy Chapters ✓" : "Copy Chapters"}
+              </button>
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => {
+                  try {
+                    window.sessionStorage.setItem("reupai:thumb-prefill", JSON.stringify({ line1: "TRỌN BỘ FULL SERIES", line2: name.trim() || "Vietsub + Thuyết Minh" }));
+                  } catch {}
+                  onClose();
+                  router.push("/studio/thumbnail");
+                }}
+              >
+                Tạo Thumbnail Bộ Full →
+              </button>
+            </div>
+          </div>
+          <textarea readOnly rows={5} value={result.chapters_text} onFocus={(event) => event.currentTarget.select()} />
+        </div>
+      )}
     </StudioDialog>
   );
 }
 
 export function HookStudioDialog({ client, item, initialTitle, connected, onPublish, onClose }) {
+  const router = useRouter();
   const [hook, setHook] = useState(initialTitle);
   const [seconds, setSeconds] = useState(Number(item.duration) > 1 ? Math.max(1, Math.min(12, Math.floor(item.duration / 3))) : 1);
   const [keyword, setKeyword] = useState(initialTitle);
   const [thumbnail, setThumbnail] = useState("");
   const [trends, setTrends] = useState(null);
+  const [copyright, setCopyright] = useState(null);
+  const [copiedSeo, setCopiedSeo] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+
+  async function checkCopyright() {
+    setBusy("Đang quét an toàn bản quyền…");
+    setError("");
+    try {
+      const res = await studioPost(client, "/api/copyright/check", {
+        video_id: item.video_id,
+        channel: item.channel || "default",
+        mode: item.mode || "voiceover",
+        title: item.title || hook.trim(),
+        use_ai: true,
+      }, { timeoutMs: 45000 });
+      setCopyright(res);
+    } catch (err) {
+      setError(err.message || "Không quét được bản quyền video.");
+    } finally {
+      setBusy("");
+    }
+  }
 
   async function createImage() {
     setBusy("Đang tạo ảnh bìa…");
@@ -291,17 +350,59 @@ export function HookStudioDialog({ client, item, initialTitle, connected, onPubl
       </div>
       <div className="library-actions">
         <button type="button" className="btn primary" onClick={createImage} disabled={Boolean(busy) || !hook.trim() || Number(seconds) < 1}>Tạo ảnh 1280 × 720</button>
+        <button type="button" className="btn secondary" onClick={checkCopyright} disabled={Boolean(busy)}>Check Bản Quyền AI</button>
+        <button
+          type="button"
+          className="btn secondary"
+          onClick={() => {
+            try {
+              window.sessionStorage.setItem("reupai:thumb-prefill", JSON.stringify({ line1: hook.trim().slice(0, 32).toUpperCase(), line2: item.title || "" }));
+            } catch {}
+            onClose();
+            router.push("/studio/thumbnail");
+          }}
+        >
+          Mở Thumbnail Studio →
+        </button>
         {thumbnail && <a className="btn secondary" href={thumbnail} download={`${item.video_id}-hook.jpg`}>Tải ảnh bìa</a>}
         {thumbnail && connected && <button type="button" className="btn secondary" onClick={() => onPublish({
           ...item, studioThumbnail: thumbnail, studioTitle: hook.trim(), studioTags: trends?.keywords || [],
         })}>Chuẩn bị đăng YouTube</button>}
       </div>
+      {copyright && (
+        <div className="studio-hook-box" style={{ gap: "4px" }}>
+          <strong>An toàn bản quyền: Rủi ro {String(copyright.overall_risk || "low").toUpperCase()} ({copyright.overall_score ?? 0}/100)</strong>
+          {copyright.detected_music && <small>Nhạc phát hiện: {copyright.detected_music}</small>}
+          {(copyright.recommendations || []).slice(0, 2).map((r, i) => <small key={i}>• {r}</small>)}
+        </div>
+      )}
       {thumbnail && <img className="studio-tool-image" src={thumbnail} alt="Ảnh bìa Hook đã tạo" />}
       <div className="studio-tool-fields">
         <label>Chủ đề YouTube <input value={keyword} onChange={(event) => setKeyword(event.target.value)} maxLength={120} /></label>
         <button type="button" className="btn secondary" disabled={Boolean(busy) || !keyword.trim()} onClick={fetchTrends}>Gợi ý từ khóa</button>
       </div>
-      {trends && <p>{trends.keywords?.length ? trends.keywords.join(" · ") : "Chưa có gợi ý cho chủ đề này."}</p>}
+      {trends && (
+        <div style={{ display: "grid", gap: "6px" }}>
+          <p>{trends.keywords?.length ? trends.keywords.join(" · ") : "Chưa có gợi ý cho chủ đề này."}</p>
+          {(trends.hashtags || []).length > 0 && (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+              <small style={{ color: "#fca5a5" }}>{trends.hashtags.join(" ")}</small>
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => {
+                  navigator.clipboard?.writeText(`${hook.trim()}\n\n${trends.hashtags.join(" ")}`).then(() => {
+                    setCopiedSeo(true);
+                    setTimeout(() => setCopiedSeo(false), 1600);
+                  }).catch(() => {});
+                }}
+              >
+                {copiedSeo ? "Đã copy SEO ✓" : "Copy Tiêu đề + Hashtag"}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       {trends?.top_videos?.length > 0 && <ol className="studio-tool-list">
         {trends.top_videos.map((video, index) => <li key={video.video_id || index}>{video.title}</li>)}
       </ol>}

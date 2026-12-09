@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEngine } from "./engine-provider";
 import { useYoutubeConnection } from "./youtube-connection";
 import { Icon } from "./icon";
 import { ACTIVE_JOBS, JOB_LABELS, Loading, ErrorMessage, Notice, VideoCover, PreviewDialog } from "./library-ui";
 import { OutputEditor } from "./output-editor";
 import { YoutubePublishDialog } from "./youtube-publish-dialog";
+import { SocialPublishDialog } from "./social-publish-dialog";
 import { HookStudioDialog, MergeStudioDialog, ShortsHighlightsDialog, studioPost } from "./studio-media-tools";
 import { VIETNAMESE_TTS_VOICES, playVoicePreview } from "../lib/tts-voices";
 import { prepareSourceInput, videoUrlForIdentity } from "../lib/source-url-input";
@@ -62,112 +64,167 @@ function formatDuration(sec) {
 const YOUTUBE_PROFILES = [
   {
     id: "yt_cinema",
-    name: "Phim / Review Dài",
-    tag: "CINEMA",
-    desc: "Giọng trầm 1.00x · Sub sạch · Giữ 15% nhạc nền",
+    name: "Review Tổng Tài / Phim Full",
+    tag: "ĂN TIỀN",
+    desc: "LaMa HD xóa sub · Chống Reused · Tách lời + Nhạc Lo-fi sạch",
     mode: "voiceover",
     voice: "Hải Đăng",
     ttsSpeed: 1.0,
-    subtitleStyle: "minimal",
-    originalVolume: 0.15,
+    subtitleStyle: "cinema",
+    originalVolume: 0.12,
+    musicMood: "lofi",
+    blurMode: "inpaint",
+    antiReuse: true,
+    vocalSeparation: true,
+    trimSilence: false,
     autoBlur: true,
     boostGpu: true,
+    boostLevel: 75,
   },
   {
     id: "yt_story",
-    name: "Series / Kể Chuyện",
-    tag: "STORY",
-    desc: "Giọng Trúc Ly 1.05x · Nhịp cuốn hút",
+    name: "Hoạt Hình Tiên Hiệp / Series",
+    tag: "SERIES",
+    desc: "Giọng Trúc Ly 1.05x · Nhạc Epic sạch · Chuẩn ghép Full Bộ",
     mode: "voiceover",
     voice: "Trúc Ly",
     ttsSpeed: 1.05,
     subtitleStyle: "minimal",
     originalVolume: 0.12,
+    musicMood: "epic",
+    blurMode: "inpaint",
+    antiReuse: true,
+    vocalSeparation: true,
+    trimSilence: false,
     autoBlur: true,
     boostGpu: true,
+    boostLevel: 75,
+  },
+  {
+    id: "yt_knowledge",
+    name: "Podcast / Kiến Thức Sạch",
+    tag: "CLEAN",
+    desc: "Cắt khoảng lặng tăng nhịp · Xóa Delogo nhanh · Nhạc Lo-fi",
+    mode: "voiceover",
+    voice: "Hải Đăng",
+    ttsSpeed: 1.05,
+    subtitleStyle: "minimal",
+    originalVolume: 0.1,
+    musicMood: "lofi",
+    blurMode: "delogo",
+    antiReuse: true,
+    vocalSeparation: false,
+    trimSilence: true,
+    autoBlur: true,
+    boostGpu: true,
+    boostLevel: 50,
   },
   {
     id: "yt_sub_only",
     name: "Vietsub Chuẩn Gốc",
     tag: "PURE SUB",
-    desc: "Giữ 100% âm thanh gốc · Phụ đề nét",
+    desc: "Giữ 100% âm thanh gốc · Phụ đề nét không lồng tiếng",
     mode: "subtitle",
     voice: "Trúc Ly",
     ttsSpeed: 1.0,
     subtitleStyle: "minimal",
     originalVolume: 1.0,
+    musicMood: "",
+    blurMode: "delogo",
+    antiReuse: false,
+    vocalSeparation: false,
+    trimSilence: false,
     autoBlur: false,
     boostGpu: true,
-  },
-  {
-    id: "yt_master_gpu",
-    name: "Master Turbo GPU",
-    tag: "MAX SPEED",
-    desc: "Tối đa CUDA/NVENC · Tắt âm gốc 0% · Lồng tiếng 1.05x",
-    mode: "voiceover",
-    voice: "Trúc Ly",
-    ttsSpeed: 1.05,
-    subtitleStyle: "bold",
-    originalVolume: 0,
-    autoBlur: true,
-    boostGpu: true,
+    boostLevel: 50,
   },
 ];
 
 const SHORTS_PROFILES = [
   {
     id: "sh_viral_hook",
-    name: "Hook 3s Bùng Nổ",
+    name: "Drama Cao Trào 45s",
     tag: "VIRAL",
-    desc: "Nhịp nhanh 1.15x · Chữ to nổi bật · Dọc 9:16",
+    desc: "Nhịp 1.15x · Cắt khoảng lặng · Sub đậm + Chống Reused",
     mode: "voiceover",
     voice: "Trúc Ly",
     ttsSpeed: 1.15,
     subtitleStyle: "bold",
     originalVolume: 0.1,
+    musicMood: "action",
+    blurMode: "inpaint",
+    antiReuse: true,
+    vocalSeparation: true,
+    trimSilence: true,
     autoBlur: true,
     boostGpu: true,
+    boostLevel: 75,
   },
   {
     id: "sh_tiktok_fast",
-    name: "TikTok / Reels Nhanh",
+    name: "TikTok / Reels Nhanh 1.2x",
     tag: "1.20X",
-    desc: "Tốc độ 1.20x · Hải Đăng · Che logo tự động",
+    desc: "Hải Đăng 1.20x · Tách lời giữ nhịp · GPU Max 100%",
     mode: "voiceover",
     voice: "Hải Đăng",
     ttsSpeed: 1.2,
     subtitleStyle: "bold",
     originalVolume: 0.08,
+    musicMood: "",
+    blurMode: "inpaint",
+    antiReuse: true,
+    vocalSeparation: true,
+    trimSilence: true,
     autoBlur: true,
     boostGpu: true,
+    boostLevel: 100,
   },
   {
     id: "sh_movie_recap",
-    name: "Tóm Tắt Phim Ngắn",
+    name: "Tóm Tắt Anime / Tiên Hiệp",
     tag: "RECAP",
-    desc: "1.10x · Giữ 15% nhạc phim · Sub đậm rõ nét",
+    desc: "1.10x · Sub Neon nổi bật · Nhạc Epic không bản quyền",
     mode: "voiceover",
     voice: "Trúc Ly",
     ttsSpeed: 1.1,
-    subtitleStyle: "bold",
-    originalVolume: 0.15,
+    subtitleStyle: "neon",
+    originalVolume: 0.12,
+    musicMood: "epic",
+    blurMode: "inpaint",
+    antiReuse: true,
+    vocalSeparation: true,
+    trimSilence: false,
     autoBlur: true,
     boostGpu: true,
+    boostLevel: 75,
   },
   {
     id: "sh_sub_viral",
-    name: "Shorts Sub Gốc",
+    name: "Shorts Sub Gốc Đậm",
     tag: "ORIGINAL",
-    desc: "Chỉ Vietsub đậm · Giữ nguyên âm thanh viral",
+    desc: "Chỉ Vietsub Box · Giữ nguyên âm thanh gốc viral",
     mode: "subtitle",
     voice: "Trúc Ly",
     ttsSpeed: 1.0,
-    subtitleStyle: "bold",
+    subtitleStyle: "box",
     originalVolume: 1.0,
+    musicMood: "",
+    blurMode: "delogo",
+    antiReuse: false,
+    vocalSeparation: false,
+    trimSilence: false,
     autoBlur: false,
     boostGpu: true,
+    boostLevel: 50,
   },
 ];
+
+const PLATFORM_BADGE_MAP = {
+  bilibili: { label: "Bilibili", bg: "#00aeec", color: "#041b26" },
+  douyin: { label: "Douyin", bg: "#fe2c55", color: "#ffffff" },
+  rednote: { label: "RedNote", bg: "#ff2442", color: "#ffffff" },
+  youtube: { label: "YouTube", bg: "#ef4444", color: "#ffffff" },
+};
 
 function needsVietnameseTranslation(text) {
   return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u.test(String(text || ""));
@@ -256,6 +313,7 @@ function formatViews(views) {
 }
 
 export function StudioPage({ mode = "youtube" }) {
+  const router = useRouter();
   const isYoutube = mode === "youtube";
   const { client, status: engineStatus } = useEngine();
   const youtube = useYoutubeConnection();
@@ -272,9 +330,12 @@ export function StudioPage({ mode = "youtube" }) {
   const [voiceVolume, setVoiceVolume] = useState(1);
   const [musicPreview, setMusicPreview] = useState(null);
   const [musicPreviewBusy, setMusicPreviewBusy] = useState(false);
+  const [customVoices, setCustomVoices] = useState([]);
   const [customVoiceCount, setCustomVoiceCount] = useState(null);
   const [studioQueue, setStudioQueue] = useState(null);
   const [queueAllowed, setQueueAllowed] = useState(false);
+  const [scheduleTime, setScheduleTime] = useState("");
+  const [sleepWhenDone, setSleepWhenDone] = useState(false);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState(null);
@@ -292,11 +353,16 @@ export function StudioPage({ mode = "youtube" }) {
   const [processMode, setProcessMode] = useState("voiceover");
   const [voiceName, setVoiceName] = useState(isYoutube ? "Hải Đăng" : "Trúc Ly");
   const [ttsSpeed, setTtsSpeed] = useState(isYoutube ? 1.0 : 1.15);
-  const [subtitleStyle, setSubtitleStyle] = useState(isYoutube ? "minimal" : "bold");
-  const [originalVolume, setOriginalVolume] = useState(0.15);
+  const [subtitleStyle, setSubtitleStyle] = useState(isYoutube ? "cinema" : "bold");
+  const [originalVolume, setOriginalVolume] = useState(0.12);
+  const [blurMode, setBlurMode] = useState("inpaint");
+  const [antiReuse, setAntiReuse] = useState(true);
+  const [vocalSeparation, setVocalSeparation] = useState(true);
+  const [trimSilence, setTrimSilence] = useState(!isYoutube);
   const [autoBrandBlur, setAutoBrandBlur] = useState(true);
   const [boostGpu, setBoostGpu] = useState(true);
   const [boostLevel, setBoostLevel] = useState(75);
+  const [socialPublishing, setSocialPublishing] = useState(null);
   const [submittingIds, setSubmittingIds] = useState({});
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [batchSubmitting, setBatchSubmitting] = useState(false);
@@ -356,8 +422,14 @@ export function StudioPage({ mode = "youtube" }) {
     setTtsSpeed(profile.ttsSpeed);
     setSubtitleStyle(profile.subtitleStyle);
     setOriginalVolume(profile.originalVolume);
+    setMusicMood(profile.musicMood ?? "");
+    setBlurMode(profile.blurMode || "inpaint");
+    setAntiReuse(Boolean(profile.antiReuse));
+    setVocalSeparation(Boolean(profile.vocalSeparation));
+    setTrimSilence(Boolean(profile.trimSilence));
     setAutoBrandBlur(profile.autoBlur);
     setBoostGpu(profile.boostGpu);
+    if (profile.boostLevel !== undefined) setBoostLevel(profile.boostLevel);
     try {
       localStorage.setItem("reupai:boost-gpu", profile.boostGpu ? "1" : "0");
     } catch {}
@@ -396,8 +468,11 @@ export function StudioPage({ mode = "youtube" }) {
     client.json("/api/music/presets").then((data) => {
       if (live) setMusicPresets(data.presets || []);
     }).catch(() => {});
-    if (isYoutube) client.json("/api/voices/custom").then((data) => {
-      if (live) setCustomVoiceCount((data.voices || []).length);
+    client.json("/api/voices/custom").then((data) => {
+      if (!live) return;
+      const list = Array.isArray(data.voices) ? data.voices : [];
+      setCustomVoices(list);
+      setCustomVoiceCount(list.length);
     }).catch(() => {});
     // The 0.2.74 queue worker does not claim quota reservations. Enable direct
     // queue submission only when the published ledger explicitly disables quota.
@@ -434,14 +509,32 @@ export function StudioPage({ mode = "youtube" }) {
         client.json("/api/library/videos?limit=500"),
       ]);
       setSources(sourcesRes?.sources || sourcesRes?.items || []);
-      setVideos(videosRes?.videos || videosRes?.items || []);
+      let seeded = false;
+      try {
+        const rawSeed = window.sessionStorage.getItem("reupai:studio-seed");
+        if (rawSeed) {
+          window.sessionStorage.removeItem("reupai:studio-seed");
+          const parsedSeed = JSON.parse(rawSeed);
+          if (Array.isArray(parsedSeed?.videos) && parsedSeed.videos.length > 0) {
+            setVideos(parsedSeed.videos);
+            setFitFilter("all");
+            setNotice(`Đã nhận ${parsedSeed.videos.length} video từ Khám phá sang ${isYoutube ? "YouTube Studio" : "Shorts Studio"}.`);
+            seeded = true;
+          } else if (parsedSeed?.url) {
+            setSourceUrl(String(parsedSeed.url));
+          }
+        }
+      } catch {}
+      if (!seeded) {
+        setVideos(videosRes?.videos || videosRes?.items || []);
+      }
       await loadJobs();
     } catch (err) {
       setError(err.message || "Không thể tải dữ liệu nguồn từ Local Engine.");
     } finally {
       setLoading(false);
     }
-  }, [client, engineStatus, loadJobs]);
+  }, [client, engineStatus, isYoutube, loadJobs]);
 
   useEffect(() => {
     loadInitial();
@@ -669,6 +762,16 @@ export function StudioPage({ mode = "youtube" }) {
   const canMerge = selectedCount >= 2 && selectedCount <= 10 && mergeModes.length > 0;
   const useStudioQueue = queueAllowed && Boolean(studioQueue);
 
+  const medianViews = useMemo(() => {
+    const nums = videos
+      .map((v) => Number(v?.play_count || v?.views || 0))
+      .filter((n) => n > 0)
+      .sort((a, b) => a - b);
+    if (!nums.length) return 0;
+    const mid = Math.floor(nums.length / 2);
+    return nums.length % 2 ? nums[mid] : Math.round((nums[mid - 1] + nums[mid]) / 2);
+  }, [videos]);
+
   function buildStudioPayload(video) {
     const id = video.video_id || video.platform_video_id;
     return {
@@ -685,6 +788,15 @@ export function StudioPage({ mode = "youtube" }) {
       bgm_mood: musicMood || null,
       music_volume: musicVolume,
       auto_brand_blur: Boolean(autoBrandBlur),
+      blur_mode: blurMode,
+      clean_video_ai: Boolean(autoBrandBlur) && blurMode === "inpaint",
+      clean_video_mode: blurMode,
+      anti_reuse: Boolean(antiReuse),
+      anti_reuse_zoom: antiReuse ? 1.04 : 1.0,
+      anti_reuse_speed: antiReuse ? 1.03 : 1.0,
+      anti_reuse_color: Boolean(antiReuse),
+      vocal_separation: Boolean(vocalSeparation),
+      trim_silence: Boolean(trimSilence),
       voice: voiceName,
       tts_speed: Number(ttsSpeed) || 1.0,
       source_language: "auto",
@@ -692,7 +804,7 @@ export function StudioPage({ mode = "youtube" }) {
       output_format: "video",
       boost_gpu: boostGpu,
       ocr_use_gpu: boostGpu,
-      ocr_parallelism: boostGpu ? 4 : 2,
+      ocr_parallelism: boostGpu ? (boostLevel >= 75 ? 4 : 2) : 1,
     };
   }
 
@@ -760,7 +872,11 @@ export function StudioPage({ mode = "youtube" }) {
           boost_level: boostGpu ? boostLevel : 0,
           config,
         }));
-        const result = await studioPost(client, "/api/desktop/queue/enqueue", { items });
+        const result = await studioPost(client, "/api/desktop/queue/enqueue", {
+          items,
+          schedule_time: scheduleTime || undefined,
+          post_action: sleepWhenDone ? "sleep" : "none",
+        });
         for (const item of result.items || []) accepted.add(item.video_id);
         if (result.queue) setStudioQueue(result.queue);
       } else {
@@ -822,6 +938,12 @@ export function StudioPage({ mode = "youtube" }) {
           </div>
         </div>
 
+        <div className="studio-steps-ribbon" aria-label="Quy trình 3 bước">
+          <div className="studio-step-chip"><span className="studio-step-num">1</span><span>Chọn nguồn hoặc <strong>kéo từ Khám phá</strong></span></div>
+          <div className="studio-step-chip"><span className="studio-step-num">2</span><span>Chọn <strong>Ngách ăn tiền</strong> &amp; Vũ khí AI</span></div>
+          <div className="studio-step-chip"><span className="studio-step-num">3</span><span>{isYoutube ? "Gộp Full · Tạo Thumb · Đăng YouTube" : "Cắt Highlight 9:16 · Safe-Zone · Đăng Đa Kênh"}</span></div>
+        </div>
+
         <div className="studio-profiles-grid" role="group" aria-label="Cấu hình Pro 1 chạm">
           {profiles.map((profile) => (
             <button
@@ -861,6 +983,9 @@ export function StudioPage({ mode = "youtube" }) {
             <Icon name="search" size={15} />
             {scanning ? "Đang quét…" : "Quét & lọc nguồn"}
           </button>
+          <Link href="/discover" className="btn secondary" title="Tìm kiếm video Bilibili, Douyin, RedNote, YouTube theo từ khóa">
+            Khám phá nguồn ↗
+          </Link>
         </form>
 
         {(douyinAuthNeeded || isDouyinAuthError(error)) && (
@@ -914,7 +1039,16 @@ export function StudioPage({ mode = "youtube" }) {
               Giọng đọc
               <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                 <select value={voiceName} onChange={(e) => setVoiceName(e.target.value)}>
-                  {VIETNAMESE_TTS_VOICES.map((v) => <option key={v.value} value={v.value}>{v.label}</option>)}
+                  <optgroup label="Giọng AI mặc định">
+                    {VIETNAMESE_TTS_VOICES.map((v) => <option key={v.value} value={v.value}>{v.label}</option>)}
+                  </optgroup>
+                  {customVoices.length > 0 && (
+                    <optgroup label="Giọng thương hiệu 10s (Clone)">
+                      {customVoices.map((cv) => (
+                        <option key={cv.id} value={`clone:${cv.id}`}>🎙 {cv.name} ({cv.duration_sec}s)</option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
                 <button type="button" className="btn secondary" onClick={(e) => playVoicePreview(voiceName, { button: e.currentTarget, onError: (msg) => setError(msg) })}>🔊 Nghe thử</button>
               </div>
@@ -932,13 +1066,24 @@ export function StudioPage({ mode = "youtube" }) {
             <label>Âm lượng giọng {Math.round(voiceVolume * 100)}%
               <input type="range" min="0" max="1.5" step="0.05" value={voiceVolume} onChange={(event) => setVoiceVolume(Number(event.target.value))} />
             </label>
-            {isYoutube && customVoiceCount !== null && <Link className="btn secondary" href="/studio/auto-pipeline#voice">Mẫu giọng nhân bản ({customVoiceCount})</Link>}
+            {customVoiceCount !== null && <Link className="btn secondary" href="/studio/auto-pipeline#voice">Giọng Clone 10s ({customVoiceCount})</Link>}
           </>}
           <label>
             Kiểu Sub
             <select value={subtitleStyle} onChange={(e) => setSubtitleStyle(e.target.value)}>
               <option value="minimal">Cinema Clean</option>
               <option value="bold">Viral Bold</option>
+              <option value="cinema">Phim Vàng</option>
+              <option value="neon">Neon Phát Sáng</option>
+              <option value="box">Hộp Nền Tối</option>
+            </select>
+          </label>
+          <label>
+            Xóa chữ gốc
+            <select value={blurMode} onChange={(e) => setBlurMode(e.target.value)}>
+              <option value="inpaint">Xóa sạch AI (LaMa HD)</option>
+              <option value="delogo">Nội suy mượt (Delogo)</option>
+              <option value="blur">Làm mờ (Boxblur)</option>
             </select>
           </label>
           <label>
@@ -954,6 +1099,18 @@ export function StudioPage({ mode = "youtube" }) {
           <label className="studio-check-pill">
             <input type="checkbox" checked={autoBrandBlur} onChange={(e) => setAutoBrandBlur(e.target.checked)} />
             <span>Che Watermark</span>
+          </label>
+          <label className="studio-check-pill" title="Zoom nhẹ + chỉnh nhịp + đổi màu chống Reused Content">
+            <input type="checkbox" checked={antiReuse} onChange={(e) => setAntiReuse(e.target.checked)} />
+            <span>Anti-Reuse</span>
+          </label>
+          <label className="studio-check-pill" title="Tách lời thoại gốc, giữ nhạc nền nguyên bản sạch">
+            <input type="checkbox" checked={vocalSeparation} onChange={(e) => setVocalSeparation(e.target.checked)} />
+            <span>Tách lời giữ nhạc</span>
+          </label>
+          <label className="studio-check-pill" title="Tự cắt khoảng lặng giúp video dồn dập hơn">
+            <input type="checkbox" checked={trimSilence} onChange={(e) => setTrimSilence(e.target.checked)} />
+            <span>Cắt khoảng lặng</span>
           </label>
           <label className="boost-gpu-toggle" title="Tăng tốc GPU tối đa (CUDA / NVENC / OCR GPU / đa luồng)">
             <input type="checkbox" checked={boostGpu} onChange={(e) => { const next = e.target.checked; setBoostGpu(next); try { localStorage.setItem("reupai:boost-gpu", next ? "1" : "0"); } catch {} }} />
@@ -1056,6 +1213,18 @@ export function StudioPage({ mode = "youtube" }) {
               <span className="status">{selectedCount} đã chọn</span>
             </div>
             <div className="studio-batch-actions">
+              {useStudioQueue && (
+                <>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "11.5px" }}>
+                    <span>Hẹn giờ:</span>
+                    <input type="time" value={scheduleTime} onChange={(e) => setScheduleTime(e.target.value)} style={{ minHeight: "30px", padding: "0 7px" }} />
+                  </label>
+                  <label className="studio-check-pill">
+                    <input type="checkbox" checked={sleepWhenDone} onChange={(e) => setSleepWhenDone(e.target.checked)} />
+                    <span>Sleep khi xong</span>
+                  </label>
+                </>
+              )}
               {isYoutube && <button type="button" className="btn secondary" disabled={!canMerge || batchSubmitting}
                 title="Chọn 2–10 tập đã xuất cùng chế độ Vietsub hoặc Voice"
                 onClick={() => setMediaTool({
@@ -1087,9 +1256,20 @@ export function StudioPage({ mode = "youtube" }) {
               const isSelected = selectedIds.has(id);
               const smartHook = hookPreviewId === id ? buildSmartHook(video, isYoutube, translatedTitles[id]) : null;
               const isTranslatingHook = hookPreviewId === id && translatingHookId === id && !translatedTitles[id];
+              const pKey = String(video.platform || "bilibili").toLowerCase();
+              const pBadge = PLATFORM_BADGE_MAP[pKey] || PLATFORM_BADGE_MAP.bilibili;
+              const outlierRatio = medianViews > 0 && meta.views > 0 ? Number((meta.views / medianViews).toFixed(1)) : 0;
               return (
                 <article className={`studio-card ${isSelected ? "is-selected" : ""}`} key={id}>
                   <VideoCover client={client} video={video}>
+                    <div className="studio-platform-badge">
+                      <span className="studio-platform-pill" style={{ background: pBadge.bg, color: pBadge.color }}>
+                        {pBadge.label}
+                      </span>
+                      {outlierRatio >= 2 && (
+                        <span className="studio-outlier-pill">×{outlierRatio} trung vị</span>
+                      )}
+                    </div>
                     <label className="studio-select-box" title="Chọn xử lý hàng loạt">
                       <input type="checkbox" checked={isSelected} onChange={() => toggleSelectCard(id)} />
                     </label>
@@ -1165,15 +1345,33 @@ export function StudioPage({ mode = "youtube" }) {
                           Xem
                         </button>
                       )}
-                      {mediaItem && <button type="button" className="btn secondary" onClick={() => setMediaTool({
-                        type: isYoutube ? "hook" : "highlights",
-                        item: mediaItem,
-                        title: translatedTitles[id] || video.title_vi || video.translated_title || (needsVietnameseTranslation(video.title) ? "" : cleanHookSourceTitle(video.title)),
-                      })}>{isYoutube ? "Ảnh Hook" : "Cắt highlight"}</button>}
+                      {(mediaItem || video.file_path || video.downloaded) && (
+                        <button
+                          type="button"
+                          className="btn secondary"
+                          onClick={() => setMediaTool({
+                            type: isYoutube ? "hook" : "highlights",
+                            item: mediaItem || { video_id: id, channel: "default", mode: processMode, title: video.title || id, duration: meta.sec, file_path: video.file_path || `/api/stream/${encodeURIComponent(id)}?channel=default&mode=${encodeURIComponent(processMode)}` },
+                            title: translatedTitles[id] || video.title_vi || video.translated_title || (needsVietnameseTranslation(video.title) ? "" : cleanHookSourceTitle(video.title)),
+                          })}
+                        >
+                          {isYoutube ? "Ảnh Hook & BQ" : "Cắt highlight"}
+                        </button>
+                      )}
                       {mediaItem && youtube.connection?.connected && (
                         <button type="button" className="btn secondary" onClick={() => setPublishing(mediaItem)}>
                           <Icon name="upload" size={14} />
-                          Đăng
+                          Đăng YT
+                        </button>
+                      )}
+                      {mediaItem && (
+                        <button type="button" className="btn secondary" onClick={() => setSocialPublishing({ item: mediaItem, provider: isYoutube ? "facebook" : "tiktok" })}>
+                          TikTok / Reels
+                        </button>
+                      )}
+                      {mediaItem && (
+                        <button type="button" className="btn secondary" onClick={() => router.push("/studio/recap")} title="Viết lại kịch bản AI (Anti-Reuse)">
+                          Viết lại AI
                         </button>
                       )}
                     </div>
@@ -1185,9 +1383,10 @@ export function StudioPage({ mode = "youtube" }) {
         )}
       </section>
 
-      {preview && <PreviewDialog client={client} item={preview} onClose={() => setPreview(null)} onError={setError} onPublish={youtube.connection?.connected ? (item) => { setPreview(null); setPublishing(item); } : undefined} onEdit={(item) => { setPreview(null); setEditor(item); }} />}
+      {preview && <PreviewDialog client={client} item={preview} defaultSafeZone={!isYoutube} onClose={() => setPreview(null)} onError={setError} onPublish={youtube.connection?.connected ? (item) => { setPreview(null); setPublishing(item); } : undefined} onSocial={(item) => { setPreview(null); setSocialPublishing({ item, provider: isYoutube ? "facebook" : "tiktok" }); }} onEdit={(item) => { setPreview(null); setEditor(item); }} />}
       {editor && <OutputEditor client={client} item={editor} onClose={() => setEditor(null)} onError={setError} onQueued={() => { setNotice("Đã vào hàng đợi xuất lại."); setEditor(null); loadJobs(); }} />}
       {publishing && youtube.connection?.connected && <YoutubePublishDialog client={client} item={publishing} connection={youtube.connection} onClose={() => setPublishing(null)} />}
+      {socialPublishing && <SocialPublishDialog client={client} item={socialPublishing.item} initialProvider={socialPublishing.provider} onClose={() => setSocialPublishing(null)} />}
       {mediaTool?.type === "highlights" && <ShortsHighlightsDialog client={client} item={mediaTool.item} onClose={() => setMediaTool(null)} />}
       {mediaTool?.type === "merge" && <MergeStudioDialog client={client} episodes={mediaTool.items} modes={mediaTool.modes} onClose={() => setMediaTool(null)} />}
       {mediaTool?.type === "hook" && <HookStudioDialog client={client} item={mediaTool.item} initialTitle={mediaTool.title}

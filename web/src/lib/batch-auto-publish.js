@@ -1,3 +1,5 @@
+import { recordChannelActivity } from "./channel-activity.js";
+
 export const BATCH_AUTO_PUBLISH_PREF_KEY = 'reup.batch.autoPublishPref.v1';
 
 const SOCIAL_SAVED_KEY_PREFIX = 'reupai:social-saved:';
@@ -321,8 +323,15 @@ export function writeBatchAutoPublishPrefs(storage, prefs = {}) {
     }
 }
 
+function isSent(job, provider) {
+    return job?.state === 'completed'
+        || (provider === 'facebook' && job?.state === 'complete')
+        || (provider === 'tiktok' && job?.state === 'sent');
+}
+
 async function pollUploadJob(youtubeApi, pollPath, {
     label = 'MXH',
+    provider,
     onStage,
     intervalMs = 2000,
     maxWaitMs = 20 * 60 * 1000,
@@ -335,7 +344,7 @@ async function pollUploadJob(youtubeApi, pollPath, {
         if (onStage) {
             onStage(`Đang đăng ${label} (${pct}%)…`);
         }
-        if (job?.state === 'completed') {
+        if (isSent(job, provider)) {
             return job;
         }
         if (job?.state === 'failed') {
@@ -467,14 +476,15 @@ export async function generateAndPublishEpisode({
                         publish_at: scheduleIso,
                     }),
                 });
-                const finalJob = initialJob?.state === 'completed'
+                const finalJob = isSent(initialJob, 'youtube')
                     ? initialJob
                     : await pollUploadJob(
                         youtubeApi,
                         `uploads/${encodeURIComponent(initialJob?.id || requestId)}`,
-                        { label: 'YouTube', onStage },
+                        { label: 'YouTube', provider: 'youtube', onStage },
                     );
                 results.youtube = finalJob;
+                recordChannelActivity(accountId, 'youtube', finalJob.channel || { id: youtubeConfig.channelId }, finalJob.id || requestId);
             } catch (err) {
                 errors.push(`YouTube: ${err?.message || 'Lỗi tải lên'}`);
             }
@@ -500,14 +510,17 @@ export async function generateAndPublishEpisode({
                         message: metadata.socialMessage,
                     }),
                 });
-                const finalJob = initialJob?.state === 'completed'
+                const finalJob = isSent(initialJob, 'facebook')
                     ? initialJob
                     : await pollUploadJob(
                         youtubeApi,
                         `social/facebook/publish/${encodeURIComponent(initialJob?.id || requestId)}`,
-                        { label: 'Facebook Page', onStage },
+                        { label: 'Facebook Page', provider: 'facebook', onStage },
                     );
                 results.facebook = finalJob;
+                if (!facebookSaved.target.accountId || facebookSaved.target.accountId === accountId) {
+                    recordChannelActivity(accountId, 'facebook', facebookSaved.target, finalJob.id || requestId);
+                }
             } catch (err) {
                 errors.push(`Facebook: ${err?.message || 'Lỗi đăng bài'}`);
             }
@@ -533,14 +546,17 @@ export async function generateAndPublishEpisode({
                         message: metadata.socialMessage,
                     }),
                 });
-                const finalJob = initialJob?.state === 'completed'
+                const finalJob = isSent(initialJob, 'tiktok')
                     ? initialJob
                     : await pollUploadJob(
                         youtubeApi,
                         `social/tiktok/publish/${encodeURIComponent(initialJob?.id || requestId)}`,
-                        { label: 'TikTok', onStage },
+                        { label: 'TikTok', provider: 'tiktok', onStage },
                     );
                 results.tiktok = finalJob;
+                if (!tiktokSaved.target.accountId || tiktokSaved.target.accountId === accountId) {
+                    recordChannelActivity(accountId, 'tiktok', tiktokSaved.target, finalJob.id || requestId);
+                }
             } catch (err) {
                 errors.push(`TikTok: ${err?.message || 'Lỗi đăng bài'}`);
             }

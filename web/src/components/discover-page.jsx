@@ -245,6 +245,24 @@ export function DiscoverPage() {
     router.push(`/sources?url=${encodeURIComponent(videoUrl)}`);
   };
 
+  const sendToStudio = (targetPath) => {
+    const picked = (result?.videos || []).filter((v) => selectedIds.has(v.video_id));
+    const list = picked.length > 0 ? picked : (result?.videos || []).slice(0, 12);
+    if (!list.length) return;
+    try {
+      window.sessionStorage.setItem("reupai:studio-seed", JSON.stringify({
+        videos: list.map((v) => ({
+          ...v,
+          platform_video_id: v.video_id,
+          cover_url: v.thumbnail || "",
+          play_count: v.view_count || 0,
+          duration_sec: v.duration || 0,
+        })),
+      }));
+    } catch {}
+    router.push(targetPath);
+  };
+
   const openSeriesList = async (item) => {
     if (!client) return;
     setError("");
@@ -501,6 +519,12 @@ export function DiscoverPage() {
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
               <button type="button" className="btn" onClick={toggleSelectAll} disabled={!videos.length}>
                 {selectedIds.size === videos.length && videos.length > 0 ? "Bỏ chọn hết" : "Chọn hết"}
+              </button>
+              <button type="button" className="btn" onClick={() => sendToStudio("/studio/youtube")} disabled={!videos.length} title="Đẩy video đã chọn (hoặc top kết quả) sang YouTube Studio 16:9">
+                → YouTube Studio
+              </button>
+              <button type="button" className="btn" onClick={() => sendToStudio("/studio/shorts")} disabled={!videos.length} title="Đẩy video đã chọn (hoặc top kết quả) sang Shorts Studio 9:16">
+                → Shorts Studio
               </button>
               <button type="button" className="btn primary" onClick={enqueueSelected} disabled={!selectedIds.size || queuing}>
                 {queuing ? "Đang đẩy hàng đợi…" : `+ Đẩy vào hàng đợi (${selectedIds.size})`}
