@@ -609,14 +609,6 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                             <option value="th">Tiếng Thái</option>
                         </select>
                     </label>
-                    <label>Số khung hình quét mỗi giây
-                        <input id="processOcrFps" type="range" min="0.5" max="10" step="0.5" value="2">
-                        <output data-for="processOcrFps">2 fps</output>
-                    </label>
-                    <label>Ngưỡng tin cậy OCR
-                        <input id="processOcrConfidence" type="range" min="0.2" max="0.9" step="0.05" value="0.45">
-                        <output data-for="processOcrConfidence">45%</output>
-                    </label>
                     <label>Số luồng CPU
                         <select id="processOcrParallelism">
                             <option value="1">1 · Ít tải máy</option>
@@ -625,6 +617,14 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                             <option value="6">6</option>
                             <option value="8">8 · Tải CPU cao</option>
                         </select>
+                    </label>
+                    <label>Số khung hình quét mỗi giây
+                        <input id="processOcrFps" type="range" min="0.5" max="10" step="0.5" value="2">
+                        <output data-for="processOcrFps">2 fps</output>
+                    </label>
+                    <label>Ngưỡng tin cậy OCR
+                        <input id="processOcrConfidence" type="range" min="0.2" max="0.9" step="0.05" value="0.45">
+                        <output data-for="processOcrConfidence">45%</output>
                     </label>
                     <label class="process-check-option">
                         <input id="processOcrUseGpu" type="checkbox">
