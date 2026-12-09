@@ -11,6 +11,7 @@ import { OutputEditor } from "./output-editor";
 import { YoutubePublishDialog } from "./youtube-publish-dialog";
 import { SocialPublishDialog } from "./social-publish-dialog";
 import { HookStudioDialog, MergeStudioDialog, ShortsHighlightsDialog, studioPost } from "./studio-media-tools";
+import { DEFAULT_SHORTS_THEME, ShortsThemeDesigner } from "./shorts-theme-designer";
 import { VIETNAMESE_TTS_VOICES, playVoicePreview } from "../lib/tts-voices";
 import { prepareSourceInput, videoUrlForIdentity } from "../lib/source-url-input";
 import { releaseBillingToken, reserveBillingToken } from "../lib/billing-reserve";
@@ -448,6 +449,7 @@ export function StudioPage({ mode = "youtube" }) {
   const [hotSort, setHotSort] = useState("newest");
   const [hotSearching, setHotSearching] = useState(false);
   const [hotTranslatedQuery, setHotTranslatedQuery] = useState("");
+  const [shortsTheme, setShortsTheme] = useState(DEFAULT_SHORTS_THEME);
   const listSectionRef = useRef(null);
   const pollRef = useRef(null);
 
@@ -982,7 +984,8 @@ export function StudioPage({ mode = "youtube" }) {
       platform: video.platform || "bilibili",
       channel: "default",
       mode: processMode,
-      aspect_ratio: isYoutube ? "16:9" : "9:16",
+      aspect_ratio: isYoutube ? "youtube" : "shorts",
+      shorts_theme: !isYoutube && shortsTheme?.enabled ? shortsTheme : null,
       subtitle_style: subtitleStyle,
       original_volume: Number(originalVolume),
       voice_volume: voiceVolume,
@@ -1460,6 +1463,14 @@ export function StudioPage({ mode = "youtube" }) {
           </label>}
           <span className="studio-aspect-pill">Tỷ lệ: {isYoutube ? "16:9 Ngang" : "9:16 Dọc"}</span>
         </div>
+        {!isYoutube && (
+          <ShortsThemeDesigner
+            value={shortsTheme}
+            onChange={setShortsTheme}
+            client={client}
+            connected={engineStatus === "connected"}
+          />
+        )}
         {musicPresets.length > 0 && <div className="studio-preset-bar">
           <label>Nhạc nền
             <select value={musicMood} onChange={(event) => { setMusicMood(event.target.value); setMusicPreview(null); }}>

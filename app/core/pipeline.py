@@ -2611,6 +2611,7 @@ def render_voiceover(
     subtitle_style="minimal",
 
     aspect_ratio=None,
+    shorts_theme=None,
 
     logo_size=None,
     logo_width=None,
@@ -2699,6 +2700,7 @@ def render_voiceover(
     renderer.FONT_SIZE_OVERRIDE = font_size
     renderer.SUBTITLE_STYLE = subtitle_style
     renderer.OUTPUT_ASPECT_RATIO = aspect_ratio
+    renderer.SHORTS_THEME = shorts_theme if isinstance(shorts_theme, dict) and shorts_theme.get("enabled") else None
     renderer.LOGO_SIZE_OVERRIDE = logo_size
     renderer.LOGO_WIDTH_OVERRIDE = logo_width
     renderer.LOGO_HEIGHT_OVERRIDE = logo_height
@@ -2811,6 +2813,7 @@ def render_subtitle_only(
     subtitle_style="minimal",
 
     aspect_ratio=None,
+    shorts_theme=None,
 
     logo_size=None,
     logo_width=None,
@@ -2893,6 +2896,7 @@ def render_subtitle_only(
     renderer.FONT_SIZE_OVERRIDE = font_size
     renderer.SUBTITLE_STYLE = subtitle_style
     renderer.OUTPUT_ASPECT_RATIO = aspect_ratio
+    renderer.SHORTS_THEME = shorts_theme if isinstance(shorts_theme, dict) and shorts_theme.get("enabled") else None
     renderer.LOGO_SIZE_OVERRIDE = logo_size
     renderer.LOGO_WIDTH_OVERRIDE = logo_width
     renderer.LOGO_HEIGHT_OVERRIDE = logo_height
@@ -3108,6 +3112,7 @@ def rerender_existing_output(
             "font_size": config.get("subtitle_font_size"),
             "subtitle_style": config.get("subtitle_style", "minimal"),
             "aspect_ratio": config.get("aspect_ratio"),
+            "shorts_theme": config.get("shorts_theme"),
             "logo_size": config.get("logo_size"),
             "logo_width": config.get("logo_width"),
             "logo_height": config.get("logo_height"),
@@ -4660,6 +4665,7 @@ def pipeline(
                 subtitle_style=config.get("subtitle_style", "minimal"),
 
                 aspect_ratio=config.get("aspect_ratio"),
+                shorts_theme=config.get("shorts_theme"),
 
                 logo_size=config.get("logo_size"),
                 logo_width=config.get("logo_width"),
@@ -4725,6 +4731,7 @@ def pipeline(
                 subtitle_style=config.get("subtitle_style", "minimal"),
 
                 aspect_ratio=config.get("aspect_ratio"),
+                shorts_theme=config.get("shorts_theme"),
 
                 logo_size=config.get("logo_size"),
                 logo_width=config.get("logo_width"),

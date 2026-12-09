@@ -307,6 +307,7 @@ FONT_SIZE_OVERRIDE = None
 SUBTITLE_STYLE = "minimal"
 
 OUTPUT_ASPECT_RATIO = None
+SHORTS_THEME = None
 LOGO_SIZE_OVERRIDE = None
 LOGO_WIDTH_OVERRIDE = None
 LOGO_HEIGHT_OVERRIDE = None
@@ -6189,11 +6190,11 @@ def _anti_reuse_atempo_filter():
 def _resolve_output_target_geometry(video_width: int, video_height: int) -> dict | None:
     """Return crop/scale geometry for OUTPUT_ASPECT_RATIO, or None when native frame aspect is kept."""
     vw, vh = max(2, int(video_width)), max(2, int(video_height))
-    if OUTPUT_ASPECT_RATIO in {"shorts", "tiktok"}:
+    if OUTPUT_ASPECT_RATIO in {"shorts", "tiktok", "9:16"}:
         tw, th = 1080, 1920
     elif OUTPUT_ASPECT_RATIO == "facebook":
         tw, th = 1080, 1350
-    elif OUTPUT_ASPECT_RATIO == "youtube":
+    elif OUTPUT_ASPECT_RATIO in {"youtube", "16:9"}:
         tw, th = 1920, 1080
     else:
         return None
@@ -6427,11 +6428,45 @@ def build_video_filter(
     # 3) Resize/Crop OUTPUT_ASPECT_RATIO BEFORE logo & subtitles so logo/subtitles always fit inside output frame!
     needs_output_resize = bool(out_geom)
     if out_geom:
-        parts.append(
-            f"[{current}]crop={out_geom['crop_w']}:{out_geom['crop_h']}:{out_geom['crop_x']}:{out_geom['crop_y']},"
-            f"scale={out_geom['target_w']}:{out_geom['target_h']}[resized]"
-        )
-        current = "resized"
+        shorts_theme_applied = False
+        if (
+            OUTPUT_ASPECT_RATIO in {"shorts", "tiktok", "9:16"}
+            and isinstance(SHORTS_THEME, dict)
+            and SHORTS_THEME.get("enabled")
+        ):
+            try:
+                import tempfile
+                from services.shorts_theme_renderer import render_shorts_theme_canvas
+
+                sig_raw = json.dumps(SHORTS_THEME, sort_keys=True, ensure_ascii=False, default=str)
+                sig_hash = hashlib.sha1(sig_raw.encode("utf-8")).hexdigest()[:12]
+                theme_png = Path(tempfile.gettempdir()) / f"reup_shorts_theme_{sig_hash}.png"
+                if not theme_png.is_file():
+                    theme_info = render_shorts_theme_canvas(SHORTS_THEME, theme_png)
+                else:
+                    vh_cfg = max(560, min(920, int(SHORTS_THEME.get("video_height") or 700)))
+                    vh_cfg = (vh_cfg // 2) * 2
+                    vy_cfg = ((1920 - vh_cfg) // 2 // 2) * 2
+                    theme_info = {"canvas_path": str(theme_png), "video_h": vh_cfg, "video_y": vy_cfg}
+                escaped_theme = str(theme_info["canvas_path"]).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+                vh = int(theme_info["video_h"])
+                vy = int(theme_info["video_y"])
+                parts.append(f"movie='{escaped_theme}',format=rgba[shorts_theme_bg]")
+                parts.append(
+                    f"[{current}]scale=1080:{vh}:force_original_aspect_ratio=decrease,"
+                    f"pad=1080:{vh}:(ow-iw)/2:(oh-ih)/2:black[shorts_mid]"
+                )
+                parts.append(f"[shorts_theme_bg][shorts_mid]overlay=x=0:y={vy}:format=auto[resized]")
+                current = "resized"
+                shorts_theme_applied = True
+            except Exception as exc:
+                print(f"[SHORTS THEME] Khong the render canvas theme ({exc}), dung crop 9:16 mac dinh.")
+        if not shorts_theme_applied:
+            parts.append(
+                f"[{current}]crop={out_geom['crop_w']}:{out_geom['crop_h']}:{out_geom['crop_x']}:{out_geom['crop_y']},"
+                f"scale={out_geom['target_w']}:{out_geom['target_h']}[resized]"
+            )
+            current = "resized"
 
     # 3b) Chen logo kenh (hinh chu nhat / vuong / tron tuy chon)
     if logo_input_index is not None:
@@ -7345,6 +7380,7 @@ def _render_checkpoint_signature(region, mode: str, use_voice: bool, use_music: 
         "mode": mode,
         "region": normalize_region(region),
         "aspect": OUTPUT_ASPECT_RATIO,
+        "shorts_theme": SHORTS_THEME if isinstance(SHORTS_THEME, dict) and SHORTS_THEME.get("enabled") else None,
         "orig_vol": round(_original_volume_gain(ORIGINAL_VOLUME), 4),
         "voice_vol": float(VOICE_VOLUME),
         "music_vol": float(MUSIC_VOLUME),

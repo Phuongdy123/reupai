@@ -574,6 +574,7 @@ class ProcessRequest(BaseModel):
     logo_text: Optional[str] = None
     logo_data: Optional[str] = None
     logo_filename: Optional[str] = None
+    shorts_theme: Optional[dict[str, Any]] = None
     music_url: Optional[str] = None
     music_data: Optional[str] = None
     music_filename: Optional[str] = None

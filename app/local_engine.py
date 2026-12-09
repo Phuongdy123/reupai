@@ -2923,6 +2923,18 @@ def studio_auto_pipeline_list(_: bool = Depends(require_token)):
     return {"ok": True, "runs": list_auto_pipeline_runs()}
 
 
+@app.post("/api/studio/shorts-theme/ai-generate")
+def studio_shorts_theme_ai_generate(payload: dict[str, Any], _: bool = Depends(require_token)):
+    """Generate a reusable 9:16 Shorts Theme (colors, title, caption, stylized top/bottom artwork)."""
+    from services.shorts_theme_renderer import generate_ai_shorts_theme
+
+    theme = generate_ai_shorts_theme(
+        prompt=str(payload.get("prompt") or ""),
+        video_title=str(payload.get("video_title") or ""),
+    )
+    return {"ok": True, "theme": theme}
+
+
 @app.get("/api/voices/custom")
 def voices_custom_list(_: bool = Depends(require_token)):
     from services.voice_cloning import list_custom_voices

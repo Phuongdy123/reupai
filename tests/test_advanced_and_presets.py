@@ -275,6 +275,45 @@ class AdvancedAndPresetsTests(unittest.TestCase):
         self.assertEqual(done["status"], "completed")
         self.assertEqual(done["platforms"], [])
 
+    def test_shorts_theme_canvas_ai_generator_and_ffmpeg_filter(self):
+        from PIL import Image
+        from services import final_renderer, translator
+        from services.shorts_theme_renderer import generate_ai_shorts_theme, render_shorts_theme_canvas
+
+        with patch.object(translator, "_is_offline_mode", return_value=True):
+            ai_theme = generate_ai_shorts_theme("Game TFT vàng neon highlight", "Teamfight Tactics")
+        self.assertTrue(ai_theme["enabled"])
+        self.assertEqual(ai_theme["preset_id"], "gaming_gold")
+        self.assertTrue(ai_theme["top_image_data"].startswith("data:image/jpeg;base64,"))
+        self.assertTrue(ai_theme["bottom_image_data"].startswith("data:image/jpeg;base64,"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            canvas_file = Path(tmp) / "theme.png"
+            geom = render_shorts_theme_canvas(ai_theme, canvas_file)
+            self.assertTrue(canvas_file.is_file())
+            with Image.open(canvas_file) as im:
+                self.assertEqual(im.size, (1080, 1920))
+            self.assertEqual(geom["video_w"], 1080)
+            self.assertEqual(geom["video_h"], 700)
+
+        region = {
+            "video": {"width": 1920, "height": 1080},
+            "subtitle_blur": {"x": 200, "y": 900, "width": 1520, "height": 120},
+            "watermark_blurs": [],
+        }
+        with patch.object(final_renderer, "OUTPUT_ASPECT_RATIO", "shorts"), \
+             patch.object(final_renderer, "SHORTS_THEME", ai_theme), \
+             patch.object(final_renderer, "ANTI_REUSE_ENABLED", False), \
+             patch.object(final_renderer, "ANTI_REUSE_MIRROR", False), \
+             patch.object(final_renderer, "ANTI_REUSE_COLOR", False), \
+             patch.object(final_renderer, "FLOATING_TAG_ENABLED", False), \
+             patch.object(final_renderer, "OUTRO_CTA_ENABLED", False), \
+             patch.object(final_renderer, "LOGO_MODE", "none"):
+            vf = final_renderer.build_video_filter(region)
+        self.assertIn("[shorts_theme_bg]", vf)
+        self.assertIn("[shorts_mid]", vf)
+        self.assertIn("overlay=x=0:y=610", vf)
+
 
 if __name__ == "__main__":
     unittest.main()
