@@ -301,7 +301,23 @@ export function RecapStudioPage() {
           message: st?.message || st?.stage || "Đang xử lý lại video theo kịch bản mới…",
         });
         if (statusStr === "completed" || statusStr === "done") {
-          setApplyJob({ status: "completed", progress: 100, message: "✓ Đã xử lý lại video theo kịch bản mới hoàn tất! Xem ngay trong mục Thành phẩm." });
+          const chName = picked.channel || "default";
+          const streamPath = `/api/stream/${encodeURIComponent(picked.video_id)}?channel=${encodeURIComponent(chName)}&mode=${encodeURIComponent(pollMode)}`;
+          const downloadPath = `/api/result/${encodeURIComponent(picked.video_id)}?channel=${encodeURIComponent(chName)}&mode=${encodeURIComponent(pollMode)}`;
+          let videoUrl = "";
+          try {
+            videoUrl = await client.mediaUrl(streamPath, { refresh: true });
+          } catch {}
+          setApplyJob({
+            status: "completed",
+            progress: 100,
+            message: "✓ Đã xử lý lại video theo kịch bản mới hoàn tất! Bạn có thể xem trực tiếp ngay bên dưới.",
+            videoUrl,
+            videoId: picked.video_id,
+            channel: chName,
+            mode: pollMode,
+            downloadPath,
+          });
           loadLibraryVideos();
           return;
         }
@@ -566,6 +582,36 @@ export function RecapStudioPage() {
                       <small style={{ color: applyJob.status === "error" ? "#fda4af" : "#fecaca", fontSize: "11.5px" }}>
                         {applyJob.message}
                       </small>
+                      {applyJob.status === "completed" && applyJob.videoUrl && (
+                        <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                          <video
+                            key={applyJob.videoUrl}
+                            src={applyJob.videoUrl}
+                            controls
+                            playsInline
+                            preload="metadata"
+                            style={{ width: "100%", maxHeight: "340px", borderRadius: "10px", background: "#000", border: "1px solid rgb(255 255 255 / 12%)" }}
+                          />
+                          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="btn primary"
+                              style={{ minHeight: "32px", fontSize: "12px" }}
+                              onClick={() => void client.downloadFile(applyJob.downloadPath, `${applyJob.videoId}_${applyJob.mode}.mp4`)}
+                            >
+                              Tải video thành phẩm
+                            </button>
+                            <button
+                              type="button"
+                              className="btn secondary"
+                              style={{ minHeight: "32px", fontSize: "12px" }}
+                              onClick={() => void client.downloadFile(`${applyJob.downloadPath}&output_format=txt`, `${applyJob.videoId}_srt.txt`)}
+                            >
+                              Tải SRT (Text)
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

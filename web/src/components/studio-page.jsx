@@ -646,8 +646,23 @@ export function StudioPage({ mode = "youtube" }) {
           ? 100
           : Math.max(0, Math.min(100, Math.round(Number(st.percent ?? st.progress ?? 0))));
         const nextMsg = st.message || st.stage || JOB_LABELS[nextStatus] || "Đang xử lý video…";
+        let readyVideoUrl = "";
+        if (nextStatus === "completed" || nextStatus === "done") {
+          try {
+            const streamPath = `/api/stream/${encodeURIComponent(taskPopup.id)}?channel=${encodeURIComponent(taskPopup.channel || "default")}&mode=${encodeURIComponent(taskPopup.mode || "voiceover")}`;
+            readyVideoUrl = await client.mediaUrl(streamPath, { refresh: true });
+          } catch {}
+        }
+        if (!active) return;
         setTaskPopup((prev) => (prev && prev.id === taskPopup.id
-          ? { ...prev, status: nextStatus, stage: st.stage || prev.stage, percent: nextPct, message: nextMsg }
+          ? {
+              ...prev,
+              status: nextStatus,
+              stage: st.stage || prev.stage,
+              percent: nextPct,
+              message: nextMsg,
+              videoUrl: readyVideoUrl || prev.videoUrl || "",
+            }
           : prev));
         setJobsByVideo((prev) => ({
           ...prev,
@@ -1830,6 +1845,19 @@ export function StudioPage({ mode = "youtube" }) {
               <div className="studio-task-track">
                 <div className="studio-task-bar" style={{ width: `${pct}%` }} />
               </div>
+
+              {isDone && taskPopup.videoUrl && (
+                <div style={{ marginTop: "12px" }}>
+                  <video
+                    key={taskPopup.videoUrl}
+                    src={taskPopup.videoUrl}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    style={{ width: "100%", maxHeight: "340px", borderRadius: "10px", background: "#000", border: "1px solid rgb(255 255 255 / 12%)" }}
+                  />
+                </div>
+              )}
 
               <footer className="studio-task-footer">
                 <small className="muted">Tiến trình vẫn tiếp tục chạy nền khi bạn thu gọn hộp này.</small>
