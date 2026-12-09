@@ -76,6 +76,8 @@ SOURCE_LANGUAGE = "auto"
 TARGET_LANGUAGE = "vi"
 TRANSLATION_TONE = "auto"
 GLOSSARY_TEXT = ""
+STORY_BRIEF = ""
+LAST_STORY_BRIEF = ""
 VIDEO_TITLE = ""
 PROGRESS_CALLBACK = None
 OAUTH_CREDENTIALS = get_credentials() if not API_KEY else None
@@ -695,6 +697,11 @@ def build_prompt(
         if VIDEO_TITLE and str(VIDEO_TITLE).strip()
         else ""
     )
+    story_brief_block = (
+        f"\nHỒ SƠ CỐT TRUYỆN, GIỚI TÍNH NHÂN VẬT & XƯNG HÔ TOÀN VIDEO (BẮT BUỘC GIỮ ĐỒNG BỘ TỪ CÂU 1 ĐẾN CÂU CUỐI):\n{STORY_BRIEF.strip()}\n"
+        if STORY_BRIEF and str(STORY_BRIEF).strip()
+        else ""
+    )
     next_block = (
         f"\nNGỮ CẢNH CÁC CÂU SẮP TỚI (chỉ để tham khảo mạch truyện, KHÔNG dịch lại các câu này):\n{next_context.strip()}\n"
         if next_context and str(next_context).strip()
@@ -704,8 +711,10 @@ def build_prompt(
         f"""
 QUY TẮC NÂNG CAO CHẤT LƯỢNG DỊCH TIẾNG VIỆT (CỰC QUAN TRỌNG):
 A. SỬA LỖI NGHE NHẦM ĐỒNG ÂM CỦA WHISPER (ASR HOMOPHONE REPAIR):
-   - Whisper thường phiên âm nhầm chữ Hán đồng âm hoặc gần âm dẫn tới câu vô nghĩa (ví dụ trong video ký túc xá/hài: "豆角的味道" thực chất là "臭脚的味道" = "Mùi hôi chân"; "拉鸡的味道" là "垃圾的味道" = "Mùi rác"; "大丑的味道" là "大臭的味道" = "Mùi hôi nồng nặc"; "足足神夫妻" là "足足深呼吸" = "Hít một hơi thật sâu"; "祝大明" là "救大命" = "Trời ơi cứu mạng!"; "捡的外卖" khi đang đặt đồ ăn thực chất là "点的外卖" = "đồ ăn đặt"; "我高兴" giữa cảnh cãi nhau có thể là lời thốt/câu chửi hoặc "我告你").
-   - BẮT BUỘC đọc tiêu đề video + ngữ cảnh trước/sau trước khi dịch từng câu. Nếu một câu có chữ Hán vô lý so với ngữ cảnh, hãy suy luận âm đọc gốc (pinyin) gần nhất hợp ngữ cảnh rồi dịch đúng nghĩa thật, đồng thời gắn `"suspect_asr": true` cho ID đó; TUYỆT ĐỐI KHÔNG dịch máy móc theo chữ bị Whisper nghe sai!
+   - Whisper thường phiên âm nhầm chữ Hán đồng âm/gần âm thành cụm vô lý theo ngữ cảnh:
+     * Cụm từ cố định: "撇了你一夜" -> "瞥了你一眼" ("liếc nhìn cậu một cái", TUYỆT ĐỐI không dịch "cả đêm"); "伸出元首" -> "伸出援手" ("giúp đỡ"); "长相初衷" -> "长相出众" ("ngoại hình nổi bật"); "深厚的优异" -> "深厚的友谊" ("tình bạn sâu sắc"); "心挥意冷" -> "心灰意冷" ("nguội lạnh"); "恶欲相向" -> "恶语相向" ("buông lời cay nghiệt"); "气喘虚虚" -> "气喘吁吁" ("thở hồng hộc"); "不过一切" -> "不顾一切" ("bất chấp tất cả"); "捡的外卖" khi gọi đồ -> "点的外卖" ("đồ ăn đặt"); "豆角的味道" -> "臭脚的味道" ("mùi hôi chân"); "祝大明" -> "救大命" ("trời ơi cứu mạng!").
+     * Tên riêng/thuật ngữ bị lệch chữ theo âm đọc (vd: "龙小满 / 龙小曼 / 龙小们", "灭建国 / 密箭国", "下蛊 / 下骨 / 下股 / 下谷", "情蛊 / 琴鼓 / 情谷"): BẮT BUỘC nhận ra là cùng 1 tên/thuật ngữ và dịch thống nhất 100%!
+   - BẮT BUỘC đọc tiêu đề + hồ sơ cốt truyện + ngữ cảnh trước/sau trước khi dịch từng câu. Nếu câu gốc có chữ Hán vô lý so với ngữ cảnh, suy luận âm đọc gốc (pinyin) hợp lý rồi dịch đúng nghĩa thật, đồng thời gắn `"suspect_asr": true` cho ID đó; TUYỆT ĐỐI KHÔNG dịch máy móc theo chữ bị nghe sai!
 B. KHẨU NGỮ TỰ NHIÊN & VIỆT HÓA CHUẨN (CHUẨN LỒNG TIẾNG / VIETSUB):
    - {tone_instruction}
    - Từ điển Việt hóa mặc định (tránh dịch cứng word-by-word): {BUILTIN_VI_NATURAL_GLOSSARY}
@@ -721,7 +730,7 @@ Bạn là biên dịch viên chuyên nghiệp dịch phim/video sang {target_nam
 
 Đây là transcript được Whisper nhận diện từ lời thoại bằng {source_name}.
 Nếu transcript đã là {target_name}, hãy biên tập lại câu chữ tự nhiên, đúng ngữ pháp và dễ nghe.
-{title_block}
+{title_block}{story_brief_block}
 NHIỆM VỤ:
 Dịch toàn bộ nội dung sang {target_name} tự nhiên, súc tích, đúng ngữ cảnh để dùng cho:
 - subtitle
@@ -1698,6 +1707,155 @@ def _save_speaker_roles(translated):
     except OSError:
         pass
 
+_SUSPECT_ASR_SOURCE_RE = re.compile(
+    r"(撇.{0,3}一夜|看.{0,3}一夜|伸出元首|长相初衷|深厚的优异|心挥意冷|气喘虚虚|恶欲相向|不过一切|捡的外卖|豆角的味道|拉鸡的味道|祝大明)"
+)
+
+
+def _polish_translated_line(text: str, original_text: str = "", target_language: str = "vi") -> str:
+    """Fast deterministic post-translation cleanup (0ms, 0 API tokens)."""
+    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(text or "")).strip()
+    # Strip accidental echoed line prefix such as "12: " or "12) "
+    cleaned = re.sub(r"^\d{1,4}\s*[:)\]]\s+", "", cleaned)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in {'"', "'"} and cleaned.count(cleaned[0]) == 2:
+        cleaned = cleaned[1:-1].strip()
+    if str(target_language or "vi").strip().lower() == "vi":
+        # Unambiguous natural Vietnamese fixes
+        cleaned = re.sub(r"\bmì gà cay\b", "mì cay", cleaned)
+        cleaned = re.sub(r"\bMì gà cay\b", "Mì cay", cleaned)
+        if original_text and re.search(r"撇.{0,3}一夜", original_text):
+            cleaned = re.sub(r"cả đêm\b", "một cái", cleaned, flags=re.IGNORECASE)
+    return cleaned
+
+
+def _qa_polish_suspect_lines(
+    translated: list[dict],
+    *,
+    translation_model: str | None = None,
+    target_language: str = "vi",
+) -> int:
+    """Run a single compact AI QA micro-review ONLY on flagged/suspect lines (max 15 lines).
+    Returns number of updated lines; never raises.
+    """
+    eff_target = str(target_language or TARGET_LANGUAGE or "vi").strip().lower()
+    if _is_offline_mode() or (not OAUTH_CREDENTIALS and client is None and not _get_groq_api_key()):
+        return 0
+    if len(translated) < 2:
+        return 0
+
+    suspect_indices: list[int] = []
+    for idx, item in enumerate(translated):
+        orig = str(item.get("original_text") or "")
+        tr = str(item.get("translated_text") or "")
+        if item.get("suspect_asr") or _SUSPECT_ASR_SOURCE_RE.search(orig):
+            suspect_indices.append(idx)
+        elif eff_target == "vi" and orig and tr and len(tr) > max(90, len(orig) * 6):
+            suspect_indices.append(idx)
+    if not suspect_indices:
+        return 0
+
+    chosen = suspect_indices[:15]
+    review_items = []
+    for idx in chosen:
+        cur = translated[idx]
+        prev_line = translated[idx - 1]["translated_text"] if idx > 0 else ""
+        next_line = translated[idx + 1]["translated_text"] if idx + 1 < len(translated) else ""
+        review_items.append({
+            "id": int(cur["id"]),
+            "prev": prev_line,
+            "orig": str(cur.get("original_text") or ""),
+            "draft": str(cur.get("translated_text") or ""),
+            "next": next_line,
+        })
+
+    target_name = TARGET_LANGUAGE_NAMES.get(eff_target, "tiếng Việt")
+    brief_ctx = f"\nHỒ SƠ CỐT TRUYỆN & XƯNG HÔ:\n{STORY_BRIEF}\n" if STORY_BRIEF else ""
+    gloss_ctx = f"\nTỪ ĐIỂN BẮT BUỘC:\n{GLOSSARY_TEXT}\n" if GLOSSARY_TEXT else ""
+    qa_prompt = f"""Bạn là biên tập viên hậu kiểm phụ đề phim chuyên nghiệp ({target_name}).
+Dưới đây là một số câu nghi ngờ bị Whisper nghe nhầm chữ Hán đồng âm hoặc dịch chưa tự nhiên/lệch xưng hô.
+{brief_ctx}{gloss_ctx}
+NHIỆM VỤ:
+- Đọc câu trước (`prev`), câu gốc (`orig`), bản dịch nháp (`draft`) và câu sau (`next`) của từng ID.
+- Sửa lại `draft` cho chuẩn nghĩa thật theo ngữ cảnh (sửa lỗi Whisper nghe nhầm đồng âm như 撇了你一夜 -> 瞥了你一眼 = liếc nhìn cậu một cái), tự nhiên, đúng giới tính & xưng hô.
+- Nếu câu `draft` đã chuẩn rồi, giữ nguyên `draft`.
+- Chỉ trả JSON hợp lệ, không Markdown, không giải thích.
+
+DỮ LIỆU:
+{json.dumps(review_items, ensure_ascii=False)}
+
+OUTPUT JSON:
+{{"polished": [{{"id": 1, "text": "Bản dịch chuẩn nhất"}}]}}""".strip()
+
+    raw_text = ""
+    selected_models = (
+        list(dict.fromkeys([translation_model, *GEMINI_MODELS]))
+        if translation_model
+        else list(GEMINI_MODELS)
+    )
+    for model_name in selected_models:
+        if not model_name or _is_model_exhausted(model_name):
+            continue
+        try:
+            raw_text = (
+                _oauth_generate_content(model_name, qa_prompt)
+                if OAUTH_CREDENTIALS
+                else client.models.generate_content(
+                    model=model_name,
+                    contents=qa_prompt,
+                    config=types.GenerateContentConfig(
+                        temperature=0.1,
+                        response_mime_type="application/json",
+                    ),
+                ).text
+            )
+            if raw_text and raw_text.strip():
+                break
+        except Exception:
+            continue
+    if not raw_text and _get_groq_api_key():
+        try:
+            raw_text = _groq_generate_content(qa_prompt)
+        except Exception:
+            return 0
+    if not raw_text:
+        return 0
+
+    try:
+        cleaned = raw_text.strip()
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+            cleaned = re.sub(r"\s*```$", "", cleaned)
+        parsed = json.loads(cleaned)
+        items = parsed.get("polished") if isinstance(parsed, dict) else parsed
+        if not isinstance(items, list):
+            return 0
+        cjk_re = re.compile(r"[\u4e00-\u9fff]")
+        valid_ids = {int(translated[idx]["id"]): idx for idx in chosen}
+        updated = 0
+        for row in items:
+            if not isinstance(row, dict) or "id" not in row or "text" not in row:
+                continue
+            sid = int(row["id"])
+            if sid not in valid_ids:
+                continue
+            new_txt = _polish_translated_line(
+                str(row["text"]),
+                original_text=str(translated[valid_ids[sid]].get("original_text") or ""),
+                target_language=eff_target,
+            )
+            if not new_txt:
+                continue
+            if eff_target not in ("zh", "ja") and cjk_re.search(new_txt):
+                continue
+            if new_txt != translated[valid_ids[sid]]["translated_text"]:
+                translated[valid_ids[sid]]["translated_text"] = new_txt
+                updated += 1
+        return updated
+    except Exception:
+        return 0
+
+
 def translate_all(
     subtitles,
     source_hash=None,
@@ -1888,16 +2046,21 @@ def translate_all(
             for item in translations
             if str(item.get("speaker") or "").strip().lower() in {"male", "female"}
         }
+        suspect_map = {
+            int(item["id"]): bool(item.get("suspect_asr"))
+            for item in translations
+            if item.get("suspect_asr")
+        }
 
         for original in batch:
             subtitle_id = int(
                 original["id"]
             )
 
-            vietnamese = (
-                translation_map[
-                    subtitle_id
-                ]
+            vietnamese = _polish_translated_line(
+                translation_map[subtitle_id],
+                original_text=str(original.get("text") or ""),
+                target_language=target_language or TARGET_LANGUAGE,
             )
 
             entry = {
@@ -1918,6 +2081,8 @@ def translate_all(
             }
             if subtitle_id in speaker_map:
                 entry["speaker"] = speaker_map[subtitle_id]
+            if subtitle_id in suspect_map:
+                entry["suspect_asr"] = True
             translated.append(entry)
 
         translated.sort(
@@ -1984,6 +2149,19 @@ def translate_all(
                 save_checkpoint(translated, source_hash)
             except Exception as repair_err:
                 print(f"[TRANSLATE REPAIR WARN] {repair_err}")
+
+    # Third-pass micro-QA: polish only flagged Whisper-homophone/suspect lines (0 calls if clean)
+    try:
+        polished_count = _qa_polish_suspect_lines(
+            translated,
+            translation_model=translation_model,
+            target_language=effective_target,
+        )
+        if polished_count:
+            print(f"[TRANSLATE QA] Da hau kiem va chuan hoa {polished_count} cau nghi ngo.")
+            save_checkpoint(translated, source_hash, target_language=target_language)
+    except Exception as qa_err:
+        print(f"[TRANSLATE QA WARN] {qa_err}")
 
     _save_speaker_roles(translated)
     return translated
@@ -2169,13 +2347,15 @@ def extract_auto_glossary(
     and automatically assign natural, consistent Hán Việt (or target language) names.
     Never raises on network/offline failure — returns [] safely.
     """
+    global LAST_STORY_BRIEF
+    LAST_STORY_BRIEF = ""
     dialogue_sample = _sample_dialogue_for_glossary(subtitles)
     clean_title = str(title or "").strip()
     if not dialogue_sample and not clean_title:
         return []
     if _is_offline_mode():
         return []
-    if not OAUTH_CREDENTIALS and client is None:
+    if not OAUTH_CREDENTIALS and client is None and not _get_groq_api_key():
         return []
 
     effective_target = str(target_language or TARGET_LANGUAGE or "vi").strip().lower() or "vi"
@@ -2199,9 +2379,12 @@ def extract_auto_glossary(
     prompt = f"""Bạn là chuyên gia biên tập phim & từ điển nhân vật (Series Glossary) sang {target_name}.
 
 NHIỆM VỤ:
-Đọc tiêu đề và lời thoại dưới đây, tự động nhận diện các:
-1. Tên nhân vật (họ tên, tên gọi tắt, biệt danh, danh xưng gắn tên như Tổng tài X, Sư phụ Y, Tiểu thư Z).
-2. Tên tông môn, gia tộc, công ty, địa danh, cảnh giới, chiêu thức, thuật ngữ riêng của series.
+Đọc tiêu đề và lời thoại đầu-giữa-cuối dưới đây, thực hiện đồng thời 2 việc:
+1. Trích xuất tên nhân vật (kể cả biến thể bị Whisper phiên âm lệch âm như 龙小满/龙小曼/龙小们 gom về cùng 1 tên chuẩn), danh xưng, địa danh, tông môn, thuật ngữ riêng.
+2. Viết trường `"story_brief"` thật ngắn gọn (2-3 dòng bằng {target_name}) nêu rõ:
+   - Ngôi kể (POV ngôi 2 'cậu/bạn' hay ngôi 1 'tôi' hay ngôi 3), thể loại/văn phong.
+   - Giới tính thật của từng nhân vật chính (kiểm tra cả đoạn giữa và cuối để biết chính xác nam/nữ, tránh gọi nhầm ở đoạn đầu!).
+   - Cặp xưng hô cố định giữa các nhân vật (ví dụ: bạn cùng lớp xưng tôi-cậu, gọi Long Tiểu Mãn là 'cô ấy').
 
 QUY TẮC:
 {han_viet_rule}
@@ -2218,6 +2401,7 @@ MẪU LỜI THOẠI:
 
 OUTPUT JSON:
 {{
+  "story_brief": "Truyện học đường POV ngôi 2 ('cậu'). Nhân vật Long Tiểu Mãn là NỮ (cô bé người Miêu Giang), gọi là 'cô ấy'; xưng hô giữa hai bạn cùng bàn là 'tôi - cậu'.",
   "entries": [
     {{"source": "萧炎", "target": "Tiêu Viêm", "type": "character"}},
     {{"source": "斗气", "target": "Đấu Khí", "type": "term"}}
@@ -2251,6 +2435,10 @@ OUTPUT JSON:
                 cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
                 cleaned = re.sub(r"\s*```$", "", cleaned)
             parsed = json.loads(cleaned)
+            if isinstance(parsed, dict):
+                brief_val = str(parsed.get("story_brief") or "").strip()
+                if brief_val:
+                    LAST_STORY_BRIEF = brief_val[:600]
             raw_entries = parsed.get("entries") if isinstance(parsed, dict) else parsed
             if not isinstance(raw_entries, list):
                 continue
@@ -2272,6 +2460,37 @@ OUTPUT JSON:
         except Exception as exc:
             print(f"[AUTO GLOSSARY] Model {model_name} bo qua: {exc}")
             continue
+    if _get_groq_api_key():
+        try:
+            raw_groq = _groq_generate_content(prompt)
+            cleaned = (raw_groq or "").strip()
+            if cleaned.startswith("```"):
+                cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+                cleaned = re.sub(r"\s*```$", "", cleaned)
+            parsed = json.loads(cleaned)
+            if isinstance(parsed, dict):
+                brief_val = str(parsed.get("story_brief") or "").strip()
+                if brief_val:
+                    LAST_STORY_BRIEF = brief_val[:600]
+            raw_entries = parsed.get("entries") if isinstance(parsed, dict) else parsed
+            if isinstance(raw_entries, list):
+                results: list[dict[str, str]] = []
+                seen: set[str] = {e["source"].casefold() for e in existing_entries}
+                for item in raw_entries[:40]:
+                    if not isinstance(item, dict):
+                        continue
+                    src = str(item.get("source") or "").strip()
+                    tgt = str(item.get("target") or "").strip()
+                    entry_type = str(item.get("type") or "character").strip().lower()
+                    if entry_type not in {"character", "term", "title", "place"}:
+                        entry_type = "character"
+                    if not src or not tgt or src.casefold() in seen:
+                        continue
+                    seen.add(src.casefold())
+                    results.append({"source": src, "target": tgt, "type": entry_type})
+                return results
+        except Exception as exc:
+            print(f"[AUTO GLOSSARY] Groq bo qua: {exc}")
     return []
 
 

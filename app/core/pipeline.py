@@ -1675,7 +1675,7 @@ class NoSpeechDetected(RuntimeError):
     """Whisper completed successfully but found no spoken words."""
 
 
-def transcribe_audio(audio_path: Path, chinese_srt: Path, force=False, on_progress=None, source_language="auto"):
+def transcribe_audio(audio_path: Path, chinese_srt: Path, force=False, on_progress=None, source_language="auto", initial_prompt=None):
 
 
 
@@ -1727,10 +1727,16 @@ def transcribe_audio(audio_path: Path, chinese_srt: Path, force=False, on_progre
     # The partial checkpoint carries its own audio/model/language signature, so
     # it is safe to resume even when the job-level settings signature has not
     # been written yet (the first run was interrupted mid-Whisper).
+    transcribe_kwargs = {
+        "on_progress": on_progress,
+        "language": None if source_language == "auto" else source_language,
+        "checkpoint_path": rel(partial_checkpoint),
+    }
+    if initial_prompt:
+        transcribe_kwargs["initial_prompt"] = initial_prompt
     segments = transcriber.transcribe(
-        rel(audio_path), on_progress=on_progress,
-        language=None if source_language == "auto" else source_language,
-        checkpoint_path=rel(partial_checkpoint),
+        rel(audio_path),
+        **transcribe_kwargs,
     )
     # The finished SRT is the final checkpoint; the partial one is now stale.
     remove_file(partial_checkpoint)
@@ -1956,9 +1962,9 @@ def translate_srt(
         if not subtitles:
             raise RuntimeError("Transcript phụ đề rỗng.")
 
-        if auto_glossary and len(subtitles) > 25 and hasattr(translator, "extract_auto_glossary"):
+        if auto_glossary and len(subtitles) > 12 and hasattr(translator, "extract_auto_glossary"):
             try:
-                print("\n[AUTO GLOSSARY] AI dang nhan dien ten nhan vat & dat ten Han Viet tu loi thoai...")
+                print("\n[AUTO GLOSSARY] AI dang quet cot truyen, gioi tinh nhan vat & tu dien Han Viet...")
                 auto_entries = translator.extract_auto_glossary(
                     subtitles,
                     source_language=source_language,
@@ -1967,6 +1973,10 @@ def translate_srt(
                     title=video_title,
                     existing_glossary=translator.GLOSSARY_TEXT,
                 )
+                story_brief = str(getattr(translator, "LAST_STORY_BRIEF", "") or "").strip()
+                if story_brief:
+                    translator.STORY_BRIEF = story_brief
+                    print(f"[STORY BRIEF] {story_brief}")
                 if auto_entries:
                     merged_glossary = translator.merge_glossary_entries(
                         translator.GLOSSARY_TEXT,
@@ -2005,6 +2015,7 @@ def translate_srt(
     finally:
         translator.PROGRESS_CALLBACK = None
         translator.GLOSSARY_TEXT = ""
+        translator.STORY_BRIEF = ""
         translator.VIDEO_TITLE = ""
         translator.TRANSLATION_TONE = "auto"
 
@@ -4083,10 +4094,17 @@ def pipeline(
             no_speech = False
         else:
             try:
+                from services.transcriber import build_whisper_initial_prompt
+                whisper_prompt = build_whisper_initial_prompt(
+                    language=None if config.get("source_language", "auto") == "auto" else config.get("source_language"),
+                    video_title=str(config.get("title") or ""),
+                    glossary=config.get("glossary"),
+                )
                 transcribe_audio(
                     audio_path, chinese_srt, force=transcription_force,
                     on_progress=on_transcription_progress,
                     source_language=config.get("source_language", "auto"),
+                    initial_prompt=whisper_prompt,
                 )
             except NoSpeechDetected as error:
                 no_speech = True

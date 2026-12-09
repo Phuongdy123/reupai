@@ -176,12 +176,16 @@ def runtime_diagnostics() -> dict[str, Any]:
         (os.getenv("GEMINI_API_KEY") or "").strip()
         or (config_values.get("GEMINI_API_KEY") or "").strip()
     )
+    groq_api_key_configured = bool(
+        (os.getenv("GROQ_API_KEY") or "").strip()
+        or (config_values.get("GROQ_API_KEY") or "").strip()
+    )
     try:
         from services.gemini_oauth import status as gemini_oauth_status
         oauth = gemini_oauth_status()
     except Exception:
         oauth = {"configured": False, "connected": False, "connecting": False, "error": None}
-    gemini_configured = api_key_configured or (
+    gemini_configured = api_key_configured or groq_api_key_configured or (
         bool(oauth.get("connected")) and bool(oauth.get("project_id")) and not bool(oauth.get("needs_reauthorization"))
     )
     return {
@@ -195,6 +199,7 @@ def runtime_diagnostics() -> dict[str, Any]:
         "configuration": {
             "config_path": str(config_path),
             "gemini_api_key_configured": api_key_configured,
+            "groq_api_key_configured": groq_api_key_configured,
             "gemini_oauth": oauth,
         },
         "readiness": {

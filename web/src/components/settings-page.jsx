@@ -69,6 +69,9 @@ export function SettingsPage() {
   const [webAccountEmail, setWebAccountEmail] = useState("");
   const [geminiRepairing, setGeminiRepairing] = useState(false);
   const [userClickedConnectGoogle, setUserClickedConnectGoogle] = useState(false);
+  const [groqKeyInput, setGroqKeyInput] = useState("");
+  const [groqSaving, setGroqSaving] = useState(false);
+  const [groqNotice, setGroqNotice] = useState("");
   const requestSequence = useRef(0);
   const geminiCheckSequence = useRef(0);
   const geminiAutoEnableAttempted = useRef(false);
@@ -80,6 +83,7 @@ export function SettingsPage() {
   const busyConnection = status === "checking" || status === "authorizing";
   const mediaReady = Boolean(diagnostics?.readiness?.media);
   const apiKeyConfigured = Boolean(diagnostics?.configuration?.gemini_api_key_configured);
+  const groqKeyConfigured = Boolean(diagnostics?.configuration?.groq_api_key_configured);
   const storageReady = Boolean(diagnostics?.readiness?.storage);
   const whisperModules = diagnostics?.components?.whisper_modules === true;
   const diagnosticProblem = Boolean(diagnostics) && (
@@ -354,6 +358,32 @@ export function SettingsPage() {
         {whisperCheck?.message && <p className="muted">{whisperCheck.message}</p>}
         <div className="setting-row"><span>Giọng đọc tiếng Việt</span><strong>{diagnostics ? (diagnostics.components?.vietnamese_tts ? "Sẵn sàng" : "Cần cài lại Engine") : "—"}</strong></div>
         <div className="setting-row"><span>Gemini / Google</span><strong>{diagnostics ? (apiKeyConfigured ? "Đã cấu hình API key" : googleOAuth?.connecting ? googleConsentLabel(googleOAuth) : geminiReady ? "Sẵn sàng" : googleNeedsReconnect ? "Cần kết nối lại Google" : googleTemporaryError ? "Tạm gián đoạn" : !googleOAuth?.connected ? "Chưa kết nối" : !googleOAuth?.project_id ? "Đang tự thiết lập project…" : GEMINI_SETUP_LABELS[geminiAccess?.state] || "Đang kích hoạt Gemini API…") : "—"}</strong></div>
+        <div className="setting-row"><span>Groq AI dự phòng (Miễn phí)</span><strong>{diagnostics ? (groqKeyConfigured ? "Đã cấu hình (Llama 3.3 70B / Qwen3)" : "Chưa cấu hình (tùy chọn)") : "—"}</strong></div>
+        {diagnostics && <details style={{ marginTop: "6px", marginBottom: "8px" }}>
+          <summary style={{ cursor: "pointer", fontSize: "0.88rem", opacity: 0.85 }}>Cài Groq API Key miễn phí (tự dự phòng khi Gemini 503/429)</summary>
+          <form className="settings-form" style={{ marginTop: "8px" }} onSubmit={async (event) => {
+            event.preventDefault();
+            if (!connected) return;
+            setGroqSaving(true); setGroqNotice(""); setError("");
+            try {
+              const res = await client.json("/api/engine/groq-key", { method: "POST", body: JSON.stringify({ groq_api_key: groqKeyInput.trim() }) });
+              setDiagnostics((prev) => prev ? { ...prev, configuration: { ...prev.configuration, groq_api_key_configured: Boolean(res?.groq_api_key_configured) } } : prev);
+              setGroqKeyInput("");
+              setGroqNotice(res?.groq_api_key_configured ? "Đã lưu Groq API Key trên máy này." : "Đã xóa Groq API Key.");
+            } catch (err) {
+              setError(err?.message || "Không thể lưu Groq API Key.");
+            } finally {
+              setGroqSaving(false);
+            }
+          }}>
+            <label htmlFor="groq-api-key"><span>Groq API Key (để trống rồi bấm Lưu để xóa)</span><input id="groq-api-key" type="password" value={groqKeyInput} onChange={(e) => setGroqKeyInput(e.target.value)} placeholder="gsk_..." autoComplete="off" spellCheck={false} disabled={!connected || groqSaving} /></label>
+            <div className="settings-actions">
+              <button className="btn primary" type="submit" disabled={!connected || groqSaving}>{groqSaving ? "Đang lưu…" : "Lưu Groq Key"}</button>
+              <a className="btn" href="https://console.groq.com/keys" target="_blank" rel="noreferrer">Lấy key Groq miễn phí</a>
+            </div>
+            {groqNotice && <p className="muted" role="status">{groqNotice}</p>}
+          </form>
+        </details>}
         {googleOAuth?.google_email && <div className="setting-row"><span>Tài khoản Google đang cấp Gemini</span><strong>{googleOAuth.google_email}</strong></div>}
         <GoogleConsentPrompt oauth={googleOAuth} autoNavigate={userClickedConnectGoogle} />
         {!apiKeyConfigured && diagnostics && <div className="settings-actions">

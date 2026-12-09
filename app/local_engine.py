@@ -710,6 +710,27 @@ def diagnostics_whisper(_: bool = Depends(require_token)):
     return {"ready": True, "message": "Whisper và CTranslate2 đã nạp thành công."}
 
 
+@app.post("/api/engine/groq-key")
+def save_groq_api_key(payload: dict[str, Any], _: bool = Depends(require_token)):
+    """Save or clear optional free Groq API key in local engine.env for fallback translation."""
+    raw_key = str(payload.get("groq_api_key") or "").strip()
+    if raw_key and (len(raw_key) < 12 or any(ch.isspace() for ch in raw_key)):
+        raise HTTPException(status_code=422, detail="Groq API Key không hợp lệ (không chứa khoảng trắng, tối thiểu 12 ký tự).")
+    env_path = get_config_dir() / "engine.env"
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.is_file() else []
+    kept = [ln for ln in lines if not ln.lstrip().startswith("GROQ_API_KEY=")]
+    if raw_key:
+        kept.append(f"GROQ_API_KEY={raw_key}")
+        os.environ["GROQ_API_KEY"] = raw_key
+    else:
+        os.environ.pop("GROQ_API_KEY", None)
+    tmp = env_path.with_suffix(".env.tmp")
+    tmp.write_text("\n".join(kept).rstrip() + ("\n" if kept else ""), encoding="utf-8")
+    tmp.replace(env_path)
+    return {"ok": True, "groq_api_key_configured": bool(raw_key)}
+
+
 @app.get("/api/gemini/oauth")
 def gemini_oauth_status(_: bool = Depends(require_token)):
     from services.gemini_oauth import status as oauth_status
@@ -1799,8 +1820,13 @@ def _transcribe_audio_preview(source_path: Path, audio_path: Path, language: str
             extract_audio(source_path, audio_path, force=True)
         _check_alive()
         update(phase="recognizing", progress=0, message="Đang nhận diện lời thoại bằng Whisper…")
-        lines = transcribe(str(audio_path), language=None if language == "auto" else language,
-                           on_progress=on_progress, on_segment=on_segment)
+        lines = transcribe(
+            str(audio_path),
+            language=None if language == "auto" else language,
+            on_progress=on_progress,
+            on_segment=on_segment,
+            initial_prompt=_tr_mod.build_whisper_initial_prompt(language=None if language == "auto" else language),
+        )
         # Older/custom transcriber paths may not report segments incrementally.
         if not _transcript_preview_jobs.get(task_id, {}).get("lines"):
             for line in lines:
@@ -1912,9 +1938,14 @@ async def translate_manual_subtitle_lines(body: ManualSubtitleTranslationRequest
             translator.VIDEO_TITLE = prev_title
             translator.GLOSSARY_TEXT = prev_glossary
             translator.TRANSLATION_TONE = prev_tone
+        orig_by_id = {int(line.id): line.text.strip() for line in body.lines}
         translated_by_id = {
             int(item["id"]): {
-                "text": str(item["text"]).strip(),
+                "text": translator._polish_translated_line(
+                    str(item["text"]),
+                    original_text=orig_by_id.get(int(item["id"]), ""),
+                    target_language=body.target_language,
+                ),
                 "suspect_asr": bool(item.get("suspect_asr")),
             }
             for item in translations

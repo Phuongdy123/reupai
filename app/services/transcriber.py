@@ -302,6 +302,42 @@ def _tighten_segment_timestamps(segment_start: float, segment_end: float, text: 
     return round(start, 3), round(max(start + 0.1, end), 3)
 
 
+def build_whisper_initial_prompt(
+    language: str | None = None,
+    video_title: str = "",
+    glossary: str | list | None = None,
+) -> str | None:
+    """Build a concise, language-safe Whisper initial_prompt so character names & topic terms are heard accurately."""
+    import re
+
+    clean_title = re.sub(r"\s+", " ", str(video_title or "").strip())[:140]
+    terms: list[str] = []
+    if isinstance(glossary, list):
+        for item in glossary:
+            if isinstance(item, dict):
+                s = str(item.get("source") or "").strip()
+                if s and s not in terms:
+                    terms.append(s)
+    elif isinstance(glossary, str) and glossary.strip():
+        for raw_line in glossary.splitlines():
+            part = re.split(r"=>|->|=|:", raw_line, maxsplit=1)[0].strip()
+            if part and len(part) <= 24 and part not in terms:
+                terms.append(part)
+    terms = terms[:15]
+
+    lang = str(language or "").strip().lower()
+    has_cjk = bool(re.search(r"[\u4e00-\u9fff]", clean_title + " ".join(terms)))
+    pieces: list[str] = []
+    if lang == "zh" or (not lang and has_cjk):
+        pieces.append("以下是普通话视频对话，请使用简体中文准确转录。")
+    if clean_title:
+        pieces.append(clean_title)
+    if terms:
+        pieces.append("，".join(terms) if (lang == "zh" or has_cjk) else ", ".join(terms))
+    prompt = " ".join(p for p in pieces if p).strip()
+    return prompt[:280] if prompt else None
+
+
 def _run_transcription(
     model,
     audio,
@@ -311,6 +347,7 @@ def _run_transcription(
     progress_offset: float = 0.0,
     progress_total: float | None = None,
     on_segment: Callable[[dict], None] | None = None,
+    initial_prompt: str | None = None,
 ):
     """Materialize segments while reporting decoded audio as Whisper yields it."""
     options = {
@@ -329,11 +366,16 @@ def _run_transcription(
     }
     if language:
         options["language"] = language
+    if initial_prompt and str(initial_prompt).strip():
+        options["initial_prompt"] = str(initial_prompt).strip()[:280]
     try:
         segments, info = model.transcribe(audio, **options)
     except Exception as error:
         err_low = str(error).lower()
-        if "word_timestamps" in err_low:
+        if "initial_prompt" in err_low:
+            options.pop("initial_prompt", None)
+            segments, info = model.transcribe(audio, **options)
+        elif "word_timestamps" in err_low:
             options.pop("word_timestamps", None)
             segments, info = model.transcribe(audio, **options)
         elif "vad" in err_low or "onnx" in err_low:
@@ -376,12 +418,13 @@ def _transcribe_once(
     progress_offset: float = 0.0,
     progress_total: float | None = None,
     on_segment: Callable[[dict], None] | None = None,
+    initial_prompt: str | None = None,
 ):
     global _CUDA_DISABLED_FOR_SESSION
     model = _model()
     try:
         return _run_transcription(model, audio, language, on_progress=on_progress, progress_offset=progress_offset,
-                                  progress_total=progress_total, on_segment=on_segment)
+                                  progress_total=progress_total, on_segment=on_segment, initial_prompt=initial_prompt)
     except Exception as error:
         # CUDA can fail only when the first audio window is decoded. Retry that
         # window on CPU; already completed long-audio windows are retained.
@@ -391,7 +434,7 @@ def _transcribe_once(
         _CUDA_DISABLED_FOR_SESSION = True
         _model.cache_clear()
         return _run_transcription(_cpu_model(), audio, language, on_progress=on_progress, progress_offset=progress_offset,
-                                  progress_total=progress_total, on_segment=on_segment)
+                                  progress_total=progress_total, on_segment=on_segment, initial_prompt=initial_prompt)
 
 
 def _chunkable_wav_duration(audio_path: str) -> float | None:
@@ -412,6 +455,7 @@ def _transcribe_long_wav(
     source_language: str | None = None,
     on_segment: Callable[[dict], None] | None = None,
     checkpoint_path: str | None = None,
+    initial_prompt: str | None = None,
 ) -> list[dict]:
     """Bound decode memory by transcribing ten-minute audio windows.
 
@@ -485,6 +529,7 @@ def _transcribe_long_wav(
                 progress_offset=read_offset,
                 progress_total=duration,
                 on_segment=stream_chunk_segment if on_segment else None,
+                initial_prompt=initial_prompt,
             )
             if not language and segments and (getattr(info, "language_probability", 0) or 0) >= 0.6:
                 language = info.language
@@ -563,6 +608,7 @@ def transcribe(
     language: str | None = None,
     on_segment: Callable[[dict], None] | None = None,
     checkpoint_path: str | None = None,
+    initial_prompt: str | None = None,
 ):
     print("Dang nhan dien audio...")
 
@@ -570,12 +616,15 @@ def transcribe(
     try:
         duration = _chunkable_wav_duration(effective_audio)
         if duration is not None and duration > _LONG_AUDIO_THRESHOLD_SECONDS:
-            return _transcribe_long_wav(effective_audio, duration, on_progress, language, on_segment, checkpoint_path)
+            return _transcribe_long_wav(
+                effective_audio, duration, on_progress, language, on_segment, checkpoint_path,
+                initial_prompt=initial_prompt,
+            )
 
         total = duration or 0
         segments, info = _transcribe_once(
             effective_audio, language, on_progress=on_progress, progress_total=total or None,
-            on_segment=on_segment,
+            on_segment=on_segment, initial_prompt=initial_prompt,
         )
         if on_progress:
             total = duration or getattr(info, "duration", 0) or 0

@@ -461,6 +461,38 @@ class AdvancedAndPresetsTests(unittest.TestCase):
             translator.load_checkpoint = orig_load_ckpt
             translator._save_speaker_roles = orig_save_roles
 
+    def test_whisper_initial_prompt_story_brief_and_post_qa_polish(self):
+        from services import translator
+        from services.transcriber import build_whisper_initial_prompt
+
+        zh_prompt = build_whisper_initial_prompt(language=None, video_title="苗疆少女龙小满", glossary="龙小满 = Long Tiểu Mãn")
+        self.assertIsNotNone(zh_prompt)
+        self.assertIn("简体中文", zh_prompt)
+        self.assertIn("龙小满", zh_prompt)
+
+        en_prompt = build_whisper_initial_prompt(language="en", video_title="Funny Cat Review")
+        self.assertIsNotNone(en_prompt)
+        self.assertNotIn("简体中文", en_prompt)
+        self.assertIn("Funny Cat Review", en_prompt)
+
+        orig_brief = translator.STORY_BRIEF
+        try:
+            translator.STORY_BRIEF = "Long Tiểu Mãn là NỮ (cô ấy); xưng tôi - cậu."
+            prompt = translator.build_prompt([{"id": 1, "text": "龙小满来了"}], target_language="vi")
+            self.assertIn("HỒ SƠ CỐT TRUYỆN", prompt)
+            self.assertIn("Long Tiểu Mãn là NỮ", prompt)
+        finally:
+            translator.STORY_BRIEF = orig_brief
+
+        self.assertEqual(
+            translator._polish_translated_line("47: Long Tiểu Mãn liếc nhìn cậu cả đêm.", original_text="龙小曼撇了你一夜", target_language="vi"),
+            "Long Tiểu Mãn liếc nhìn cậu một cái.",
+        )
+        self.assertEqual(
+            translator._polish_translated_line("Mì gà cay ngon quá!", original_text="火鸡面太好吃了", target_language="vi"),
+            "Mì cay ngon quá!",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
