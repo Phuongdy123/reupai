@@ -1499,6 +1499,20 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     }
     updateLogoFields();
 
+    let previewFallbackTried = false;
+    const resolvePreviewChannel = () => video.channel || video.channel_key || video.active_channel || card?.querySelector?.('.channel')?.value || 'default';
+    const loadVideoPreviewSource = async ({ fallbackLibrary = false } = {}) => {
+        const ch = resolvePreviewChannel();
+        const apiPath = fallbackLibrary
+            ? `/library/source/${encodeURIComponent(video.video_id)}?_ts=${Date.now()}`
+            : `/api/preview/source/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(ch)}&_ts=${Date.now()}`;
+        const sourceUrl = await window.reupEngineClient.mediaUrl(apiPath, { refresh: true });
+        if (!isCurrent()) return;
+        preview.crossOrigin = 'anonymous';
+        preview.src = sourceUrl;
+        preview.load();
+    };
+
     const downloadButton = dialog.querySelector('#processDownloadSource');
     downloadButton.disabled = false;
     downloadButton.innerHTML = `${uiIcon('download', 16)} Tải video để xem trước`;
@@ -1506,20 +1520,19 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     downloadButton.onclick = async () => {
         downloadButton.disabled = true;
         downloadButton.textContent = 'Đang tải video...';
+        previewFallbackTried = false;
         setPreviewState('downloading');
         try {
             await downloadVideo(video, card, { localOnly: true });
             if (!isCurrent()) return;
-            if (!video.downloaded) { setPreviewState('empty'); return; }
+            video.downloaded = true;
             setPreviewState('loading');
-            const sourceUrl = await window.reupEngineClient.mediaUrl(`/api/preview/source/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(video.channel || 'default')}`, { refresh: true });
-            if (!isCurrent()) return;
-            preview.src = sourceUrl;
-            preview.load();
+            await loadVideoPreviewSource({ fallbackLibrary: false });
         } catch (error) {
             if (isCurrent()) {
                 setPreviewState('error');
-                empty.querySelector('p').textContent = error.message || 'Chưa tải được video. Hãy kiểm tra kết nối rồi thử lại.';
+                empty.querySelector('strong').textContent = 'Chưa tải được bản xem trước';
+                empty.querySelector('p').textContent = error?.message || 'Chưa tải được video. Hãy kiểm tra kết nối Local Engine rồi thử lại.';
             }
         } finally {
             if (isCurrent()) {
@@ -2529,10 +2542,28 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     }
     preview.onerror = () => {
         if (!isCurrent()) return;
+        if (video.downloaded && !previewFallbackTried) {
+            previewFallbackTried = true;
+            loadVideoPreviewSource({ fallbackLibrary: true }).catch(() => {
+                if (!isCurrent()) return;
+                setPreviewState('error');
+                preview.style.display = 'none';
+                canvas.style.display = 'none';
+                stage.dataset.aspect = '';
+                empty.querySelector('strong').textContent = 'Không phát được video xem trước';
+                empty.querySelector('p').textContent = 'Tệp video đã tải về máy nhưng trình duyệt không giải mã được codec xem trước. Bạn vẫn có thể bấm Bắt đầu xử lý trực tiếp.';
+                dialog.querySelector('#processConfigStatus').textContent = 'Đã tải (không phát xem trước)';
+            });
+            return;
+        }
         setPreviewState('error');
         preview.style.display = 'none';
         canvas.style.display = 'none';
         stage.dataset.aspect = '';
+        if (video.downloaded) {
+            empty.querySelector('strong').textContent = 'Không phát được video xem trước';
+            empty.querySelector('p').textContent = 'Tệp video đã tải về máy nhưng trình duyệt không giải mã được codec xem trước. Bạn vẫn có thể bấm Bắt đầu xử lý trực tiếp.';
+        }
         dialog.querySelector('#processConfigStatus').textContent = 'Chưa có bản xem trước';
     };
     preview.onloadedmetadata = () => {
@@ -3132,13 +3163,22 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     const aiPrompt = dialog.querySelector('#processAiPrompt');
     const aiImage = dialog.querySelector('#processAiImage');
     const aiImageName = dialog.querySelector('#processAiImageName');
+    const aiSampleWrap = dialog.querySelector('#processAiSamplePreviewWrap');
+    const aiSampleImg = dialog.querySelector('#processAiSamplePreviewImg');
+    const aiSampleBoxes = dialog.querySelector('#processAiSampleBoxes');
+    const aiSampleCaption = dialog.querySelector('#processAiSampleCaption');
     const aiResult = dialog.querySelector('#processAiResult');
     const aiAnswer = dialog.querySelector('#processAiAnswer');
     const aiSettings = dialog.querySelector('#processAiSettings');
     const aiApply = dialog.querySelector('#processAiApply');
     const aiGenerate = dialog.querySelector('#processAiGenerate');
+    const aiAnalyzeBlur = dialog.querySelector('#processAiAnalyzeBlur');
     aiGenerate.disabled = false;
     aiGenerate.textContent = 'Gợi ý cấu hình';
+    if (aiAnalyzeBlur) {
+        aiAnalyzeBlur.disabled = false;
+        aiAnalyzeBlur.textContent = 'Phân tích làm mờ mẫu';
+    }
     dialog._assistantRequestSeq = (dialog._assistantRequestSeq || 0) + 1;
     let aiImageData = null;
     let aiSuggestion = null;
@@ -3147,6 +3187,64 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     aiImageName.textContent = '';
     aiResult.hidden = true;
     aiApply.hidden = true;
+    if (aiSampleWrap) aiSampleWrap.hidden = true;
+    if (aiSampleBoxes) aiSampleBoxes.replaceChildren();
+
+    const renderAiSampleOverlay = (settingsObj = null) => {
+        if (!aiSampleWrap || !aiSampleImg || !aiSampleBoxes) return;
+        if (!aiImageData) {
+            aiSampleWrap.hidden = true;
+            aiSampleBoxes.replaceChildren();
+            return;
+        }
+        aiSampleImg.src = aiImageData;
+        aiSampleWrap.hidden = false;
+        aiSampleBoxes.replaceChildren();
+        const boxes = [];
+        if (settingsObj?.blur_region_pct) boxes.push({ label: 'Vùng sub/chữ chính', box: settingsObj.blur_region_pct, kind: 'main' });
+        if (settingsObj?.custom_blur_region_pct) boxes.push({ label: 'Vùng logo/mờ thêm', box: settingsObj.custom_blur_region_pct, kind: 'custom' });
+        boxes.forEach(({ label, box, kind }) => {
+            const el = document.createElement('div');
+            el.className = `process-ai-sample-box is-${kind}`;
+            el.style.left = `${box.x}%`;
+            el.style.top = `${box.y}%`;
+            el.style.width = `${box.width}%`;
+            el.style.height = `${box.height}%`;
+            el.innerHTML = `<span>${label}</span>`;
+            aiSampleBoxes.appendChild(el);
+        });
+        if (aiSampleCaption) {
+            aiSampleCaption.textContent = boxes.length
+                ? `AI đã định vị ${boxes.length} vùng làm mờ trên ảnh mẫu. Bấm “Áp dụng vùng mờ & cấu hình” để đưa vào video.`
+                : 'Ảnh mẫu sẵn sàng — bấm “Phân tích làm mờ mẫu” để AI tự định vị vùng che.';
+        }
+    };
+
+    dialog.querySelectorAll('[data-ai-blur-preset]').forEach((btn) => {
+        btn.onclick = () => {
+            aiPrompt.value = btn.dataset.aiBlurPreset || '';
+            aiPrompt.focus();
+        };
+    });
+
+    const captureCurrentFrameToAiSample = () => {
+        if (!preview.videoWidth) return false;
+        try {
+            const frame = document.createElement('canvas');
+            const scale = Math.min(1, 1280 / preview.videoWidth);
+            frame.width = Math.round(preview.videoWidth * scale);
+            frame.height = Math.round(preview.videoHeight * scale);
+            frame.getContext('2d').drawImage(preview, 0, 0, frame.width, frame.height);
+            aiImageData = frame.toDataURL('image/jpeg', 0.82);
+            aiImage.value = '';
+            aiImageName.textContent = 'Khung hình hiện tại';
+            renderAiSampleOverlay(aiSuggestion);
+            return true;
+        } catch {
+            return false;
+        }
+    };
+
     aiImage.onchange = async () => {
         const file = aiImage.files?.[0];
         if (!file) return;
@@ -3163,64 +3261,99 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         }).catch(() => null);
         if (!isCurrent()) return;
         aiImageName.textContent = aiImageData ? file.name : 'Không đọc được ảnh.';
+        renderAiSampleOverlay(null);
     };
     dialog.querySelector('#processAiFrame').onclick = () => {
         if (!preview.videoWidth) {
             aiImageName.textContent = 'Tải video để chụp khung hình.';
             return;
         }
-        try {
-            const frame = document.createElement('canvas');
-            const scale = Math.min(1, 1280 / preview.videoWidth);
-            frame.width = Math.round(preview.videoWidth * scale);
-            frame.height = Math.round(preview.videoHeight * scale);
-            frame.getContext('2d').drawImage(preview, 0, 0, frame.width, frame.height);
-            aiImageData = frame.toDataURL('image/jpeg', 0.82);
-            aiImage.value = '';
-            aiImageName.textContent = 'Khung hình hiện tại';
-        } catch {
+        if (!captureCurrentFrameToAiSample()) {
             aiImageName.textContent = 'Không chụp được khung hình; hãy đính kèm ảnh từ máy.';
         }
     };
-    aiGenerate.onclick = async () => {
-        const message = aiPrompt.value.trim();
-        if (!message) { aiPrompt.focus(); return; }
+
+    const runAiAssistantRequest = async ({ kind = 'config' } = {}) => {
+        let message = aiPrompt.value.trim();
+        if (kind === 'blur_sample') {
+            if (!aiImageData && preview.videoWidth) captureCurrentFrameToAiSample();
+            if (!message) {
+                message = 'Phân tích ảnh mẫu này và xác định tọa độ vùng phụ đề gốc, chữ hoặc logo/watermark cần làm mờ tối ưu.';
+                aiPrompt.value = message;
+            }
+        } else if (!message) {
+            aiPrompt.focus();
+            return;
+        }
         const requestSeq = dialog._assistantRequestSeq;
         aiGenerate.disabled = true;
-        aiGenerate.textContent = 'Đang hỏi Gemini…';
+        if (aiAnalyzeBlur) aiAnalyzeBlur.disabled = true;
+        aiGenerate.textContent = kind === 'blur_sample' ? 'Gợi ý cấu hình' : 'Đang hỏi Gemini…';
+        if (aiAnalyzeBlur) aiAnalyzeBlur.textContent = kind === 'blur_sample' ? 'Đang phân tích vùng mờ…' : 'Phân tích làm mờ mẫu';
         aiResult.hidden = false;
-        aiAnswer.textContent = 'Đang phân tích yêu cầu…';
+        aiAnswer.textContent = kind === 'blur_sample' ? 'AI đang phân tích ảnh mẫu và vị trí cần làm mờ…' : 'Đang phân tích yêu cầu…';
         aiSettings.replaceChildren();
         aiApply.hidden = true;
         aiSuggestion = null;
         try {
-            const response = await requestJson('/api/assistant', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    message, kind: 'config', mode, image_data: aiImageData,
-                    video_context: {
-                        title: video.title || video.video_id,
-                        duration_seconds: Number(video.duration_seconds || video.duration || preview.duration || 0),
-                        width: preview.videoWidth || sourceWidth,
-                        height: preview.videoHeight || sourceHeight,
-                    },
-                }),
-                timeoutMs: 70000,
-            });
+            const bodyPayload = {
+                message,
+                kind,
+                mode,
+                image_data: aiImageData,
+                video_context: {
+                    title: video.title || video.video_id,
+                    duration_seconds: Number(video.duration_seconds || video.duration || preview.duration || 0),
+                    width: preview.videoWidth || sourceWidth,
+                    height: preview.videoHeight || sourceHeight,
+                },
+            };
+            let response;
+            try {
+                response = await requestJson('/api/assistant', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(bodyPayload),
+                    timeoutMs: 70000,
+                });
+            } catch (firstErr) {
+                if (kind === 'blur_sample' && (firstErr?.status === 400 || firstErr?.status === 422)) {
+                    response = await requestJson('/api/assistant', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ ...bodyPayload, kind: 'config' }),
+                        timeoutMs: 70000,
+                    });
+                } else {
+                    throw firstErr;
+                }
+            }
             if (!isCurrent() || dialog._assistantRequestSeq !== requestSeq) return;
             aiAnswer.textContent = response.answer || 'Gemini chưa có gợi ý.';
             aiSuggestion = response.settings || {};
+            renderAiSampleOverlay(aiSuggestion);
             const labels = {
-                aspect_ratio: 'Tỷ lệ đầu ra', blur_preset: 'Vị trí phụ đề cũ',
-                source_subtitle_mode: 'Phụ đề nguồn', original_volume: 'Âm lượng gốc',
-                voice_volume: 'Âm lượng Voice', tts_speed: 'Tốc độ Voice',
-                voice: 'Giọng đọc', auto_brand_blur: 'Làm mờ watermark',
+                aspect_ratio: 'Tỷ lệ đầu ra',
+                blur_preset: 'Vị trí phụ đề cũ',
+                blur_mode: 'Kiểu xóa chữ/logo',
+                source_subtitle_mode: 'Phụ đề nguồn',
+                original_volume: 'Âm lượng gốc',
+                voice_volume: 'Âm lượng Voice',
+                tts_speed: 'Tốc độ Voice',
+                voice: 'Giọng đọc',
+                auto_brand_blur: 'Làm mờ watermark',
+                blur_region_pct: 'Vùng mờ chữ/sub chính',
+                custom_blur_region_pct: 'Vùng mờ logo/thêm',
             };
             Object.entries(aiSuggestion).forEach(([key, value]) => {
                 if (!labels[key]) return;
                 const item = document.createElement('li');
-                item.textContent = `${labels[key]}: ${typeof value === 'boolean' ? value ? 'Bật' : 'Tắt' : value}`;
+                let textValue = value;
+                if (typeof value === 'boolean') textValue = value ? 'Bật' : 'Tắt';
+                else if (value && typeof value === 'object' && 'x' in value && 'y' in value) {
+                    textValue = `X ${value.x}% · Y ${value.y}% · Rộng ${value.width}% · Cao ${value.height}%`;
+                }
+                item.textContent = `${labels[key]}: ${textValue}`;
                 aiSettings.appendChild(item);
             });
             aiApply.hidden = !aiSettings.childElementCount;
@@ -3233,15 +3366,26 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             if (isCurrent() && dialog._assistantRequestSeq === requestSeq) {
                 aiGenerate.disabled = false;
                 aiGenerate.textContent = 'Gợi ý cấu hình';
+                if (aiAnalyzeBlur) {
+                    aiAnalyzeBlur.disabled = false;
+                    aiAnalyzeBlur.textContent = 'Phân tích làm mờ mẫu';
+                }
             }
         }
     };
+
+    aiGenerate.onclick = () => runAiAssistantRequest({ kind: 'config' });
+    if (aiAnalyzeBlur) aiAnalyzeBlur.onclick = () => runAiAssistantRequest({ kind: 'blur_sample' });
     aiApply.onclick = () => {
         if (!aiSuggestion) return;
         const fields = {
-            aspect_ratio: 'processAspectRatio', blur_preset: 'processBlurPreset',
-            original_volume: 'processOriginalVolume', voice_volume: 'processVoiceVolume',
-            tts_speed: 'processTtsSpeed', voice: 'processVoice',
+            aspect_ratio: 'processAspectRatio',
+            blur_preset: 'processBlurPreset',
+            blur_mode: 'processEraseMode',
+            original_volume: 'processOriginalVolume',
+            voice_volume: 'processVoiceVolume',
+            tts_speed: 'processTtsSpeed',
+            voice: 'processVoice',
         };
         Object.entries(fields).forEach(([key, id]) => {
             if (aiSuggestion[key] === undefined) return;
@@ -3258,7 +3402,29 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             brand.checked = aiSuggestion.auto_brand_blur;
             brand.dispatchEvent(new Event('change', { bubbles: true }));
         }
-        aiAnswer.textContent += ' Đã áp dụng vào form; hãy kiểm tra lại trước khi xử lý.';
+        const vidW = preview.videoWidth || sourceWidth || 1920;
+        const vidH = preview.videoHeight || sourceHeight || 1080;
+        if (aiSuggestion.blur_region_pct) {
+            const b = aiSuggestion.blur_region_pct;
+            set('processBlurX', Math.round((b.x / 100) * vidW));
+            set('processBlurY', Math.round((b.y / 100) * vidH));
+            set('processBlurWidth', Math.max(16, Math.round((b.width / 100) * vidW)));
+            set('processBlurHeight', Math.max(12, Math.round((b.height / 100) * vidH)));
+            const noSub = dialog.querySelector('#processSourceNoSub');
+            if (noSub) noSub.checked = false;
+        }
+        if (aiSuggestion.custom_blur_region_pct) {
+            const cb = aiSuggestion.custom_blur_region_pct;
+            set('processCustomBlurX', Math.round((cb.x / 100) * vidW));
+            set('processCustomBlurY', Math.round((cb.y / 100) * vidH));
+            set('processCustomBlurWidth', Math.max(16, Math.round((cb.width / 100) * vidW)));
+            set('processCustomBlurHeight', Math.max(12, Math.round((cb.height / 100) * vidH)));
+        }
+        syncSelectionFromFields();
+        drawSelection();
+        outputSummary.refresh();
+        dialog._scheduleSaveLastConfig?.();
+        aiAnswer.textContent += ' Đã áp dụng vùng mờ & cấu hình vào video; hãy kiểm tra lại trước khi xử lý.';
         aiApply.hidden = true;
     };
 

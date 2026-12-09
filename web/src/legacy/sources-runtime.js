@@ -2270,6 +2270,7 @@ async function performDownloadVideo(
                 body: JSON.stringify({
                     url: targetUrl,
                     video_id: video.video_id,
+                    channel: video.channel || video.channel_key || video.active_channel || card?.querySelector?.('.channel')?.value || 'default',
                 }),
             }
         );

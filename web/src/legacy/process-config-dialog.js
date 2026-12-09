@@ -76,7 +76,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
             <div class="process-config-preview" id="processConfigPreviewWrap">
                 <img id="processConfigPoster" class="process-preview-poster" alt="" hidden>
                 <div class="process-preview-stage" id="processPreviewStage">
-                    <video id="processConfigPreview" controls preload="metadata"></video>
+                    <video id="processConfigPreview" crossorigin="anonymous" controls preload="metadata"></video>
                     <canvas id="processPreviewCanvas"></canvas>
                     <div id="processBlurPreviewOverlay" class="process-blur-preview-overlay" hidden aria-hidden="true"></div>
                     <div id="processStageLogoOverlay" class="process-stage-logo-overlay" data-shape="rect" hidden>
@@ -209,21 +209,35 @@ export function createProcessConfigDialog({ document, uiIcon }) {
             </div>
 
 
-<details class="process-disclosure process-ai-disclosure"><summary><strong>Nhờ AI gợi ý</strong><span>Mô tả ý tưởng để nhận cấu hình phù hợp</span></summary>
-            <section class="process-ai-suggest" aria-label="Trợ lý AI thiết lập video">
-                <div class="process-section-heading"><strong>Gợi ý bằng AI</strong><small>Mô tả mục tiêu, đính kèm ảnh hoặc chụp khung hình hiện tại</small></div>
-                <label for="processAiPrompt" class="process-ai-label">Bạn muốn video được xử lý thế nào?</label>
-                <textarea id="processAiPrompt" rows="2" maxlength="2000" placeholder="Ví dụ: Làm Vietsub cho video dọc, giữ tiếng gốc nhỏ và làm mờ phụ đề cũ ở dưới…"></textarea>
+<details class="process-disclosure process-ai-disclosure"><summary><strong>Nhờ AI gợi ý &amp; Làm mờ mẫu</strong><span>Phân tích ảnh mẫu hoặc mô tả để tự khoanh vùng mờ &amp; cấu hình</span></summary>
+            <section class="process-ai-suggest" aria-label="Trợ lý AI thiết lập video và làm mờ mẫu">
+                <div class="process-section-heading"><strong>Gợi ý bằng AI &amp; Làm mờ mẫu</strong><small>Đính kèm ảnh mẫu, chụp khung hình hoặc mô tả vùng cần che/xóa để AI tự tính tọa độ</small></div>
+                <div class="process-ai-quick-chips" role="group" aria-label="Mẫu yêu cầu làm mờ nhanh">
+                    <button type="button" data-ai-blur-preset="Phân tích ảnh và khoanh vùng làm mờ phụ đề gốc phía dưới bằng Delogo.">Mờ sub dưới (Delogo)</button>
+                    <button type="button" data-ai-blur-preset="Phân tích ảnh và xóa logo/ID góc trên + bật tự động che watermark.">Che logo góc trên</button>
+                    <button type="button" data-ai-blur-preset="Xóa sạch phụ đề dưới và logo góc bằng AI Inpaint, giữ nền đẹp.">Xóa sub + logo AI</button>
+                    <button type="button" data-ai-blur-preset="Khoanh vùng làm mờ dòng chữ bay ở giữa màn hình.">Che chữ giữa khung</button>
+                </div>
+                <label for="processAiPrompt" class="process-ai-label">Bạn muốn AI làm mờ vùng nào hoặc xử lý video thế nào?</label>
+                <textarea id="processAiPrompt" rows="2" maxlength="2000" placeholder="Ví dụ: Che phụ đề Trung ở dưới bằng Delogo và làm mờ logo góc trên bên phải như ảnh mẫu…"></textarea>
+                <div class="process-ai-sample-preview" id="processAiSamplePreviewWrap" hidden>
+                    <div class="process-ai-sample-stage">
+                        <img id="processAiSamplePreviewImg" alt="Ảnh mẫu phân tích làm mờ">
+                        <div class="process-ai-sample-boxes" id="processAiSampleBoxes"></div>
+                    </div>
+                    <small id="processAiSampleCaption">Ảnh mẫu sẵn sàng — bấm “Phân tích làm mờ mẫu” để AI tự định vị vùng che.</small>
+                </div>
                 <div class="process-ai-tools">
-                    <label class="btn secondary process-ai-attach">Đính kèm ảnh<input id="processAiImage" type="file" accept="image/png,image/jpeg,image/webp"></label>
+                    <label class="btn secondary process-ai-attach">Đính kèm ảnh mẫu<input id="processAiImage" type="file" accept="image/png,image/jpeg,image/webp"></label>
                     <button type="button" class="btn secondary" id="processAiFrame">Chụp khung hình</button>
                     <span id="processAiImageName"></span>
+                    <button type="button" class="btn secondary process-ai-blur-btn" id="processAiAnalyzeBlur">Phân tích làm mờ mẫu</button>
                     <button type="button" class="btn primary" id="processAiGenerate">Gợi ý cấu hình</button>
                 </div>
                 <div class="process-ai-result" id="processAiResult" role="status" hidden>
                     <p id="processAiAnswer"></p>
                     <ul id="processAiSettings"></ul>
-                    <button type="button" class="btn secondary" id="processAiApply" hidden>Áp dụng gợi ý</button>
+                    <button type="button" class="btn primary" id="processAiApply" hidden>Áp dụng vùng mờ &amp; cấu hình</button>
                 </div>
                 <small>Mô tả và ảnh được gửi đến Google Gemini bằng project của bạn. Gợi ý không tự chạy video; hãy kiểm tra thông số trước khi xử lý.</small>
             </section>

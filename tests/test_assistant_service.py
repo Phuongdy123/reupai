@@ -84,6 +84,32 @@ class AssistantServiceTests(unittest.TestCase):
             assistant_service.ask_assistant(message="hi")
         self.assertEqual(post.call_count, 1)
 
+    def test_blur_sample_settings_validates_percentage_boxes_and_mode(self):
+        parsed = assistant_service._safe_settings(
+            {
+                "blur_mode": "delogo",
+                "auto_brand_blur": True,
+                "blur_region_pct": {"x": 8, "y": 80, "width": 84, "height": 14},
+                "custom_blur_region_pct": {"x": 78, "y": 4, "width": 30, "height": 10},
+            },
+            "voiceover",
+        )
+        self.assertEqual(parsed["blur_mode"], "delogo")
+        self.assertTrue(parsed["auto_brand_blur"])
+        self.assertEqual(parsed["blur_region_pct"], {"x": 8.0, "y": 80.0, "width": 84.0, "height": 14.0})
+        # Width 30 starting at x=78 clamps cleanly to 22.0
+        self.assertEqual(parsed["custom_blur_region_pct"], {"x": 78.0, "y": 4.0, "width": 22.0, "height": 10.0})
+
+        invalid = assistant_service._safe_settings(
+            {
+                "blur_mode": "invalid",
+                "blur_region_pct": {"x": -10, "y": 120, "width": 2, "height": 1},
+            },
+            "subtitle",
+        )
+        self.assertNotIn("blur_mode", invalid)
+        self.assertNotIn("blur_region_pct", invalid)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -117,9 +117,9 @@ body.theme-xports #processConfigDialog .process-settings-card > .process-section
 body.theme-xports #processConfigDialog .process-panel-icon { position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #2f2f2f; color: #cdcdcd; }
 body.theme-xports #processConfigDialog .process-section-heading strong { color: #ededed; font-size: 14px; font-weight: 550; }
 body.theme-xports #processConfigDialog .process-section-heading small { color: #9e9e9e; font-size: 11px; line-height: 1.5; }
-body.theme-xports #processConfigDialog .process-settings-card .process-config-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; align-items: end; }
-body.theme-xports #processConfigDialog .process-config-grid > label { min-width: 0; gap: 7px; color: #c7c7c7; font-size: 11px; font-weight: 500; }
-body.theme-xports #processConfigDialog .process-inspector-panel .process-config-grid > label:has(select):not(.process-source-language-field) { align-content: end; }
+body.theme-xports #processConfigDialog .process-settings-card .process-config-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px; align-items: start; }
+body.theme-xports #processConfigDialog .process-config-grid > label { display: grid; align-content: start; min-width: 0; gap: 6px; color: #c7c7c7; font-size: 11px; font-weight: 500; }
+body.theme-xports #processConfigDialog .process-inspector-panel .process-config-grid > label:has(select):not(.process-source-language-field) { align-content: start; }
 body.theme-xports #processConfigDialog .process-settings-card .process-config-grid select,
 body.theme-xports #processConfigDialog .process-settings-card .process-config-grid textarea { width: 100%; min-height: 38px; padding: 8px 10px; border: 1px solid #444444; border-radius: 10px; background: #262626; color: #ececec; font: inherit; font-size: 12px; line-height: 1.45; transition: border-color .15s ease, box-shadow .15s ease; }
 body.theme-xports #processConfigDialog .process-settings-card .process-config-grid textarea:focus,
@@ -127,7 +127,7 @@ body.theme-xports #processConfigDialog .process-settings-card .process-config-gr
 .process-subsection-title { grid-column: 1 / -1; margin: 4px 0 -4px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); font-size: 11px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: #9ca3af; }
 body.theme-xports #processConfigDialog .process-config-grid label > small { color: #a7a7a7; font-size: 11px; font-weight: 400; line-height: 1.5; }
 body.theme-xports #processConfigDialog .process-source-language-field { grid-column: 1 / -1; }
-body.theme-xports #processConfigDialog .process-subtitle-style-field { grid-column: auto; }
+body.theme-xports #processConfigDialog .process-subtitle-style-field { grid-column: 1 / -1; }
 body.theme-xports #processConfigDialog .process-settings-card .process-config-grid > label:has(input[type="range"]) { grid-column: 1 / -1; grid-template-columns: minmax(105px, 1fr) minmax(70px, 1.2fr) 42px; align-items: center; gap: 12px; }
 body.theme-xports #processConfigDialog .process-settings-card .process-config-grid input[type="range"] { grid-column: auto; grid-row: auto; height: 20px; min-height: 0; margin: 0; padding: 0; accent-color: #d8d8d8; }
 body.theme-xports #processConfigDialog .process-settings-card .process-config-grid output { grid-column: auto; grid-row: auto; min-width: 0; color: #e3e3e3; font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -1050,4 +1050,89 @@ body.theme-xports #processConfigDialog .process-voice-pack-btn {
   body.theme-xports #processConfigDialog .process-voice-pack-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* AI Sample Blur Analysis */
+body.theme-xports #processConfigDialog .process-ai-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+body.theme-xports #processConfigDialog .process-ai-quick-chips button {
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 1px solid rgb(239 68 68 / 32%);
+  border-radius: 6px 2px 6px 2px;
+  background: rgb(220 38 38 / 10%);
+  color: #fecaca;
+  font-size: 10.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+body.theme-xports #processConfigDialog .process-ai-quick-chips button:hover {
+  border-color: #ef4444;
+  background: rgb(220 38 38 / 22%);
+  color: #ffffff;
+}
+body.theme-xports #processConfigDialog .process-ai-sample-preview {
+  margin: 8px 0 10px;
+  padding: 8px;
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: 9px 3px 9px 3px;
+  background: #0b0d12;
+  display: grid;
+  gap: 6px;
+}
+body.theme-xports #processConfigDialog .process-ai-sample-preview[hidden] {
+  display: none !important;
+}
+body.theme-xports #processConfigDialog .process-ai-sample-stage {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  line-height: 0;
+  border-radius: 6px;
+  overflow: hidden;
+}
+body.theme-xports #processConfigDialog .process-ai-sample-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  width: auto;
+  height: auto;
+}
+body.theme-xports #processConfigDialog .process-ai-sample-boxes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+body.theme-xports #processConfigDialog .process-ai-sample-box {
+  position: absolute;
+  border: 1.5px dashed #ef4444;
+  background: rgb(239 68 68 / 22%);
+  box-sizing: border-box;
+}
+body.theme-xports #processConfigDialog .process-ai-sample-box.is-custom {
+  border-color: #fbbf24;
+  background: rgb(245 158 11 / 22%);
+}
+body.theme-xports #processConfigDialog .process-ai-sample-box > span {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgb(15 15 18 / 86%);
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+body.theme-xports #processConfigDialog .process-ai-blur-btn {
+  border-color: rgb(239 68 68 / 55%) !important;
+  background: rgb(220 38 38 / 14%) !important;
+  color: #fecaca !important;
 }
