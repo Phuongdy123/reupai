@@ -17,16 +17,13 @@ export function FeedbackProvider({ children }) {
   const showError = useCallback((message) => {
     setModal({ type: "error", message: text(message, "Không thể hoàn tất thao tác. Hãy thử lại.") });
   }, []);
-  const beginWaiting = useCallback((message = "Hệ thống đang xử lý yêu cầu của bạn.", id = crypto.randomUUID()) => {
-    waits.current.set(id, text(message, "Hệ thống đang xử lý yêu cầu của bạn."));
-    setModal({ type: "waiting", id, message: waits.current.get(id) });
+  const beginWaiting = useCallback((message = "", id = crypto.randomUUID()) => {
+    waits.current.set(id, text(message, ""));
     return id;
   }, []);
   const endWaiting = useCallback((id) => {
     if (id) waits.current.delete(id);
     else waits.current.clear();
-    const next = waits.current.entries().next().value;
-    setModal(next ? { type: "waiting", id: next[0], message: next[1] } : null);
   }, []);
 
   useEffect(() => {
