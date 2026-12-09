@@ -538,13 +538,14 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                 </label>
                 <label>Văn phong dịch
                     <select id="processTranslationTone">
+                        <option value="faithful">Sát nghĩa chuẩn 100% · Không phóng tác (Mặc định)</option>
                         <option value="auto">Tự động theo nội dung video</option>
                         <option value="comedy">Hài hước · Meme · Đời thường (mày/tao, mì cay)</option>
                         <option value="drama">Tổng tài · Ngôn tình · Kịch tính</option>
                         <option value="xianxia">Tiên hiệp · Cổ trang · Hán Việt chuẩn</option>
                         <option value="review">Review phim · Thuyết minh mạch lạc</option>
                     </select>
-                    <small>Giữ nhất quán xưng hô và khẩu ngữ suốt cả video.</small>
+                    <small>Mặc định dịch trung thực sát nghĩa gốc (không thêm bớt), giữ nhất quán xưng hô suốt cả video.</small>
                 </label>
                 <label>Cỡ chữ phụ đề
                     <select id="processFontSize" title="Tự động: cỡ chữ được điều chỉnh theo vùng phụ đề">

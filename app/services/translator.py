@@ -74,7 +74,7 @@ if not os.getenv("GEMINI_API_KEY"):
 API_KEY = os.getenv("GEMINI_API_KEY")
 SOURCE_LANGUAGE = "auto"
 TARGET_LANGUAGE = "vi"
-TRANSLATION_TONE = "auto"
+TRANSLATION_TONE = "faithful"
 GLOSSARY_TEXT = ""
 STORY_BRIEF = ""
 LAST_STORY_BRIEF = ""
@@ -83,11 +83,12 @@ PROGRESS_CALLBACK = None
 OAUTH_CREDENTIALS = get_credentials() if not API_KEY else None
 
 TONE_PRESET_PROMPTS = {
-    "auto": "Tự nhận diện theo tiêu đề/ngữ cảnh video (hài/meme dùng khẩu ngữ dí dỏm; tổng tài/ngôn tình dùng văn phong kịch tính; tiên hiệp dùng Hán Việt chuẩn).",
-    "comedy": "VĂN PHONG HÀI HƯỚC / MEME / KÝ TÚC XÁ: Dùng khẩu ngữ đời thường, tự nhiên, dí dỏm ('mày/tao', 'ông/tôi', 'vãi chưởng', 'cứu với', 'toang rồi'). Tránh văn viết cứng nhắc.",
+    "faithful": "CHẾ ĐỘ SÁT NGHĨA CHUẨN 100% (NHƯ GOOGLE DỊCH NHƯNG ĐÚNG NGỮ PHÁP TIẾNG VIỆT): Dịch trung thực, chính xác tuyệt đối từng vế và đủ mọi ý của câu gốc. TUYỆT ĐỐI KHÔNG phóng tác, KHÔNG thêm bớt từ lóng/cảm thán/chi tiết không có trong bản gốc, KHÔNG tự ý đổi ý câu. Chỉ sửa chữ khi chắc chắn Whisper nghe nhầm đồng âm, sau đó dịch sát nghĩa của từ đúng đó bằng tiếng Việt phổ thông rõ ràng.",
+    "auto": "Tự nhận diện theo tiêu đề/ngữ cảnh video, ưu tiên bám sát nghĩa gốc và dùng văn phong tiếng Việt tự nhiên.",
+    "comedy": "VĂN PHONG HÀI HƯỚC / MEME / KÝ TÚC XÁ: Dùng khẩu ngữ đời thường, tự nhiên, dí dỏm ('mày/tao', 'ông/tôi') nhưng vẫn bám sát ý gốc.",
     "drama": "VĂN PHONG TỔNG TÀI / NGÔN TÌNH / KỊCH TÍNH: Dùng đại từ đúng ngôi thứ ('anh/em', 'tổng giám đốc', 'cô', 'tôi'), câu thoại gãy gọn, giàu cảm xúc.",
     "xianxia": "VĂN PHONG TIÊN HIỆP / CỔ TRANG / HUYỀN HUYỄN: Dùng từ Hán Việt chuẩn ('sư huynh', 'tiền bối', 'công tử', 'tại hạ', 'bản tọa'), giữ khí chất cổ phong.",
-    "review": "VĂN PHONG REVIEW PHIM / THUYẾT MINH: Mạch lạc, lôi cuốn, truyền cảm, dễ nghe khi đọc giọng AI tốc độ nhanh.",
+    "review": "VĂN PHONG REVIEW PHIM / THUYẾT MINH: Mạch lạc, rõ ràng, sát nội dung, dễ nghe khi đọc giọng AI tốc độ nhanh.",
 }
 
 BUILTIN_VI_NATURAL_GLOSSARY = (
@@ -276,7 +277,7 @@ def _oauth_generate_content(model_name: str, prompt: str) -> str:
         json={
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
-                "temperature": 0.15,
+                "temperature": 0.1,
                 "responseMimeType": "application/json",
             },
         },
@@ -690,8 +691,8 @@ def build_prompt(
     }.get(source_language or SOURCE_LANGUAGE, "ngôn ngữ được tự động nhận diện")
     effective_target = str(target_language or TARGET_LANGUAGE or "vi").strip().lower()
     target_name = TARGET_LANGUAGE_NAMES.get(effective_target, "tiếng Việt")
-    effective_tone = str(translation_tone or TRANSLATION_TONE or "auto").strip().lower()
-    tone_instruction = TONE_PRESET_PROMPTS.get(effective_tone, TONE_PRESET_PROMPTS["auto"])
+    effective_tone = str(translation_tone or TRANSLATION_TONE or "faithful").strip().lower()
+    tone_instruction = TONE_PRESET_PROMPTS.get(effective_tone, TONE_PRESET_PROMPTS["faithful"])
     title_block = (
         f"\nTIÊU ĐỀ / NGỮ CẢNH VIDEO (dùng để hiểu đúng chủ đề, sửa lỗi Whisper nghe nhầm và chọn văn phong phù hợp):\n{VIDEO_TITLE.strip()}\n"
         if VIDEO_TITLE and str(VIDEO_TITLE).strip()
@@ -715,12 +716,12 @@ A. SỬA LỖI NGHE NHẦM ĐỒNG ÂM CỦA WHISPER (ASR HOMOPHONE REPAIR):
      * Cụm từ cố định: "撇了你一夜" -> "瞥了你一眼" ("liếc nhìn cậu một cái", TUYỆT ĐỐI không dịch "cả đêm"); "伸出元首" -> "伸出援手" ("giúp đỡ"); "长相初衷" -> "长相出众" ("ngoại hình nổi bật"); "深厚的优异" -> "深厚的友谊" ("tình bạn sâu sắc"); "心挥意冷" -> "心灰意冷" ("nguội lạnh"); "恶欲相向" -> "恶语相向" ("buông lời cay nghiệt"); "气喘虚虚" -> "气喘吁吁" ("thở hồng hộc"); "不过一切" -> "不顾一切" ("bất chấp tất cả"); "捡的外卖" khi gọi đồ -> "点的外卖" ("đồ ăn đặt"); "豆角的味道" -> "臭脚的味道" ("mùi hôi chân"); "祝大明" -> "救大命" ("trời ơi cứu mạng!").
      * Tên riêng/thuật ngữ bị lệch chữ theo âm đọc (vd: "龙小满 / 龙小曼 / 龙小们", "灭建国 / 密箭国", "下蛊 / 下骨 / 下股 / 下谷", "情蛊 / 琴鼓 / 情谷"): BẮT BUỘC nhận ra là cùng 1 tên/thuật ngữ và dịch thống nhất 100%!
    - BẮT BUỘC đọc tiêu đề + hồ sơ cốt truyện + ngữ cảnh trước/sau trước khi dịch từng câu. Nếu câu gốc có chữ Hán vô lý so với ngữ cảnh, suy luận âm đọc gốc (pinyin) hợp lý rồi dịch đúng nghĩa thật, đồng thời gắn `"suspect_asr": true` cho ID đó; TUYỆT ĐỐI KHÔNG dịch máy móc theo chữ bị nghe sai!
-B. KHẨU NGỮ TỰ NHIÊN & VIỆT HÓA CHUẨN (CHUẨN LỒNG TIẾNG / VIETSUB):
+B. DỊCH CHUẨN SÁT NGHĨA & TỰ NHIÊN (CHUẨN VIETSUB / LỒNG TIẾNG):
    - {tone_instruction}
-   - Từ điển Việt hóa mặc định (tránh dịch cứng word-by-word): {BUILTIN_VI_NATURAL_GLOSSARY}
-   - Tránh dịch cứng kiểu Google Translate (ví dụ KHÔNG dịch "哈喽" thành "Xin chào" khi bạn bè gọi nhau -> dùng "Ê / Alo / Chào nhé"; KHÔNG dịch "拜托" thành "Làm ơn đi" một cách cứng nhắc -> tùy ngữ cảnh dùng "Thôi xin ông / Lạy hồn / Bó tay").
-   - Với các câu bị Whisper cắt làm nhiều ID liên tiếp (vd ID 6 + 7 + 8 là cùng 1 câu), hãy dịch nối mạch mượt mà theo đúng ngữ pháp tiếng Việt nhưng vẫn giữ đủ từng ID.
-   - Thán từ ngắn ("哇", "啊", "嘻嘻嘻") dịch tự nhiên theo cảm xúc ("Ối trời!", "Á!", "Hí hí..."), ngắn gọn để TTS đọc khớp nhịp.
+   - Từ điển Việt hóa mặc định (tránh dịch sai nghĩa): {BUILTIN_VI_NATURAL_GLOSSARY}
+   - Dịch đủ ý, đúng cấu trúc câu tiếng Việt tự nhiên; KHÔNG thêm thắt tình tiết, KHÔNG chêm tiếng lóng hoặc lời bình không tồn tại trong câu gốc.
+   - Với các câu bị Whisper cắt làm nhiều ID liên tiếp (vd ID 6 + 7 + 8 là cùng 1 câu), hãy dịch nối mạch chính xác theo đúng nghĩa gốc nhưng vẫn giữ đủ từng ID.
+   - Thán từ ngắn ("哇", "啊", "喂", "哦") dịch gọn và đúng sắc thái gốc ("Oa", "Á", "Này", "Ồ"), không thêm câu dài dòng.
 """
         if effective_target == "vi"
         else ""
@@ -737,11 +738,11 @@ Dịch toàn bộ nội dung sang {target_name} tự nhiên, súc tích, đúng 
 - giọng đọc AI TTS
 
 QUY TẮC BẮT BUỘC:
-1. Đọc lướt toàn bộ các câu trong DỮ LIỆU + NGỮ CẢNH trước khi dịch để hiểu mạch truyện/miếng hài.
-2. Không dịch từng từ máy móc (word-by-word).
-3. Câu ngắn gọn, rõ nghĩa, thuận miệng khi đọc bằng giọng AI TTS.
-4. Không bịa thêm tình tiết ngoài nội dung thật của video.
-5. Tự động sửa lỗi Whisper nhận diện sai đồng âm dựa trên ngữ cảnh & tiêu đề video.
+1. Đọc lướt toàn bộ các câu trong DỮ LIỆU + NGỮ CẢNH trước khi dịch để hiểu đúng mạch truyện và ngữ cảnh.
+2. Dịch CHUẨN SÁT NGHĨA GỐC 100% (đủ ý, đúng chủ ngữ/động từ/tân ngữ), viết bằng tiếng Việt tự nhiên đúng ngữ pháp — TUYỆT ĐỐI KHÔNG phóng tác, KHÔNG thêm bớt ý hay tự ý đổi nội dung câu.
+3. Câu rõ nghĩa, súc tích, thuận miệng khi hiển thị phụ đề hoặc đọc bằng giọng AI TTS.
+4. Không bịa thêm bất kỳ tình tiết, cảm thán hay từ lóng nào ngoài nội dung thật của câu gốc.
+5. Tự động sửa lỗi Whisper nhận diện sai đồng âm dựa trên ngữ cảnh & tiêu đề video, sau đó dịch sát nghĩa của từ đúng.
 6. Giữ nguyên ID.
 7. Không bỏ ID.
 8. Không gộp ID.
@@ -1258,7 +1259,7 @@ def _groq_generate_content(prompt: str) -> str:
                 },
                 json={
                     "model": model_id,
-                    "temperature": 0.2,
+                    "temperature": 0.1,
                     "response_format": {"type": "json_object"},
                     "messages": [{"role": "user", "content": prompt}],
                 },
@@ -1345,7 +1346,7 @@ def translate_batch(
                         model=model_name,
                         contents=prompt,
                         config=types.GenerateContentConfig(
-                            temperature=0.25,
+                            temperature=0.1,
                             response_mime_type="application/json",
                         ),
                     ).text

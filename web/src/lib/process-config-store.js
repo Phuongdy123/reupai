@@ -298,7 +298,7 @@ export function buildProcessPayloadFromSavedPreset(presetConfig, defaults = {}) 
         source_language: str('processSourceLanguage', base.source_language || 'auto') || 'auto',
         target_language: str('processTargetLanguage', base.target_language || 'vi') || 'vi',
         translation_model: str('processTranslationModel', base.translation_model || 'gemini-3.6-flash') || 'gemini-3.6-flash',
-        translation_tone: str('processTranslationTone', base.translation_tone || 'auto') || 'auto',
+        translation_tone: str('processTranslationTone', base.translation_tone || 'faithful') || 'faithful',
         transcript_source: str('processTranscriptSource', base.transcript_source || 'audio') || 'audio',
         output_format: 'video',
         ocr_language: str('processOcrLanguage', base.ocr_language || 'auto') || 'auto',

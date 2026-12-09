@@ -153,7 +153,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     set('processSourceLanguage', defaults.source_language || 'auto');
     set('processTargetLanguage', defaults.target_language || 'vi');
     set('processTranslationModel', defaults.translation_model || 'gemini-3.6-flash');
-    set('processTranslationTone', defaults.translation_tone || 'auto');
+    set('processTranslationTone', defaults.translation_tone || 'faithful');
     const modelPicker = dialog.querySelector('#processTranslationModel');
     if (modelPicker) {
         modelPicker.disabled = !window.reupEngineClient.health?.capabilities?.translation_model_selection;
@@ -2578,7 +2578,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 : dialog.querySelector('#processSourceLanguage')?.value || 'auto';
             const targetLanguage = dialog.querySelector('#processTargetLanguage')?.value || 'vi';
             const targetLanguageLabel = dialog.querySelector('#processTargetLanguage')?.selectedOptions?.[0]?.textContent?.replace(/\s*\(Mặc định\)\s*/gi, '').trim() || 'Tiếng Việt';
-            const translationTone = dialog.querySelector('#processTranslationTone')?.value || 'auto';
+            const translationTone = dialog.querySelector('#processTranslationTone')?.value || 'faithful';
             const glossaryText = dialog.querySelector('#processGlossary')?.value || '';
             const videoTitleText = String(video?.title || '').trim();
             for (let offset = 0; offset < pending.length; offset += 6) {
@@ -2830,7 +2830,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             set('processSourceLanguage', 'auto');
             set('processTargetLanguage', 'vi');
             set('processTranslationModel', 'gemini-3.6-flash');
-            set('processTranslationTone', 'auto');
+            set('processTranslationTone', 'faithful');
             set('processTranscriptSource', 'audio');
             set('processOutputFormat', 'video');
             set('processOcrLanguage', 'auto');
@@ -4301,7 +4301,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             source_language: value('processSourceLanguage') || 'auto',
             target_language: value('processTargetLanguage') || 'vi',
             translation_model: value('processTranslationModel') || 'gemini-3.6-flash',
-            translation_tone: value('processTranslationTone') || 'auto',
+            translation_tone: value('processTranslationTone') || 'faithful',
             transcript_source: value('processTranscriptSource') || 'audio',
             manual_transcript: reviewedTranscript.length ? reviewedTranscript : null,
             output_format: value('processOutputFormat') || 'video',

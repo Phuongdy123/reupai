@@ -1835,7 +1835,7 @@ def translate_srt(
 
     translation_model="gemini-3.6-flash",
     target_language="vi",
-    translation_tone="auto",
+    translation_tone="faithful",
     glossary=None,
     auto_glossary=False,
     video_title="",
@@ -1929,7 +1929,7 @@ def translate_srt(
         pass
     translator.SOURCE_LANGUAGE = source_language
     translator.TARGET_LANGUAGE = target_language
-    translator.TRANSLATION_TONE = str(translation_tone or "auto").strip().lower() or "auto"
+    translator.TRANSLATION_TONE = str(translation_tone or "faithful").strip().lower() or "faithful"
     translator.VIDEO_TITLE = str(video_title or "").strip()
     translator.PROGRESS_CALLBACK = on_progress
     if isinstance(glossary, list):
@@ -2017,7 +2017,7 @@ def translate_srt(
         translator.GLOSSARY_TEXT = ""
         translator.STORY_BRIEF = ""
         translator.VIDEO_TITLE = ""
-        translator.TRANSLATION_TONE = "auto"
+        translator.TRANSLATION_TONE = "faithful"
 
 
 
@@ -4290,7 +4290,7 @@ def pipeline(
             source_language=config.get("source_language", "auto"),
             translation_model=config.get("translation_model", "gemini-3.6-flash"),
             target_language=target_language,
-            translation_tone=config.get("translation_tone", "auto"),
+            translation_tone=config.get("translation_tone", "faithful"),
             glossary=config.get("glossary"),
             auto_glossary=bool(config.get("auto_glossary", True)),
             video_title=str(config.get("title") or ""),

@@ -481,6 +481,8 @@ class AdvancedAndPresetsTests(unittest.TestCase):
             prompt = translator.build_prompt([{"id": 1, "text": "龙小满来了"}], target_language="vi")
             self.assertIn("HỒ SƠ CỐT TRUYỆN", prompt)
             self.assertIn("Long Tiểu Mãn là NỮ", prompt)
+            self.assertIn("SÁT NGHĨA CHUẨN 100%", prompt)
+            self.assertIn("KHÔNG phóng tác", prompt)
         finally:
             translator.STORY_BRIEF = orig_brief
 

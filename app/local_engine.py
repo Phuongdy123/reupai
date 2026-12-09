@@ -1687,7 +1687,7 @@ class ManualSubtitleTranslationRequest(BaseModel):
     source_language: str = "auto"
     target_language: Literal["vi", "en", "zh", "ja", "ko", "th", "id", "es", "pt", "fr", "de", "ru"] = "vi"
     translation_model: Literal["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"] = "gemini-3.6-flash"
-    translation_tone: Literal["auto", "comedy", "drama", "xianxia", "review"] = "auto"
+    translation_tone: Literal["faithful", "auto", "comedy", "drama", "xianxia", "review"] = "faithful"
     video_title: str = ""
     glossary: str = ""
     previous_context: str = ""
@@ -1923,7 +1923,7 @@ async def translate_manual_subtitle_lines(body: ManualSubtitleTranslationRequest
         try:
             translator.VIDEO_TITLE = str(body.video_title or "").strip()
             translator.GLOSSARY_TEXT = str(body.glossary or "").strip()
-            translator.TRANSLATION_TONE = str(body.translation_tone or "auto").strip().lower()
+            translator.TRANSLATION_TONE = str(body.translation_tone or "faithful").strip().lower()
             translations = await run_in_threadpool(
                 translator.translate_batch,
                 batch,
