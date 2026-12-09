@@ -1922,6 +1922,7 @@ def translate_srt(
         pass
     translator.SOURCE_LANGUAGE = source_language
     translator.TARGET_LANGUAGE = target_language
+    translator.VIDEO_TITLE = str(video_title or "").strip()
     translator.PROGRESS_CALLBACK = on_progress
     if isinstance(glossary, list):
         glossary_lines = [
@@ -2002,6 +2003,7 @@ def translate_srt(
     finally:
         translator.PROGRESS_CALLBACK = None
         translator.GLOSSARY_TEXT = ""
+        translator.VIDEO_TITLE = ""
 
 
 

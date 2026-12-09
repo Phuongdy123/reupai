@@ -314,6 +314,20 @@ class AdvancedAndPresetsTests(unittest.TestCase):
         self.assertIn("[shorts_mid]", vf)
         self.assertIn("overlay=x=0:y=610", vf)
 
+    def test_translator_prompt_includes_video_title_and_homophone_repair_rules(self):
+        from services import translator
+
+        batch = [
+            {"id": 1, "text": "豆角的味道"},
+            {"id": 2, "text": "拉鸡的味道"},
+            {"id": 3, "text": "我有足足神夫妻"},
+        ]
+        with patch.object(translator, "VIDEO_TITLE", "宿舍不洗澡哥"):
+            prompt = translator.build_prompt(batch, source_language="zh", target_language="vi")
+        self.assertIn("宿舍不洗澡哥", prompt)
+        self.assertIn("TIÊU ĐỀ / NGỮ CẢNH VIDEO", prompt)
+        self.assertIn("SỬA LỖI NGHE NHẦM ĐỒNG ÂM", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

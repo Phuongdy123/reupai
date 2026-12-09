@@ -75,6 +75,7 @@ API_KEY = os.getenv("GEMINI_API_KEY")
 SOURCE_LANGUAGE = "auto"
 TARGET_LANGUAGE = "vi"
 GLOSSARY_TEXT = ""
+VIDEO_TITLE = ""
 PROGRESS_CALLBACK = None
 OAUTH_CREDENTIALS = get_credentials() if not API_KEY else None
 
@@ -668,23 +669,43 @@ def build_prompt(
     }.get(source_language or SOURCE_LANGUAGE, "ngôn ngữ được tự động nhận diện")
     effective_target = str(target_language or TARGET_LANGUAGE or "vi").strip().lower()
     target_name = TARGET_LANGUAGE_NAMES.get(effective_target, "tiếng Việt")
+    title_block = (
+        f"\nTIÊU ĐỀ / NGỮ CẢNH VIDEO (dùng để hiểu đúng chủ đề, sửa lỗi Whisper nghe nhầm và chọn văn phong phù hợp):\n{VIDEO_TITLE.strip()}\n"
+        if VIDEO_TITLE and str(VIDEO_TITLE).strip()
+        else ""
+    )
+    vi_extra_rules = (
+        """
+QUY TẮC NÂNG CAO CHẤT LƯỢNG DỊCH TIẾNG VIỆT (CỰC QUAN TRỌNG):
+A. SỬA LỖI NGHE NHẦM ĐỒNG ÂM CỦA WHISPER (ASR HOMOPHONE REPAIR):
+   - Whisper thường phiên âm nhầm chữ Hán đồng âm hoặc gần âm dẫn tới câu vô nghĩa (ví dụ trong video ký túc xá/hài: "豆角的味道" thực chất là "臭脚的味道" = "Mùi hôi chân"; "拉鸡的味道" là "垃圾的味道" = "Mùi rác"; "大丑的味道" là "大臭的味道" = "Mùi hôi nồng nặc"; "足足神夫妻" là "足足深呼吸" = "Hít một hơi thật sâu"; "祝大明" là "救大命" = "Trời ơi cứu mạng!").
+   - BẮT BUỘC đọc tiêu đề video + toàn bộ các câu liền kề trước khi dịch từng câu. Nếu một câu có chữ Hán vô lý so với ngữ cảnh, hãy suy luận âm đọc gốc (pinyin) gần nhất hợp ngữ cảnh rồi dịch đúng nghĩa thật, TUYỆT ĐỐI KHÔNG dịch máy móc theo chữ bị Whisper nghe sai!
+B. KHẨU NGỮ TỰ NHIÊN & BẮT TREND (CHUẨN LỒNG TIẾNG / VIETSUB):
+   - Dịch như người Việt nói chuyện đời thường (phim hài/meme/ký túc xá dùng văn phong dí dỏm, tự nhiên: "Hả?", "Ê làm gì đấy?", "Trời ơi cứu mạng!", "Vãi chưởng"; phim tổng tài/tiên hiệp dùng văn phong kịch tính, Hán Việt chuẩn).
+   - Tránh dịch cứng kiểu Google Translate (ví dụ KHÔNG dịch "哈喽" thành "Xin chào" khi bạn bè gọi nhau -> dùng "Ê / Alo / Chào nhé"; KHÔNG dịch "拜托" thành "Làm ơn đi" một cách cứng nhắc -> tùy ngữ cảnh dùng "Thôi xin ông / Lạy hồn / Bó tay").
+   - Với các câu bị Whisper cắt làm nhiều ID liên tiếp (vd ID 6 + 7 + 8 là cùng 1 câu), hãy dịch nối mạch mượt mà theo đúng ngữ pháp tiếng Việt nhưng vẫn giữ đủ từng ID.
+   - Thán từ ngắn ("哇", "啊", "嘻嘻嘻") dịch tự nhiên theo cảm xúc ("Ối trời!", "Á!", "Hí hí..."), ngắn gọn để TTS đọc khớp nhịp.
+"""
+        if effective_target == "vi"
+        else ""
+    )
     return f"""
-Bạn là biên dịch viên dịch sang {target_name}.
+Bạn là biên dịch viên chuyên nghiệp dịch phim/video sang {target_name} (chuẩn Vietsub & lồng tiếng tự nhiên như người bản xứ).
 
 Đây là transcript được Whisper nhận diện từ lời thoại bằng {source_name}.
 Nếu transcript đã là {target_name}, hãy biên tập lại câu chữ tự nhiên, đúng ngữ pháp và dễ nghe.
-
+{title_block}
 NHIỆM VỤ:
-Dịch toàn bộ nội dung sang {target_name} tự nhiên, súc tích để dùng cho:
+Dịch toàn bộ nội dung sang {target_name} tự nhiên, súc tích, đúng ngữ cảnh để dùng cho:
 - subtitle
 - giọng đọc AI TTS
 
-QUY TẮC:
-1. Dịch theo ngữ cảnh, văn phong tự nhiên của người bản xứ nói {target_name}.
-2. Không dịch từng từ máy móc.
-3. Câu ngắn gọn, rõ nghĩa, phù hợp để đọc bằng giọng AI TTS.
-4. Không tự thêm nội dung ngoài bản gốc.
-5. Nếu Whisper nhận diện sai nhẹ, dựa vào ngữ cảnh để hiểu và dịch hợp lý.
+QUY TẮC BẮT BUỘC:
+1. Đọc lướt toàn bộ các câu trong DỮ LIỆU + NGỮ CẢNH trước khi dịch để hiểu mạch truyện/miếng hài.
+2. Không dịch từng từ máy móc (word-by-word).
+3. Câu ngắn gọn, rõ nghĩa, thuận miệng khi đọc bằng giọng AI TTS.
+4. Không bịa thêm tình tiết ngoài nội dung thật của video.
+5. Tự động sửa lỗi Whisper nhận diện sai đồng âm dựa trên ngữ cảnh & tiêu đề video.
 6. Giữ nguyên ID.
 7. Không bỏ ID.
 8. Không gộp ID.
@@ -693,8 +714,8 @@ QUY TẮC:
 11. Không Markdown.
 12. Không giải thích.
 13. Không đưa nhiều phương án.
-14. Giữ xưng hô nhân vật nhất quán xuyên suốt các lượt thoại (ví dụ chú–con, bà chủ nhà–tôi, anh–em) dựa vào ngữ cảnh trước đó; với mỗi câu, xác định giới tính người nói (`"speaker": "male"` hoặc `"female"`) theo ngữ cảnh hội thoại và gợi ý `pitch_hz` nếu có (giọng nam thường <170Hz, giọng nữ/trẻ em thường >190Hz).
-{f"\nTỪ ĐIỂN THUẬT NGỮ / TÊN NHÂN VẬT BẮT BUỘC (dịch thống nhất 100% theo bảng):\n{GLOSSARY_TEXT.strip()}\n" if GLOSSARY_TEXT and str(GLOSSARY_TEXT).strip() else ""}
+14. Giữ xưng hô nhân vật nhất quán xuyên suốt các lượt thoại (ví dụ tao–mày / ông–tôi giữa bạn cùng phòng, chú–con, anh–em) dựa vào ngữ cảnh trước đó; với mỗi câu, xác định giới tính người nói (`"speaker": "male"` hoặc `"female"`) theo ngữ cảnh hội thoại và gợi ý `pitch_hz` nếu có (giọng nam thường <170Hz, giọng nữ/trẻ em thường >190Hz).
+{vi_extra_rules}{f"\nTỪ ĐIỂN THUẬT NGỮ / TÊN NHÂN VẬT BẮT BUỘC (dịch thống nhất 100% theo bảng):\n{GLOSSARY_TEXT.strip()}\n" if GLOSSARY_TEXT and str(GLOSSARY_TEXT).strip() else ""}
 NGỮ CẢNH CÁC CÂU TRƯỚC:
 {context}
 
@@ -1237,7 +1258,7 @@ def translate_batch(
                         model=model_name,
                         contents=prompt,
                         config=types.GenerateContentConfig(
-                            temperature=0.15,
+                            temperature=0.25,
                             response_mime_type="application/json",
                         ),
                     ).text
