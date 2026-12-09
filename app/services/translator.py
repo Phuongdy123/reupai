@@ -1363,6 +1363,12 @@ def translate_batch(
                     print(f"[QUOTA 429] {model_name} cham gioi han phut -> tam nghi 45s va chuyen model du phong.")
                     break
 
+                err_low = _error_text(error).lower()
+                if "503" in err_low or "unavailable" in err_low or "high demand" in err_low or "overloaded" in err_low:
+                    _mark_model_exhausted(model_name, ttl=90, permanent=False)
+                    print(f"[503 OVERLOAD] {model_name} dang qua tai -> tam nghi 90s va chuyen ngay sang model du phong.")
+                    break
+
                 # Loi 5xx / timeout: retry cung model, sau do fallback.
                 if (
                     attempt

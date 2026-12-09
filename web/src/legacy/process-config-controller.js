@@ -2577,9 +2577,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 : dialog.querySelector('#processSourceLanguage')?.value || 'auto';
             const targetLanguage = dialog.querySelector('#processTargetLanguage')?.value || 'vi';
             const targetLanguageLabel = dialog.querySelector('#processTargetLanguage')?.selectedOptions?.[0]?.textContent?.replace(/\s*\(Mặc định\)\s*/gi, '').trim() || 'Tiếng Việt';
-            for (let offset = 0; offset < pending.length; offset += 16) {
+            for (let offset = 0; offset < pending.length; offset += 6) {
                 if (!isCurrent() || skipReviewRequested) return;
-                const batch = pending.slice(offset, offset + 16);
+                const batch = pending.slice(offset, offset + 6);
                 const done = lines.filter(line => line.translated_text != null).length;
                 reviewStatus.textContent = `Đang dịch sang ${targetLanguageLabel} · ${done}/${lines.length} câu. Bạn có thể sửa các câu đã dịch.`;
                 setReviewProgress(1, done / lines.length * 100);
