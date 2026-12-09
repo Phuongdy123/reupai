@@ -381,7 +381,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     <button type="button" class="process-inspector-tab" id="processInspectorTabSubtitles" role="tab" data-inspector-tab="subtitles" aria-controls="processInspectorSubtitles" aria-selected="false" tabindex="-1"><span class="process-inspector-tab-icon">${uiIcon('captions', 18)}</span><span>Phụ đề</span></button>
                     <button type="button" class="process-inspector-tab" id="processInspectorTabOcr" role="tab" data-inspector-tab="ocr" aria-controls="processInspectorOcr" aria-selected="false" tabindex="-1"><span class="process-inspector-tab-icon">${uiIcon('captions', 18)}</span><span>SRT</span></button>
                     <button type="button" class="process-inspector-tab" id="processInspectorTabAudio" role="tab" data-inspector-tab="audio" aria-controls="processInspectorAudio" aria-selected="false" tabindex="-1"><span class="process-inspector-tab-icon">${uiIcon('voice', 18)}</span><span>Âm thanh</span></button>
-                    <button type="button" class="process-inspector-tab" id="processInspectorTabPresets" role="tab" data-inspector-tab="presets" aria-controls="processInspectorPresets" aria-selected="false" tabindex="-1"><span class="process-inspector-tab-icon">${uiIcon('save', 18)}</span><span>Cấu hình</span></button>
+                    <button type="button" class="process-inspector-tab" id="processInspectorTabPresets" role="tab" data-inspector-tab="presets" aria-controls="processInspectorPresets" aria-selected="false" tabindex="-1"><span class="process-inspector-tab-icon">${uiIcon('save', 18)}</span><span>Ghi lại</span></button>
                     <button type="button" class="process-inspector-tab" id="processInspectorTabAdvanced" role="tab" data-inspector-tab="advanced" aria-controls="processInspectorAdvanced" aria-selected="false" tabindex="-1"><span class="process-inspector-tab-icon">${uiIcon('sparkles', 18)}</span><span>Nâng cao</span></button>
                 </nav>
                 <div class="process-inspector-content">
@@ -711,7 +711,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
             </section>
             </div>
 
-<section class="process-settings-card process-inspector-panel process-presets-settings-panel" id="processInspectorPresets" data-inspector-panel="presets" role="tabpanel" aria-labelledby="processInspectorTabPresets" tabindex="0" hidden><div class="process-section-heading"><span class="process-panel-icon" aria-hidden="true">${uiIcon('save', 18)}</span><strong>Cấu hình đã lưu</strong><small>Tự nhớ thao tác gần nhất &amp; dùng lại preset</small></div>
+<section class="process-settings-card process-inspector-panel process-presets-settings-panel" id="processInspectorPresets" data-inspector-panel="presets" role="tabpanel" aria-labelledby="processInspectorTabPresets" tabindex="0" hidden><div class="process-section-heading"><span class="process-panel-icon" aria-hidden="true">${uiIcon('save', 18)}</span><strong>Ghi lại cấu hình</strong><small>Tự nhớ thao tác gần nhất &amp; dùng lại preset</small></div>
             <div class="process-preset-bar">
                 <label class="process-checkbox"><input id="processAutoRememberConfig" type="checkbox" checked> Tự động nhớ thao tác cấu hình gần nhất cho video sau</label>
                 <div class="process-section-heading"><strong>Preset</strong><small>Lưu và dùng lại thiết lập yêu thích</small></div>
