@@ -429,43 +429,117 @@ body.theme-xports #processConfigDialog .process-preview-tools .process-region-ac
   background: rgb(255 255 255 / 4%);
 }
 body.theme-xports #processConfigDialog .process-showcase-subbar {
-  gap: 8px;
-  padding: 12px 14px 14px;
-  border-top: 1px solid rgb(255 255 255 / 8%);
-  background: #11141c;
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px;
+  border-top: 1px solid rgb(255 255 255 / 7%);
+  background: #101218;
 }
 body.theme-xports #processConfigDialog .process-showcase-subbar-row {
   display: grid;
-  grid-template-columns: 162px minmax(0, 1fr);
+  grid-template-columns: 106px minmax(0, 1fr);
   align-items: center;
-  gap: 8px 10px;
+  gap: 8px;
 }
 body.theme-xports #processConfigDialog .process-showcase-subbar-label {
   color: #94a3b8;
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
+}
+body.theme-xports #processConfigDialog .process-showcase-subbar-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 body.theme-xports #processConfigDialog .process-sub-style-chips {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
+  padding: 2px;
+  border: 1px solid rgb(255 255 255 / 8%);
+  border-radius: 7px 2px 7px 2px;
+  background: #0b0d12;
 }
 body.theme-xports #processConfigDialog .process-sub-style-chips button {
-  min-height: 27px;
-  padding: 3px 10px;
-  border: 1px solid rgb(255 255 255 / 10%);
-  border-radius: 7px;
-  background: rgb(255 255 255 / 4%);
-  color: #cbd5e1;
-  font-size: 11px;
+  min-height: 24px;
+  padding: 2px 9px;
+  border: 1px solid transparent;
+  border-radius: 5px 2px 5px 2px;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 10.5px;
   font-weight: 500;
   cursor: pointer;
+  transition: background .14s ease, color .14s ease, border-color .14s ease;
+}
+body.theme-xports #processConfigDialog .process-sub-style-chips button:hover {
+  color: #f3f4f6;
+  background: rgb(255 255 255 / 5%);
 }
 body.theme-xports #processConfigDialog .process-sub-style-chips button.is-active {
-  border-color: rgb(255 255 255 / 80%);
-  background: #f8fafc;
-  color: #0b0d13;
-  font-weight: 700;
+  border-color: #ef4444;
+  background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
+  color: #ffffff;
+  font-weight: 650;
+}
+body.theme-xports #processConfigDialog .process-showcase-sub-toggle {
+  min-height: 26px;
+  padding: 2px 9px;
+  border: 1px solid rgb(255 255 255 / 12%);
+  border-radius: 6px 2px 6px 2px;
+  background: rgb(255 255 255 / 4%);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+body.theme-xports #processConfigDialog .process-showcase-sub-toggle[aria-pressed="true"] {
+  border-color: rgb(239 68 68 / 65%);
+  background: rgb(220 38 38 / 18%);
+  color: #fecaca;
+}
+body.theme-xports #processConfigDialog .process-showcase-sec-details {
+  border-top: 1px dashed rgb(255 255 255 / 8%);
+  padding-top: 6px;
+}
+body.theme-xports #processConfigDialog .process-showcase-sec-details > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #8c96a8;
+  font-size: 10.5px;
+  font-weight: 550;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+body.theme-xports #processConfigDialog .process-showcase-sec-details > summary::-webkit-details-marker {
+  display: none;
+}
+body.theme-xports #processConfigDialog .process-showcase-sec-details > summary:hover {
+  color: #e2e8f0;
+}
+body.theme-xports #processConfigDialog .process-showcase-sec-details > summary::after {
+  content: "▾";
+  font-size: 10px;
+  opacity: 0.7;
+}
+body.theme-xports #processConfigDialog .process-showcase-sec-details[open] > summary::after {
+  content: "▴";
+}
+body.theme-xports #processConfigDialog .process-showcase-sec-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 7px;
+}
+body.theme-xports #processConfigDialog .process-sub-sample-pills:empty {
+  display: none;
 }
 
 /* Right inspector & Sources-style vertical rail */

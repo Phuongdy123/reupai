@@ -131,40 +131,42 @@ export function createProcessConfigDialog({ document, uiIcon }) {
             </div>
             <div class="process-showcase-subbar" id="processShowcaseSubBar">
                 <div class="process-showcase-subbar-row">
-                    <span class="process-showcase-subbar-label">${uiIcon('captions', 14)} Kiểu Phụ đề chính</span>
-                    <div class="process-sub-style-chips" id="processShowcaseStyleChips" role="group" aria-label="Chọn kiểu phụ đề chính xem trên video">
-                        <button type="button" class="is-active" data-sub-style="minimal">Minimal Clean</button>
-                        <button type="button" data-sub-style="bold">Creator Bold</button>
-                        <button type="button" data-sub-style="cinema">Cinema</button>
-                        <button type="button" data-sub-style="neon">Neon Pop</button>
-                        <button type="button" data-sub-style="box">Simple Box</button>
+                    <span class="process-showcase-subbar-label">${uiIcon('captions', 13)} Phụ đề chính</span>
+                    <div class="process-showcase-subbar-control">
+                        <div class="process-sub-style-chips" id="processShowcaseStyleChips" role="group" aria-label="Chọn kiểu phụ đề chính xem trên video">
+                            <button type="button" class="is-active" data-sub-style="minimal">Minimal</button>
+                            <button type="button" data-sub-style="bold">Bold</button>
+                            <button type="button" data-sub-style="cinema">Cinema</button>
+                            <button type="button" data-sub-style="neon">Neon</button>
+                            <button type="button" data-sub-style="box">Box</button>
+                        </div>
+                        <button type="button" class="process-showcase-sub-toggle" id="processToggleStageSubBtn" aria-pressed="false" title="Bật/tắt xem thử phụ đề chính trên video">Xem sub</button>
                     </div>
                 </div>
                 <div class="process-showcase-subbar-row">
-                    <span class="process-showcase-subbar-label">${uiIcon('blur', 14)} Kiểu xóa chữ/logo gốc</span>
-                    <div class="process-sub-style-chips" id="processShowcaseEraseChips" role="group" aria-label="Chọn kiểu xóa chữ hoặc logo gốc">
-                        <button type="button" class="is-active" data-erase-mode="blur">Làm mờ (Boxblur)</button>
-                        <button type="button" data-erase-mode="delogo">Xóa không mờ (Delogo)</button>
-                        <button type="button" data-erase-mode="inpaint">Xóa sạch AI (Inpaint)</button>
+                    <span class="process-showcase-subbar-label">${uiIcon('blur', 13)} Xóa chữ gốc</span>
+                    <div class="process-showcase-subbar-control">
+                        <div class="process-sub-style-chips" id="processShowcaseEraseChips" role="group" aria-label="Chọn kiểu xóa chữ hoặc logo gốc">
+                            <button type="button" class="is-active" data-erase-mode="blur">Boxblur</button>
+                            <button type="button" data-erase-mode="delogo">Delogo</button>
+                            <button type="button" data-erase-mode="inpaint">AI Inpaint</button>
+                        </div>
+                        <button type="button" class="process-showcase-sub-toggle" id="processToggleStageSecSubBtn" aria-pressed="false" title="Bật/tắt xem thử chữ phụ (No Voice) trên video">Xem chữ phụ</button>
                     </div>
                 </div>
-                <div class="process-showcase-subbar-row">
-                    <span class="process-showcase-subbar-label">${uiIcon('captions', 14)} Kiểu Chữ phụ (No Voice)</span>
-                    <div class="process-sub-style-chips" id="processShowcaseSecStyleChips" role="group" aria-label="Chọn kiểu chữ phụ không lồng tiếng">
-                        <button type="button" data-sec-sub-style="minimal">Minimal Clean</button>
-                        <button type="button" data-sec-sub-style="bold">Creator Bold</button>
-                        <button type="button" data-sec-sub-style="cinema">Cinema</button>
-                        <button type="button" data-sec-sub-style="neon">Neon Pop</button>
-                        <button type="button" class="is-active" data-sec-sub-style="box">Simple Box</button>
+                <details class="process-showcase-sec-details">
+                    <summary><span>${uiIcon('captions', 12)} Tùy chỉnh Chữ phụ (No Voice) &amp; câu mẫu</span></summary>
+                    <div class="process-showcase-sec-body">
+                        <div class="process-sub-style-chips" id="processShowcaseSecStyleChips" role="group" aria-label="Chọn kiểu chữ phụ không lồng tiếng">
+                            <button type="button" data-sec-sub-style="minimal">Minimal</button>
+                            <button type="button" data-sec-sub-style="bold">Bold</button>
+                            <button type="button" data-sec-sub-style="cinema">Cinema</button>
+                            <button type="button" data-sec-sub-style="neon">Neon</button>
+                            <button type="button" class="is-active" data-sec-sub-style="box">Box</button>
+                        </div>
+                        <div class="process-sub-sample-pills" id="processShowcaseSampleChips" role="group" aria-label="Xem thử từng câu mẫu"></div>
                     </div>
-                </div>
-                <div class="process-showcase-subbar-samples">
-                    <div class="process-sub-sample-pills" id="processShowcaseSampleChips" role="group" aria-label="Xem thử từng câu mẫu"></div>
-                    <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                        <button type="button" class="process-showcase-sub-toggle" id="processToggleStageSecSubBtn" aria-pressed="false">Xem chữ phụ trên video</button>
-                        <button type="button" class="process-showcase-sub-toggle" id="processToggleStageSubBtn" aria-pressed="false">Xem sub trên video</button>
-                    </div>
-                </div>
+                </details>
             </div>
 
             <aside class="process-video-info" aria-label="Thông tin video">
