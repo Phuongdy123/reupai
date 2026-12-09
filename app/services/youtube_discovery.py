@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import http.cookiejar
 import json
 import re
 import statistics
 import subprocess
 import sys
+import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
@@ -614,6 +618,101 @@ def _resolve_bilibili_order(sort: str) -> str:
     return "click"
 
 
+_BILI_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+)
+_BILI_SESSION_LOCK = threading.Lock()
+_BILI_COOKIE_HEADER = ""
+_BILI_COOKIE_EXPIRES_AT = 0.0
+
+
+def _get_bilibili_cookie_header(*, force_refresh: bool = False) -> str:
+    """Obtain and cache a real anonymous Bilibili session cookie (buvid3 + b_nut + buvid4)."""
+    global _BILI_COOKIE_HEADER, _BILI_COOKIE_EXPIRES_AT
+    now = time.monotonic()
+    if not force_refresh and _BILI_COOKIE_HEADER and now < _BILI_COOKIE_EXPIRES_AT:
+        return _BILI_COOKIE_HEADER
+
+    with _BILI_SESSION_LOCK:
+        now = time.monotonic()
+        if not force_refresh and _BILI_COOKIE_HEADER and now < _BILI_COOKIE_EXPIRES_AT:
+            return _BILI_COOKIE_HEADER
+
+        cookie_map: dict[str, str] = {}
+        try:
+            jar = http.cookiejar.CookieJar()
+            opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+            opener.addheaders = [
+                ("User-Agent", _BILI_UA),
+                ("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8"),
+            ]
+            with opener.open("https://www.bilibili.com/", timeout=6.0) as resp:
+                resp.read(1024)
+            for c in jar:
+                if c.name and c.value:
+                    cookie_map[c.name] = c.value
+        except Exception:
+            pass
+
+        if not cookie_map.get("buvid3") or not cookie_map.get("buvid4"):
+            try:
+                spi_req = urllib.request.Request(
+                    "https://api.bilibili.com/x/frontend/finger/spi",
+                    headers={
+                        "User-Agent": _BILI_UA,
+                        "Referer": "https://www.bilibili.com/",
+                        "Accept": "application/json",
+                        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                    },
+                )
+                with urllib.request.urlopen(spi_req, timeout=6.0) as resp:
+                    spi_data = (json.loads(resp.read().decode("utf-8", errors="replace")).get("data") or {})
+                if spi_data.get("b_3") and not cookie_map.get("buvid3"):
+                    cookie_map["buvid3"] = str(spi_data["b_3"])
+                if spi_data.get("b_4") and not cookie_map.get("buvid4"):
+                    cookie_map["buvid4"] = str(spi_data["b_4"])
+            except Exception:
+                pass
+
+        if cookie_map:
+            _BILI_COOKIE_HEADER = "; ".join(f"{k}={v}" for k, v in cookie_map.items())
+            _BILI_COOKIE_EXPIRES_AT = time.monotonic() + 1200.0
+            return _BILI_COOKIE_HEADER
+        return "buvid3=infoc"
+
+
+def _bilibili_get_json(url: str, *, referer: str = "https://www.bilibili.com/", timeout: float = 10.0) -> dict[str, Any]:
+    """Fetch JSON from Bilibili public API with real session cookies and automatic 412 refresh retry."""
+    last_err: Exception | None = None
+    for attempt in range(2):
+        cookie_header = _get_bilibili_cookie_header(force_refresh=(attempt > 0))
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": _BILI_UA,
+                "Referer": referer,
+                "Accept": "application/json",
+                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                "Cookie": cookie_header,
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if isinstance(data, dict) and int(data.get("code") or 0) in (-352, -412) and attempt == 0:
+                continue
+            return data if isinstance(data, dict) else {}
+        except urllib.error.HTTPError as exc:
+            last_err = exc
+            if exc.code in (412, 403) and attempt == 0:
+                continue
+            raise
+    if last_err:
+        raise last_err
+    return {}
+
+
 def _search_bilibili_api(
     keyword: str,
     *,
@@ -636,16 +735,7 @@ def _search_bilibili_api(
         }
     )
     url = f"https://api.bilibili.com/x/web-interface/search/type?{params}"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-            "Referer": "https://search.bilibili.com/",
-            "Cookie": "buvid3=infoc",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=10.0) as resp:
-        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    data = _bilibili_get_json(url, referer="https://search.bilibili.com/", timeout=10.0)
     items = ((data.get("data") or {}).get("result") or []) if isinstance(data, dict) else []
     videos: list[dict[str, Any]] = []
     for item in items:
@@ -826,17 +916,8 @@ def search_chinese_platforms(
 
 def _fetch_bilibili_creator_series(mid: int, author_name: str) -> list[dict[str, Any]]:
     """Fetch real multi-episode Seasons & Series from a Bilibili creator's space."""
-    url = f"https://api.bilibili.com/x/polymer/web-space/seasons_series_list?mid={mid}&page_num=1&page_size=12"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-            "Referer": f"https://space.bilibili.com/{mid}",
-            "Cookie": "buvid3=infoc",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=8.0) as resp:
-        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    url = f"https://api.bilibili.com/x/polymer/web-space/seasons_series_list?mid={mid}&page_num=1&page_size=20"
+    data = _bilibili_get_json(url, referer=f"https://space.bilibili.com/{mid}", timeout=8.0)
     lists = ((data.get("data") or {}).get("items_lists") or {}) if isinstance(data, dict) else {}
     out: list[dict[str, Any]] = []
     for kind, key in (("season", "seasons_list"), ("series", "series_list")):
@@ -918,16 +999,7 @@ def search_bilibili_series(
         }
     )
     url = f"https://api.bilibili.com/x/web-interface/search/type?{params}"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            "Referer": "https://search.bilibili.com/",
-            "Cookie": "buvid3=infoc",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=10.0) as resp:
-        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    data = _bilibili_get_json(url, referer="https://search.bilibili.com/", timeout=10.0)
     raw_items = ((data.get("data") or {}).get("result") or []) if isinstance(data, dict) else []
 
     creators: list[tuple[int, str]] = []
@@ -984,48 +1056,52 @@ def search_bilibili_series(
 
 
 def _fetch_bilibili_season_episodes(mid: int, sid: str, kind: str = "season") -> tuple[str, list[dict[str, Any]]]:
-    """Fetch concrete episodes for a Bilibili Season (合集) or Series (列表)."""
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Referer": f"https://space.bilibili.com/{mid}",
-        "Cookie": "buvid3=infoc",
-    }
-    if kind == "series":
-        url = f"https://api.bilibili.com/x/series/archives?mid={mid}&series_id={sid}&only_normal=true&sort=desc&pn=1&ps=50"
-    else:
-        url = f"https://api.bilibili.com/x/polymer/web-space/seasons_archives_list?mid={mid}&season_id={sid}&sort_reverse=false&page_num=1&page_size=50"
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=10.0) as resp:
-        data = json.loads(resp.read().decode("utf-8", errors="replace"))
-    payload = data.get("data") or {}
-    meta = payload.get("meta") or {}
-    series_title = str(meta.get("name") or "").strip()
-    archives = payload.get("archives") or []
+    """Fetch concrete episodes for a Bilibili Season (合集) or Series (列表), up to 100 episodes."""
+    series_title = ""
     episodes: list[dict[str, Any]] = []
-    for idx, arc in enumerate(archives, start=1):
-        if not isinstance(arc, dict):
-            continue
-        bvid = str(arc.get("bvid") or "").strip()
-        if not bvid:
-            continue
-        pic = str(arc.get("pic") or "").strip()
-        if pic.startswith("//"):
-            pic = "https:" + pic
-        cover_path = f"/api/cover?url={urllib.parse.quote(pic, safe='')}" if pic.startswith(("http://", "https://")) else ""
-        stat = arc.get("stat") or {}
-        episodes.append(
-            {
-                "episode": idx,
-                "video_id": bvid,
-                "title": str(arc.get("title") or f"Tập {idx}"),
-                "url": f"https://www.bilibili.com/video/{bvid}",
-                "duration": int(arc.get("duration") or 0),
-                "view_count": int(stat.get("view") or 0),
-                "thumbnail": pic,
-                "cover_path": cover_path,
-                "platform": "bilibili",
-            }
-        )
+    seen_bvids: set[str] = set()
+    referer = f"https://space.bilibili.com/{mid}"
+    for page_num in (1, 2):
+        if kind == "series":
+            url = f"https://api.bilibili.com/x/series/archives?mid={mid}&series_id={sid}&only_normal=true&sort=desc&pn={page_num}&ps=50"
+        else:
+            url = f"https://api.bilibili.com/x/polymer/web-space/seasons_archives_list?mid={mid}&season_id={sid}&sort_reverse=false&page_num={page_num}&page_size=50"
+        data = _bilibili_get_json(url, referer=referer, timeout=10.0)
+        payload = data.get("data") or {}
+        meta = payload.get("meta") or {}
+        if not series_title:
+            series_title = str(meta.get("name") or "").strip()
+        archives = payload.get("archives") or []
+        if not archives:
+            break
+        for arc in archives:
+            if not isinstance(arc, dict):
+                continue
+            bvid = str(arc.get("bvid") or "").strip()
+            if not bvid or bvid in seen_bvids:
+                continue
+            seen_bvids.add(bvid)
+            idx = len(episodes) + 1
+            pic = str(arc.get("pic") or "").strip()
+            if pic.startswith("//"):
+                pic = "https:" + pic
+            cover_path = f"/api/cover?url={urllib.parse.quote(pic, safe='')}" if pic.startswith(("http://", "https://")) else ""
+            stat = arc.get("stat") or {}
+            episodes.append(
+                {
+                    "episode": idx,
+                    "video_id": bvid,
+                    "title": str(arc.get("title") or f"Tập {idx}"),
+                    "url": f"https://www.bilibili.com/video/{bvid}",
+                    "duration": int(arc.get("duration") or 0),
+                    "view_count": int(stat.get("view") or 0),
+                    "thumbnail": pic,
+                    "cover_path": cover_path,
+                    "platform": "bilibili",
+                }
+            )
+        if len(archives) < 50:
+            break
     return series_title, episodes
 
 
@@ -1036,6 +1112,8 @@ def get_bilibili_series_episodes(
     mid: int = 0,
     series_id: str = "",
     kind: str = "",
+    title: str = "",
+    channel: str = "",
 ) -> dict[str, Any]:
     """Resolve full Series/Episodes list from either a collection card or a single Bilibili video."""
     # Case 1: Explicit season/series URL or explicit mid + series_id
@@ -1051,7 +1129,8 @@ def get_bilibili_series_episodes(
         return {
             "ok": True,
             "kind": "episodes",
-            "series_title": s_title or f"Bộ Series #{series_id}",
+            "series_title": s_title or title or f"Bộ Series #{series_id}",
+            "channel": channel or "",
             "channel_url": f"https://space.bilibili.com/{mid}",
             "series_url": parsed_url or f"https://space.bilibili.com/{mid}/channel/{'seriesdetail' if kind == 'series' else 'collectiondetail'}?sid={series_id}",
             "episodes": episodes,
@@ -1066,18 +1145,38 @@ def get_bilibili_series_episodes(
     if not bvid:
         raise ValueError("Chưa xác định được mã video hoặc Series Bilibili.")
 
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Referer": "https://www.bilibili.com/",
-        "Cookie": "buvid3=infoc",
-    }
-    req = urllib.request.Request(f"https://api.bilibili.com/x/web-interface/view?bvid={urllib.parse.quote(bvid)}", headers=headers)
-    with urllib.request.urlopen(req, timeout=10.0) as resp:
-        vdata = (json.loads(resp.read().decode("utf-8", errors="replace")).get("data") or {})
+    vdata: dict[str, Any] = {}
+    view_err: Exception | None = None
+    try:
+        view_payload = _bilibili_get_json(
+            f"https://api.bilibili.com/x/web-interface/view?bvid={urllib.parse.quote(bvid)}",
+            referer=f"https://www.bilibili.com/video/{bvid}/",
+            timeout=10.0,
+        )
+        vdata = view_payload.get("data") if isinstance(view_payload.get("data"), dict) else {}
+    except Exception as exc:
+        view_err = exc
+
+    if not vdata:
+        # Fallback 1: check pagelist API (lightweight, works even if view endpoint throttled)
+        try:
+            pl_payload = _bilibili_get_json(
+                f"https://api.bilibili.com/x/player/pagelist?bvid={urllib.parse.quote(bvid)}",
+                referer=f"https://www.bilibili.com/video/{bvid}/",
+                timeout=8.0,
+            )
+            pl_pages = pl_payload.get("data") if isinstance(pl_payload.get("data"), list) else []
+            if pl_pages:
+                vdata = {"title": title or bvid, "pages": pl_pages, "owner": {"mid": mid, "name": channel}}
+        except Exception:
+            pass
+
+    if not vdata and not mid:
+        raise RuntimeError(f"Bilibili tạm từ chối truy vấn thông tin video ({view_err or 'HTTP 412'}). Hãy thử lại sau vài giây.")
 
     owner = vdata.get("owner") or {}
     owner_mid = int(owner.get("mid") or mid or 0)
-    owner_name = str(owner.get("name") or "")
+    owner_name = str(owner.get("name") or channel or "")
     v_pic = str(vdata.get("pic") or "").strip()
     if v_pic.startswith("//"):
         v_pic = "https:" + v_pic
@@ -1157,11 +1256,16 @@ def get_bilibili_series_episodes(
         }
 
     # 2c. Fall back to creator's Seasons & Series collections on that channel
-    collections = _fetch_bilibili_creator_series(owner_mid, owner_name) if owner_mid else []
+    collections: list[dict[str, Any]] = []
+    if owner_mid:
+        try:
+            collections = _fetch_bilibili_creator_series(owner_mid, owner_name)
+        except Exception:
+            collections = []
     return {
         "ok": True,
         "kind": "collections" if collections else "episodes",
-        "series_title": str(vdata.get("title") or bvid),
+        "series_title": str(vdata.get("title") or title or bvid),
         "channel": owner_name,
         "channel_url": f"https://space.bilibili.com/{owner_mid}" if owner_mid else "",
         "series_url": f"https://space.bilibili.com/{owner_mid}" if owner_mid else f"https://www.bilibili.com/video/{bvid}",

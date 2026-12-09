@@ -3234,6 +3234,8 @@ def discovery_series_episodes(payload: dict[str, Any], _: bool = Depends(require
             mid=int(payload.get("mid") or 0),
             series_id=str(payload.get("series_id") or ""),
             kind=str(payload.get("series_kind") or payload.get("kind") or ""),
+            title=str(payload.get("title") or ""),
+            channel=str(payload.get("channel") or ""),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

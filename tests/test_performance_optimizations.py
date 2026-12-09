@@ -233,6 +233,64 @@ class PerformanceOptimizationsTests(unittest.TestCase):
             self.assertEqual(captured_cmd[captured_cmd.index("--playlist-end") + 1], "60")
             self.assertTrue(any(str(a).startswith("ytsearch60:") for a in captured_cmd))
 
+    def test_bilibili_412_retries_with_refreshed_session_cookie_and_pagelist_fallback(self):
+        import io
+        import json as _json
+        import urllib.error
+        from services import youtube_discovery as yd
+
+        cookie_calls = []
+
+        def fake_cookie(*, force_refresh=False):
+            cookie_calls.append(force_refresh)
+            return "buvid3=fresh; b_nut=123456" if force_refresh else "buvid3=stale"
+
+        attempts = {"count": 0}
+
+        class FakeResp:
+            def __init__(self, payload):
+                self._bytes = _json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._bytes
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=10.0):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise urllib.error.HTTPError(req.full_url, 412, "Precondition Failed", {}, io.BytesIO(b""))
+            return FakeResp({"code": 0, "data": {"bvid": "BV1TEST12345"}})
+
+        with patch.object(yd, "_get_bilibili_cookie_header", side_effect=fake_cookie), \
+             patch.object(yd.urllib.request, "urlopen", side_effect=fake_urlopen):
+            res = yd._bilibili_get_json("https://api.bilibili.com/x/web-interface/view?bvid=BV1TEST12345")
+            self.assertEqual(res.get("code"), 0)
+            self.assertEqual(cookie_calls, [False, True])
+
+        # Fallback to pagelist when web-interface/view raises HTTP 412
+        def fake_bili_json(url, **kwargs):
+            if "web-interface/view" in url:
+                raise RuntimeError("412")
+            if "player/pagelist" in url:
+                return {"code": 0, "data": [{"page": 1, "part": "Tap 1", "duration": 60}, {"page": 2, "part": "Tap 2", "duration": 65}]}
+            return {"code": 0, "data": {}}
+
+        with patch.object(yd, "_bilibili_get_json", side_effect=fake_bili_json):
+            ep_res = yd.get_bilibili_series_episodes(
+                video_id="BV1TEST12345",
+                mid=999,
+                title="Bo phim test",
+                channel="TestChannel",
+            )
+            self.assertTrue(ep_res["ok"])
+            self.assertEqual(len(ep_res["episodes"]), 2)
+            self.assertEqual(ep_res["episodes"][0]["video_id"], "BV1TEST12345_p1")
+
 
 if __name__ == "__main__":
     unittest.main()

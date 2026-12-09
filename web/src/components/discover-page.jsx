@@ -88,6 +88,8 @@ export function DiscoverPage() {
   const lastSearchPayload = useRef(null);
   const [seriesModal, setSeriesModal] = useState(null);
   const [seriesLoading, setSeriesLoading] = useState(false);
+  const [seriesError, setSeriesError] = useState("");
+  const [seriesSourceItem, setSeriesSourceItem] = useState(null);
   const [seriesSelected, setSeriesSelected] = useState(() => new Set());
 
   useEffect(() => () => {
@@ -350,12 +352,15 @@ export function DiscoverPage() {
   const openSeriesList = async (item) => {
     if (!client) return;
     setError("");
+    setSeriesError("");
+    setSeriesSourceItem(item);
     setSeriesSelected(new Set());
+    const fallbackChannelUrl = item.channel_url || (item.mid ? `https://space.bilibili.com/${item.mid}` : "");
     setSeriesModal({
       series_title: item.title || "Danh sách tập Series",
       channel: item.channel || "",
       series_url: item.url || "",
-      channel_url: item.channel_url || "",
+      channel_url: fallbackChannelUrl,
       episodes: [],
       collections: [],
     });
@@ -364,12 +369,15 @@ export function DiscoverPage() {
       const data = await client.json("/api/discovery/series-episodes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        timeoutMs: 25000,
         body: JSON.stringify({
           video_id: item.video_id || "",
           url: item.url || "",
           mid: item.mid || 0,
           series_id: item.series_id || "",
           series_kind: item.series_kind || "",
+          title: item.title || "",
+          channel: item.channel || "",
         }),
       });
       setSeriesModal(data);
@@ -378,8 +386,9 @@ export function DiscoverPage() {
         void resolveCovers(allToProxy, coverSearchId.current);
       }
     } catch (err) {
-      setError(err?.message || "Không tải được danh sách tập Series.");
-      setSeriesModal(null);
+      const msg = err?.message || "Không tải được danh sách tập Series từ Bilibili.";
+      setSeriesError(msg);
+      setError(msg);
     } finally {
       setSeriesLoading(false);
     }
@@ -865,6 +874,23 @@ export function DiscoverPage() {
             <div style={{ padding: "12px 18px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "12px", flex: 1 }}>
               {seriesLoading ? (
                 <p className="muted" style={{ padding: "24px 0", textAlign: "center" }}>Đang tải danh sách các tập từ Bilibili…</p>
+              ) : seriesError ? (
+                <div style={{ padding: "18px", borderRadius: "10px", border: "1px solid rgb(239 68 68 / 38%)", background: "rgb(220 38 38 / 10%)", display: "flex", flexDirection: "column", gap: "10px", alignItems: "center", textAlign: "center" }}>
+                  <strong style={{ color: "#fda4af", fontSize: "13px" }}>Không tải được danh sách tập</strong>
+                  <p style={{ margin: 0, fontSize: "12.5px", color: "#fecaca" }}>{seriesError}</p>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "center" }}>
+                    {seriesSourceItem && (
+                      <button type="button" className="btn primary" onClick={() => openSeriesList(seriesSourceItem)}>
+                        Thử tải lại
+                      </button>
+                    )}
+                    {(seriesModal.channel_url || seriesModal.series_url) && (
+                      <button type="button" className="btn" onClick={() => openInSources(seriesModal.channel_url || seriesModal.series_url)}>
+                        Mở trong Nguồn video
+                      </button>
+                    )}
+                  </div>
+                </div>
               ) : (
                 <>
                   {seriesModal.collections?.length > 0 && (
