@@ -1,0 +1,192 @@
+"""Unit tests for Tab 'Ghi lại' (UI state presets) and all Tab 'Nâng cao' features."""
+
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+
+from services import final_renderer, silence_trimmer, translator, vocal_separator
+
+
+class AdvancedAndPresetsTests(unittest.TestCase):
+    def test_process_request_preserves_all_advanced_fields(self):
+        from web.server import ProcessRequest
+
+        req = ProcessRequest(
+            video_id="BV1i1dZBAEdE",
+            url="https://www.bilibili.com/video/BV1i1dZBAEdE/",
+            mode="voiceover",
+            anti_reuse=True,
+            anti_reuse_zoom=1.06,
+            anti_reuse_speed=1.05,
+            anti_reuse_mirror=True,
+            anti_reuse_color=True,
+            trim_silence=True,
+            vocal_separation=True,
+            multi_voice=True,
+            secondary_voice="Nam Minh",
+            floating_tag_enabled=True,
+            floating_tag_text="@ReupAI_Official",
+            outro_cta_enabled=True,
+            outro_cta_text="Đăng ký kênh để xem tập tiếp theo!",
+            glossary="萧炎 = Tiêu Viêm\n斗气 = Đấu Khí",
+        )
+        dumped = req.model_dump(exclude_none=True)
+        self.assertTrue(dumped["anti_reuse"])
+        self.assertEqual(dumped["anti_reuse_zoom"], 1.06)
+        self.assertEqual(dumped["anti_reuse_speed"], 1.05)
+        self.assertTrue(dumped["anti_reuse_mirror"])
+        self.assertTrue(dumped["anti_reuse_color"])
+        self.assertTrue(dumped["trim_silence"])
+        self.assertTrue(dumped["vocal_separation"])
+        self.assertTrue(dumped["multi_voice"])
+        self.assertEqual(dumped["secondary_voice"], "Nam Minh")
+        self.assertTrue(dumped["floating_tag_enabled"])
+        self.assertEqual(dumped["floating_tag_text"], "@ReupAI_Official")
+        self.assertTrue(dumped["outro_cta_enabled"])
+        self.assertEqual(dumped["outro_cta_text"], "Đăng ký kênh để xem tập tiếp theo!")
+        self.assertIn("Tiêu Viêm", dumped["glossary"])
+
+    def test_anti_reuse_zoom_mirror_color_and_speed_filters(self):
+        region = {
+            "video": {"width": 1920, "height": 1080},
+            "blur": {"x": 200, "y": 900, "width": 1520, "height": 120},
+            "subtitle": {"x": 960, "y": 960},
+            "blur_enabled": True,
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            ass_file = Path(folder) / "sub.ass"
+            ass_file.write_text("[Script Info]\nTitle: test\n", encoding="utf-8")
+
+            with patch.object(final_renderer, "ANTI_REUSE_ENABLED", True), \
+                 patch.object(final_renderer, "ANTI_REUSE_ZOOM", 1.04), \
+                 patch.object(final_renderer, "ANTI_REUSE_SPEED", 1.03), \
+                 patch.object(final_renderer, "ANTI_REUSE_MIRROR", True), \
+                 patch.object(final_renderer, "ANTI_REUSE_COLOR", True), \
+                 patch.object(final_renderer, "AUTO_BRAND_BLUR_ENABLED", False), \
+                 patch.object(final_renderer, "OUTPUT_ASPECT_RATIO", None):
+                flt = final_renderer.build_video_filter(region, ass_path_override=str(ass_file))
+                atempo = final_renderer._anti_reuse_atempo_filter()
+
+            self.assertIn("hflip", flt)
+            self.assertIn("eq=contrast=", flt)
+            self.assertIn("setpts=PTS/1.0300", flt)
+            self.assertEqual(atempo, "atempo=1.0300")
+            # Mirror must happen BEFORE subtitles so Vietnamese subtitles remain un-mirrored.
+            self.assertLess(flt.index("hflip"), flt.index("subtitles=filename="))
+
+            with patch.object(final_renderer, "ANTI_REUSE_ENABLED", False), \
+                 patch.object(final_renderer, "ANTI_REUSE_MIRROR", False), \
+                 patch.object(final_renderer, "ANTI_REUSE_COLOR", False), \
+                 patch.object(final_renderer, "AUTO_BRAND_BLUR_ENABLED", False), \
+                 patch.object(final_renderer, "OUTPUT_ASPECT_RATIO", None):
+                flt_off = final_renderer.build_video_filter(region, ass_path_override=str(ass_file))
+                atempo_off = final_renderer._anti_reuse_atempo_filter()
+
+            self.assertNotIn("hflip", flt_off)
+            self.assertNotIn("eq=contrast=", flt_off)
+            self.assertNotIn("setpts=PTS/", flt_off)
+            self.assertEqual(atempo_off, "")
+
+    def test_floating_anti_reup_tag_and_outro_cta_filters(self):
+        region = {
+            "video": {"width": 1280, "height": 720},
+            "blur": {"x": 100, "y": 580, "width": 1080, "height": 90},
+            "subtitle": {"x": 640, "y": 625},
+            "blur_enabled": True,
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            ass_file = Path(folder) / "sub.ass"
+            ass_file.write_text("[Script Info]\nTitle: test\n", encoding="utf-8")
+
+            with patch.object(final_renderer, "FLOATING_TAG_ENABLED", True), \
+                 patch.object(final_renderer, "FLOATING_TAG_TEXT", "@ReupAI.cloud"), \
+                 patch.object(final_renderer, "OUTRO_CTA_ENABLED", True), \
+                 patch.object(final_renderer, "OUTRO_CTA_TEXT", "Đăng ký kênh ngay!"), \
+                 patch.object(final_renderer, "AUTO_BRAND_BLUR_ENABLED", False), \
+                 patch.object(final_renderer, "OUTPUT_ASPECT_RATIO", None):
+                flt = final_renderer.build_video_filter(
+                    region,
+                    ass_path_override=str(ass_file),
+                    outro_cta_start_override=55.0,
+                )
+
+            self.assertIn("with_floating_tag", flt)
+            self.assertIn("@ReupAI.cloud", flt)
+            self.assertIn("sin(", flt)
+            self.assertIn("cos(", flt)
+            self.assertIn("with_cta", flt)
+            self.assertIn("Đăng ký kênh ngay!", flt)
+            self.assertIn("enable='gte(t,55.00)'", flt)
+
+            with patch.object(final_renderer, "FLOATING_TAG_ENABLED", False), \
+                 patch.object(final_renderer, "FLOATING_TAG_TEXT", ""), \
+                 patch.object(final_renderer, "OUTRO_CTA_ENABLED", False), \
+                 patch.object(final_renderer, "AUTO_BRAND_BLUR_ENABLED", False):
+                flt_plain = final_renderer.build_video_filter(
+                    region,
+                    ass_path_override=str(ass_file),
+                    outro_cta_start_override=55.0,
+                )
+            self.assertNotIn("with_floating_tag", flt_plain)
+            self.assertNotIn("with_cta", flt_plain)
+
+    def test_series_glossary_is_injected_into_translation_prompt(self):
+        batch = [{"id": 1, "start": "00:00:01,000", "end": "00:00:03,000", "text": "萧炎修炼斗气"}]
+        with patch.object(translator, "GLOSSARY_TEXT", "萧炎 = Tiêu Viêm\n斗气 = Đấu Khí"):
+            prompt_with = translator.build_prompt(batch, target_language="vi")
+        self.assertIn("TỪ ĐIỂN THUẬT NGỮ", prompt_with)
+        self.assertIn("萧炎 = Tiêu Viêm", prompt_with)
+        self.assertIn("斗气 = Đấu Khí", prompt_with)
+
+        with patch.object(translator, "GLOSSARY_TEXT", ""):
+            prompt_without = translator.build_prompt(batch, target_language="vi")
+        self.assertNotIn("TỪ ĐIỂN THUẬT NGỮ", prompt_without)
+
+    def test_trim_silence_and_vocal_separation_handle_missing_binaries_safely(self):
+        with tempfile.TemporaryDirectory() as folder:
+            missing_file = Path(folder) / "missing.mp4"
+            out_dir = Path(folder) / "out"
+            out_dir.mkdir(exist_ok=True)
+
+            with patch.object(vocal_separator, "_find_ffmpeg", return_value=None):
+                self.assertIsNone(vocal_separator.separate_vocals_preserve_sfx(missing_file, out_dir))
+
+            with patch.object(silence_trimmer, "_find_binary", return_value=None):
+                res = silence_trimmer.trim_video_silence(missing_file, out_dir / "trimmed.mp4")
+                self.assertFalse(bool(res and Path(res).is_file()))
+
+    def test_saved_presets_and_last_config_persist_in_library_db(self):
+        from services import library_db, source_db
+
+        with tempfile.TemporaryDirectory() as folder:
+            db_path = Path(folder) / "test_reup.db"
+            with patch.object(source_db, "DB_PATH", db_path):
+                source_db.init_db()
+                library_db.ensure_schema()
+                presets = {
+                    "Review Phim Pro": {
+                        "processVoice": "Hải Đăng",
+                        "anti_reuse": True,
+                        "anti_reuse_mirror": False,
+                        "processFloatingTagText": "@KenhPhimHay",
+                    }
+                }
+                library_db.save_ui_state(1, "process_presets_v2", presets)
+                restored = library_db.load_ui_state(1, "process_presets_v2")
+                self.assertEqual(restored["Review Phim Pro"]["processVoice"], "Hải Đăng")
+                self.assertTrue(restored["Review Phim Pro"]["anti_reuse"])
+                self.assertEqual(restored["Review Phim Pro"]["processFloatingTagText"], "@KenhPhimHay")
+
+                last_cfg = {"config": {"processVoice": "Trúc Ly", "trim_silence": True}, "savedAt": 123456, "presetName": "Review Phim Pro"}
+                library_db.save_ui_state(1, "process_last_config_v2", last_cfg)
+                restored_last = library_db.load_ui_state(1, "process_last_config_v2")
+                self.assertEqual(restored_last["presetName"], "Review Phim Pro")
+                self.assertTrue(restored_last["config"]["trim_silence"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -200,3 +200,126 @@ test('process-config-dialog Video Settings inspector exposes expected control ID
     assert.ok(html.includes(aspect), `Missing aspect ${aspect} option`);
   }
 });
+
+test('Ghi lại (Presets) tab supports full create/update/delete, auto-remember toggle, and dialog markup contract', async () => {
+  const html = fs.readFileSync(new URL('../src/legacy/process-config-dialog.js', import.meta.url), 'utf8');
+  assert.ok(html.includes('<span>Ghi lại</span>'), 'Expected Ghi lại tab label');
+  assert.ok(html.includes('<strong>Ghi lại cấu hình</strong>'), 'Expected Ghi lại cấu hình heading');
+  for (const id of [
+    'processAutoRememberConfig',
+    'processPresetSelect',
+    'processPresetName',
+    'updateProcessPreset',
+    'saveProcessPreset',
+    'deleteProcessPreset',
+    'processPresetStatus',
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`), `Missing Ghi lại control #${id}`);
+  }
+
+  const storage = createMemoryStorage();
+  const syncedPayloads = [];
+  const fakeRequest = async (path, options) => {
+    syncedPayloads.push({ path, body: JSON.parse(options.body) });
+    return { ok: true };
+  };
+
+  // Create & update preset
+  const initial = { 'Shorts Viral': { processVoice: 'Trúc Ly', anti_reuse: true } };
+  await writePresets(storage, fakeRequest, initial);
+  assert.equal(readPresetsLocal(storage)['Shorts Viral'].anti_reuse, true);
+
+  const updated = {
+    ...readPresetsLocal(storage),
+    'Shorts Viral': { processVoice: 'Hải Đăng', anti_reuse: true, trim_silence: true },
+    'Review Full': { processVoice: 'Trúc Ly', vocal_separation: true },
+  };
+  await writePresets(storage, fakeRequest, updated);
+  assert.equal(readPresetsLocal(storage)['Shorts Viral'].processVoice, 'Hải Đăng');
+  assert.equal(readPresetsLocal(storage)['Review Full'].vocal_separation, true);
+
+  // Delete preset
+  const afterDelete = { ...readPresetsLocal(storage) };
+  delete afterDelete['Shorts Viral'];
+  await writePresets(storage, fakeRequest, afterDelete);
+  assert.equal(readPresetsLocal(storage)['Shorts Viral'], undefined);
+  assert.deepEqual(Object.keys(readPresetsLocal(storage)), ['Review Full']);
+
+  // Clear lastConfig syncs empty state to Engine as well
+  await writeLastConfig(storage, fakeRequest, { config: { processVoice: 'Hải Đăng' }, savedAt: 999 });
+  await clearLastConfig(storage, fakeRequest);
+  assert.equal(readLastConfigLocal(storage), null);
+  assert.equal(syncedPayloads.at(-1).path, '/api/library/ui-state/process_last_config_v1');
+  assert.deepEqual(syncedPayloads.at(-1).body.value, {});
+});
+
+test('Nâng cao (Advanced) tab maps every anti-reuse, audio, floating tag, CTA, and glossary option accurately', () => {
+  const html = fs.readFileSync(new URL('../src/legacy/process-config-dialog.js', import.meta.url), 'utf8');
+  for (const id of [
+    'processAntiReuse',
+    'processAntiReuseMirror',
+    'processAntiReuseColor',
+    'processTrimSilence',
+    'processVocalSeparation',
+    'processMultiVoice',
+    'processSecondaryVoice',
+    'processFloatingTagText',
+    'processOutroCtaEnabled',
+    'processOutroCtaText',
+    'processGlossary',
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`), `Missing Nâng cao control #${id}`);
+  }
+
+  const fullAdvanced = buildProcessPayloadFromSavedPreset({
+    anti_reuse: true,
+    anti_reuse_mirror: true,
+    anti_reuse_color: true,
+    trim_silence: true,
+    vocal_separation: true,
+    multi_voice: true,
+    processSecondaryVoice: 'Hoài My',
+    processFloatingTagText: '  @KenhReviewPhim  ',
+    outro_cta_enabled: true,
+    processOutroCtaText: '  Đăng ký kênh ngay!  ',
+    processGlossary: '  萧炎 = Tiêu Viêm\n斗气 = Đấu Khí  ',
+  });
+  assert.equal(fullAdvanced.anti_reuse, true);
+  assert.equal(fullAdvanced.anti_reuse_zoom, 1.04);
+  assert.equal(fullAdvanced.anti_reuse_speed, 1.03);
+  assert.equal(fullAdvanced.anti_reuse_mirror, true);
+  assert.equal(fullAdvanced.anti_reuse_color, true);
+  assert.equal(fullAdvanced.trim_silence, true);
+  assert.equal(fullAdvanced.vocal_separation, true);
+  assert.equal(fullAdvanced.multi_voice, true);
+  assert.equal(fullAdvanced.secondary_voice, 'Hoài My');
+  assert.equal(fullAdvanced.floating_tag_enabled, true);
+  assert.equal(fullAdvanced.floating_tag_text, '@KenhReviewPhim');
+  assert.equal(fullAdvanced.outro_cta_enabled, true);
+  assert.equal(fullAdvanced.outro_cta_text, 'Đăng ký kênh ngay!');
+  assert.equal(fullAdvanced.glossary, '萧炎 = Tiêu Viêm\n斗气 = Đấu Khí');
+
+  const disabledAdvanced = buildProcessPayloadFromSavedPreset({
+    anti_reuse: false,
+    anti_reuse_mirror: false,
+    anti_reuse_color: false,
+    trim_silence: false,
+    vocal_separation: false,
+    multi_voice: false,
+    processFloatingTagText: '   ',
+    outro_cta_enabled: false,
+    processOutroCtaText: '',
+    processGlossary: '   ',
+  });
+  assert.equal(disabledAdvanced.anti_reuse, false);
+  assert.equal(disabledAdvanced.anti_reuse_mirror, false);
+  assert.equal(disabledAdvanced.anti_reuse_color, false);
+  assert.equal(disabledAdvanced.trim_silence, false);
+  assert.equal(disabledAdvanced.vocal_separation, false);
+  assert.equal(disabledAdvanced.multi_voice, false);
+  assert.equal(disabledAdvanced.floating_tag_enabled, false);
+  assert.equal(disabledAdvanced.floating_tag_text, null);
+  assert.equal(disabledAdvanced.outro_cta_enabled, false);
+  assert.equal(disabledAdvanced.outro_cta_text, null);
+  assert.equal(disabledAdvanced.glossary, null);
+});
