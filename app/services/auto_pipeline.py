@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from runtime_paths import get_data_dir, get_output_dir
+from runtime_paths import get_data_dir, get_output_dir, get_runtime_root
 from services.desktop_notifications import notify_desktop
 
 _RUNS_LOCK = threading.Lock()
@@ -112,10 +112,15 @@ def start_auto_pipeline_run(
     boost_level = max(0, min(100, int(config.get("gpu_boost_level", 50))))
     aspect_ratio = str(config.get("aspect_ratio") or "") or None
     voice = str(config.get("voice") or "Trúc Ly")
-    blur_mode = str(config.get("blur_mode") or "inpaint")
+    blur_mode = str(config.get("blur_mode") or "delogo")
     auto_brand_blur = bool(config.get("auto_brand_blur", True))
-    platforms = [str(p) for p in (config.get("platforms") or ["youtube", "tiktok", "facebook"]) if p]
+    raw_platforms = config.get("platforms")
+    if isinstance(raw_platforms, list):
+        platforms = [str(p).strip().lower() for p in raw_platforms if str(p).strip()]
+    else:
+        platforms = ["youtube"]
     schedule_time = str(config.get("schedule_time") or "").strip()
+    preview_cover = str(config.get("cover_path") or config.get("thumbnail") or "").strip()
 
     run_id = f"auto_{secrets.token_hex(5)}"
     run_record: dict[str, Any] = {
@@ -129,18 +134,26 @@ def start_auto_pipeline_run(
         "aspect_ratio": aspect_ratio or "original",
         "voice": voice,
         "platforms": platforms,
-        "schedule_time": schedule_time or "Ngay khi xong",
+        "schedule_time": schedule_time or ("Chỉ xuất máy" if not platforms else "Ngay khi xong"),
         "status": "running",
         "progress": 3,
         "message": f"Đang nạp danh sách video từ {target_label}…",
         "created_at": time.time(),
         "finished_at": None,
+        "current_video": {
+            "title": target_label,
+            "video_id": str(config.get("video_id") or ""),
+            "cover_path": preview_cover,
+            "thumbnail": str(config.get("thumbnail") or ""),
+            "percent": 3,
+            "message": f"Đang nạp {target_label}…",
+        },
         "stages": [
-            {"key": "fetch", "label": "1. Nạp nguồn / Series đã lưu", "status": "running", "detail": "Đang lấy danh sách video…"},
+            {"key": "fetch", "label": "1. Nạp nguồn / Series / Video", "status": "running", "detail": "Đang lấy danh sách video…"},
             {"key": "process", "label": "2. Tải · Xóa chữ AI · Dịch · Lồng tiếng", "status": "pending", "detail": ""},
             {"key": "thumbnail", "label": "3. Cắt khung & Tạo Thumbnail 1280×720", "status": "pending", "detail": ""},
             {"key": "seo", "label": "4. Viết Tiêu đề CTR, Mô tả & Hashtag", "status": "pending", "detail": ""},
-            {"key": "publish", "label": "5. Đóng gói & Hẹn đăng đa nền tảng", "status": "pending", "detail": ""},
+            {"key": "publish", "label": "5. Đóng gói & Hẹn đăng nền tảng đã chọn", "status": "pending", "detail": ""},
         ],
         "processed_videos": [],
         "video": None,
@@ -182,14 +195,35 @@ def start_auto_pipeline_run(
             completed_items: list[dict[str, Any]] = []
             for idx, v in enumerate(videos, start=1):
                 v_title = str(v.get("title") or v.get("video_id") or f"Video {idx}")
+                v_cover = str(v.get("cover_path") or v.get("thumbnail") or preview_cover or "")
+                v_thumb = str(v.get("thumbnail") or "")
                 base_p = 16 + int(((idx - 1) / len(videos)) * 58)
                 span_p = max(10, int(58 / len(videos)))
+                with _RUNS_LOCK:
+                    if run_id in _RUNS:
+                        _RUNS[run_id]["current_video"] = {
+                            "title": v_title,
+                            "video_id": str(v.get("video_id") or ""),
+                            "channel": str(v.get("active_channel") or v.get("channel") or "default"),
+                            "cover_path": v_cover,
+                            "thumbnail": v_thumb,
+                            "index": idx,
+                            "total": len(videos),
+                            "percent": 0,
+                            "message": f"Đang khởi động xử lý {v_title[:40]}…",
+                        }
 
                 def _on_v_prog(vpct: int, vmsg: str, _i=idx, _t=v_title, _b=base_p, _s=span_p):
                     overall = min(74, _b + int((max(0, min(100, vpct)) / 100.0) * _s))
+                    with _RUNS_LOCK:
+                        if run_id in _RUNS and isinstance(_RUNS[run_id].get("current_video"), dict):
+                            _RUNS[run_id]["current_video"]["percent"] = max(0, min(100, int(vpct)))
+                            _RUNS[run_id]["current_video"]["message"] = vmsg
                     _set_stage(run_id, "process", "running", f"[{_i}/{len(videos)}] {_t[:32]}: {vmsg}", overall)
 
                 res = run_video_fn(v, process_cfg, _on_v_prog)
+                if not res.get("cover_path") and v_cover:
+                    res["cover_path"] = v_cover
                 completed_items.append(res)
                 with _RUNS_LOCK:
                     _RUNS[run_id]["processed_videos"] = list(completed_items)
@@ -203,6 +237,7 @@ def start_auto_pipeline_run(
             _set_stage(run_id, "thumbnail", "running", "Đang cắt khung hình đẹp từ video thành phẩm & chèn chữ Hook…", 82)
             seo_pack = _generate_seo_for_video(str(last_done.get("title") or target_label))
             thumb_rel = ""
+            thumb_data_url = ""
             out_mp4 = Path(str(last_done.get("output_path") or ""))
             if out_mp4.is_file():
                 try:
@@ -212,11 +247,23 @@ def start_auto_pipeline_run(
                     b64_part = data_url.split(",", 1)[1] if "," in data_url else data_url
                     thumb_file = out_dir / "thumbnail.jpg"
                     thumb_file.write_bytes(base64.b64decode(b64_part))
-                    thumb_rel = f"output/auto_pipeline/{run_id}/{thumb_file.name}"
+                    thumb_data_url = data_url if data_url.startswith("data:image/") else f"data:image/jpeg;base64,{b64_part}"
+                    try:
+                        thumb_rel = thumb_file.resolve().relative_to(get_runtime_root().resolve()).as_posix()
+                    except Exception:
+                        thumb_rel = f"output/auto_pipeline/{run_id}/{thumb_file.name}"
                 except Exception:
                     thumb_rel = ""
+                    thumb_data_url = ""
             with _RUNS_LOCK:
-                _RUNS[run_id]["thumbnail"] = {"filename": "thumbnail.jpg", "relative_path": thumb_rel} if thumb_rel else None
+                _RUNS[run_id]["thumbnail"] = (
+                    {"filename": "thumbnail.jpg", "relative_path": thumb_rel, "data_url": thumb_data_url}
+                    if (thumb_rel or thumb_data_url)
+                    else None
+                )
+                if thumb_data_url and isinstance(_RUNS[run_id].get("current_video"), dict):
+                    _RUNS[run_id]["current_video"]["thumbnail_data_url"] = thumb_data_url
+                    _RUNS[run_id]["current_video"]["percent"] = 100
             _set_stage(
                 run_id,
                 "thumbnail",
@@ -242,12 +289,14 @@ def start_auto_pipeline_run(
                 "created_at": time.time(),
             }
             (out_dir / "publish_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-            plat_str = ", ".join(p.upper() for p in platforms) if platforms else "Thủ công"
+            plat_str = ", ".join(p.upper() for p in platforms) if platforms else "Chỉ xuất file (không tự đăng)"
             _set_stage(
                 run_id,
                 "publish",
                 "done",
-                f"Xong {len(completed_items)} video · Sẵn sàng đăng {plat_str}" + (f" ({schedule_time})" if schedule_time else ""),
+                (f"Xong {len(completed_items)} video · Sẵn sàng đăng {plat_str}" + (f" ({schedule_time})" if schedule_time else ""))
+                if platforms
+                else f"Xong {len(completed_items)} video · Đã lưu thành phẩm trên máy (không tự đăng)",
                 100,
             )
             with _RUNS_LOCK:

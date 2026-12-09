@@ -245,6 +245,36 @@ class AdvancedAndPresetsTests(unittest.TestCase):
         self.assertEqual(_resolve_bilibili_order("views"), "click")
         self.assertEqual(_resolve_bilibili_order("comments"), "dm")
 
+    def test_auto_pipeline_respects_selective_platforms_and_single_video_cover(self):
+        import time as _time
+        from services.auto_pipeline import get_auto_pipeline_run, start_auto_pipeline_run
+
+        run = start_auto_pipeline_run(
+            {
+                "target_kind": "video",
+                "target_label": "Demo Single Video",
+                "video_id": "vid_single_1",
+                "cover_path": "/api/cover?url=https%3A%2F%2Fexample.com%2Fthumb.jpg",
+                "platforms": [],
+            },
+            resolve_videos_fn=lambda cfg: [{"video_id": "vid_single_1", "title": "Demo Single Video", "cover_path": cfg["cover_path"]}],
+            run_video_fn=lambda v, pcfg, on_prog: (
+                on_prog(50, "Đang dịch…"),
+                {"video_id": v["video_id"], "title": v["title"], "output_path": "", "relative_path": "", "filename": "demo.mp4"},
+            )[1],
+        )
+        self.assertEqual(run["platforms"], [])
+        self.assertEqual(run["schedule_time"], "Chỉ xuất máy")
+        self.assertEqual(run["current_video"]["cover_path"], "/api/cover?url=https%3A%2F%2Fexample.com%2Fthumb.jpg")
+        for _ in range(30):
+            cur = get_auto_pipeline_run(run["run_id"])
+            if cur and cur.get("status") in {"completed", "error"}:
+                break
+            _time.sleep(0.05)
+        done = get_auto_pipeline_run(run["run_id"])
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["platforms"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

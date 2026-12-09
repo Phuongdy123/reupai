@@ -2758,11 +2758,13 @@ def studio_recap_render_status(job_id: str, _: bool = Depends(require_token)):
 # ---------------------------------------------------------------------------
 @app.get("/api/studio/auto-pipeline/targets")
 def studio_auto_pipeline_targets(_: bool = Depends(require_token)):
-    """Return user's real Saved Sources and Saved Series for 1-Click Auto-Pipeline."""
+    """Return user's real Saved Sources, Saved Series, and Single Videos for 1-Click Auto-Pipeline."""
     sources_raw = api_saved_sources()
     series_raw = api_list_saved_series(local_library_request())
+    videos_raw = api_library_videos(local_library_request(), limit=60)
     sources = sources_raw.get("sources") if isinstance(sources_raw, dict) else (sources_raw if isinstance(sources_raw, list) else [])
     series = series_raw.get("series") if isinstance(series_raw, dict) else (series_raw if isinstance(series_raw, list) else [])
+    videos = videos_raw.get("videos") if isinstance(videos_raw, dict) else (videos_raw if isinstance(videos_raw, list) else [])
     return {
         "ok": True,
         "sources": [
@@ -2772,6 +2774,7 @@ def studio_auto_pipeline_targets(_: bool = Depends(require_token)):
                 "url": str(s.get("url") or ""),
                 "platform": str(s.get("platform") or ""),
                 "video_count": int(s.get("video_count") or 0),
+                "cover_path": str(s.get("cover_path") or s.get("thumbnail") or ""),
             }
             for s in (sources or [])
             if isinstance(s, dict) and s.get("id") is not None
@@ -2780,9 +2783,25 @@ def studio_auto_pipeline_targets(_: bool = Depends(require_token)):
             {
                 "name": str(sr.get("name") or sr.get("series") or ""),
                 "video_count": int(sr.get("video_count") or sr.get("count") or 0),
+                "cover_path": str(sr.get("cover_path") or sr.get("thumbnail") or ""),
             }
             for sr in (series or [])
             if isinstance(sr, dict) and (sr.get("name") or sr.get("series"))
+        ],
+        "videos": [
+            {
+                "video_id": str(v.get("video_id") or ""),
+                "title": str(v.get("title") or v.get("video_id") or ""),
+                "channel": str(v.get("active_channel") or v.get("channel") or "default"),
+                "url": str(v.get("url") or ""),
+                "thumbnail": str(v.get("thumbnail") or ""),
+                "cover_path": str(v.get("cover_path") or (f"/api/cover?url={quote(str(v.get('thumbnail') or ''), safe='')}" if str(v.get("thumbnail") or "").startswith(("http://", "https://")) else "")),
+                "duration": int(v.get("duration") or 0),
+                "voice_done": bool(v.get("voice_done")),
+                "subtitle_done": bool(v.get("subtitle_done")),
+            }
+            for v in (videos or [])
+            if isinstance(v, dict) and v.get("video_id")
         ],
     }
 
@@ -2794,6 +2813,37 @@ def studio_auto_pipeline_run(payload: dict[str, Any], _: bool = Depends(require_
     def _resolve_videos(cfg: dict[str, Any]) -> list[dict[str, Any]]:
         kind = str(cfg.get("target_kind") or "source").strip().lower()
         only_unprocessed = bool(cfg.get("only_unprocessed", True))
+        if kind == "video":
+            vid_id = str(cfg.get("video_id") or "").strip()
+            vid_url = str(cfg.get("video_url") or cfg.get("url") or "").strip()
+            vid_channel = str(cfg.get("channel") or "default").strip() or "default"
+            vid_title = str(cfg.get("target_label") or cfg.get("title") or "").strip()
+            if vid_id:
+                lib = api_library_videos(local_library_request(), limit=200)
+                all_vids = (lib.get("videos") if isinstance(lib, dict) else []) or []
+                match = next((v for v in all_vids if str(v.get("video_id") or "") == vid_id), None)
+                if match:
+                    return [match]
+                return [{
+                    "video_id": vid_id,
+                    "channel": vid_channel,
+                    "url": vid_url,
+                    "title": vid_title or vid_id,
+                    "thumbnail": str(cfg.get("thumbnail") or ""),
+                    "cover_path": str(cfg.get("cover_path") or ""),
+                }]
+            if vid_url:
+                import hashlib
+                gen_id = f"single_{hashlib.sha1(vid_url.encode('utf-8')).hexdigest()[:10]}"
+                return [{
+                    "video_id": gen_id,
+                    "channel": "auto_single",
+                    "url": vid_url,
+                    "title": vid_title or vid_url[:64],
+                    "thumbnail": str(cfg.get("thumbnail") or ""),
+                    "cover_path": str(cfg.get("cover_path") or ""),
+                }]
+            return []
         if kind == "series" and cfg.get("series_name"):
             lib = api_library_videos(local_library_request(), series=str(cfg["series_name"]), limit=100)
         elif kind == "source" and cfg.get("source_id"):
