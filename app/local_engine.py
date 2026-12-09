@@ -2502,10 +2502,42 @@ def discovery_verify_license(payload: dict[str, Any], _: bool = Depends(require_
 @app.get("/api/studio/recap/sources")
 def studio_recap_sources(_: bool = Depends(require_token)):
     """List completed output videos available on disk for AI script rewriting."""
-    lib = api_library_videos(local_library_request(), limit=200)
+    outputs_res = api_library_outputs(local_library_request(), limit=300)
+    lib = api_library_videos(local_library_request(), limit=300)
+    raw_outputs = outputs_res.get("outputs") if isinstance(outputs_res, dict) else []
     raw_videos = lib.get("videos") if isinstance(lib, dict) else []
+    lib_by_id = {
+        str(v.get("video_id") or "").strip(): v
+        for v in (raw_videos or [])
+        if isinstance(v, dict) and v.get("video_id")
+    }
     results: list[dict[str, Any]] = []
     seen: set[str] = set()
+
+    # 1. All rendered outputs first (newest first)
+    for out in raw_outputs or []:
+        if not isinstance(out, dict):
+            continue
+        vid = str(out.get("video_id") or "").strip()
+        if not vid or vid in seen:
+            continue
+        seen.add(vid)
+        vmeta = lib_by_id.get(vid) or {}
+        raw_thumb = str(out.get("thumbnail") or vmeta.get("thumbnail") or vmeta.get("cover") or vmeta.get("poster") or "").strip()
+        cover_path = f"/api/cover?url={quote(raw_thumb, safe='')}" if raw_thumb.startswith(("http://", "https://")) else ""
+        results.append(
+            {
+                "video_id": vid,
+                "channel": str(out.get("channel") or vmeta.get("active_channel") or vmeta.get("channel") or "default"),
+                "mode": str(out.get("mode") or "voiceover"),
+                "title": str(out.get("title") or vmeta.get("title") or vid),
+                "is_output": True,
+                "thumbnail": raw_thumb,
+                "cover_path": cover_path,
+            }
+        )
+
+    # 2. Additional downloaded/library videos
     for v in raw_videos or []:
         if not isinstance(v, dict):
             continue
@@ -2532,9 +2564,7 @@ def studio_recap_sources(_: bool = Depends(require_token)):
                 "cover_path": cover_path,
             }
         )
-    # Sort completed outputs first
-    results.sort(key=lambda x: (0 if x["is_output"] else 1, x["title"].lower()))
-    return {"ok": True, "videos": results[:80]}
+    return {"ok": True, "videos": results[:200]}
 
 
 @app.get("/api/studio/recap/source-script")

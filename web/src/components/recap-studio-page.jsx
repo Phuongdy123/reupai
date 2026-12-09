@@ -123,27 +123,60 @@ export function RecapStudioPage() {
   const loadLibraryVideos = useCallback(async () => {
     if (!connected || !client) return;
     try {
-      const res = await client.json("/api/studio/recap/sources", { cache: "no-store" });
-      const videos = res?.videos || [];
-      // Engine 0.2.74 omits cover_url from recap results. Read the same library's metadata.
-      let libraryCovers = new Map();
-      if (videos.some((video) => !recapCoverUrl(video))) {
-        const library = await client.json("/api/library/videos?limit=200", { cache: "no-store" }).catch(() => null);
-        libraryCovers = new Map((library?.videos || []).map((video) => [video.video_id, recapCoverUrl(video)]));
+      const [outputsRes, recapRes, libraryRes] = await Promise.all([
+        client.json("/api/library/outputs?limit=300", { cache: "no-store" }).catch(() => null),
+        client.json("/api/studio/recap/sources", { cache: "no-store" }).catch(() => null),
+        client.json("/api/library/videos?limit=300", { cache: "no-store" }).catch(() => null),
+      ]);
+      const libraryList = libraryRes?.videos || [];
+      const libraryById = new Map(libraryList.map((video) => [video.video_id, video]));
+      const merged = [];
+      const seen = new Set();
+
+      // 1. Always include ALL real rendered outputs first (newest first, matching Thành phẩm page)
+      for (const out of outputsRes?.outputs || []) {
+        const vid = String(out?.video_id || "").trim();
+        if (!vid || seen.has(vid)) continue;
+        seen.add(vid);
+        const libMeta = libraryById.get(vid);
+        const coverUrl = recapCoverUrl(out) || (libMeta ? recapCoverUrl(libMeta) : "");
+        merged.push({
+          video_id: vid,
+          channel: out.channel || libMeta?.active_channel || libMeta?.channel || "default",
+          mode: out.mode || "voiceover",
+          title: out.title || libMeta?.title || vid,
+          is_output: true,
+          cover_url: coverUrl,
+          cover_path: out.cover_path || libMeta?.cover_path || "",
+          thumbnail: out.thumbnail || libMeta?.thumbnail || "",
+        });
       }
-      setLibraryVideos(videos.map((video) => ({
-        ...video,
-        cover_url: recapCoverUrl(video) || libraryCovers.get(video.video_id) || "",
-      })));
+
+      // 2. Append any additional downloaded/recap videos not yet in outputs
+      for (const video of recapRes?.videos || []) {
+        const vid = String(video?.video_id || "").trim();
+        if (!vid || seen.has(vid)) continue;
+        seen.add(vid);
+        const libMeta = libraryById.get(vid);
+        merged.push({
+          ...video,
+          cover_url: recapCoverUrl(video) || (libMeta ? recapCoverUrl(libMeta) : ""),
+        });
+      }
+
+      setLibraryVideos(merged);
     } catch {}
   }, [connected, client]);
 
   useEffect(() => {
     loadLibraryVideos();
+    const onFocus = () => { void loadLibraryVideos(); };
+    window.addEventListener("focus", onFocus);
     try {
       const saved = window.localStorage.getItem("reupai:content-calendar-v1");
       if (saved) setCalendar(JSON.parse(saved));
     } catch {}
+    return () => window.removeEventListener("focus", onFocus);
   }, [loadLibraryVideos]);
 
   const handleSelectVideo = async (key) => {
