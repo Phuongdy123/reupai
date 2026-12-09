@@ -61,13 +61,13 @@ const PRESETS = {
   minimal: {
     label: "Tối giản",
     badge: "",
-    badgeBg: "#10b981",
+    badgeBg: "#dc2626",
     line1: "TÓM TẮT TRONG 10 PHÚT",
     line2: "dễ hiểu · đầy đủ nhất",
     line1Color: "#f8fafc",
-    line2Color: "#6ee7b7",
-    bgFrom: "#0d1b1e",
-    bgTo: "#090b12",
+    line2Color: "#fca5a5",
+    bgFrom: "#1c0b0e",
+    bgTo: "#09090b",
   },
 };
 
@@ -272,10 +272,10 @@ export function ThumbnailStudio() {
 
   const pillBtn = (active) => ({
     padding: "4px 10px",
-    borderRadius: "7px",
-    border: `1px solid ${active ? "rgb(16 185 129 / 55%)" : "rgb(255 255 255 / 11%)"}`,
-    background: active ? "rgb(16 185 129 / 15%)" : "rgb(255 255 255 / 4%)",
-    color: active ? "#a7f3d0" : "#cbd5e1",
+    borderRadius: "7px 2px 7px 2px",
+    border: `1px solid ${active ? "rgb(239 68 68 / 60%)" : "rgb(255 255 255 / 11%)"}`,
+    background: active ? "rgb(220 38 38 / 18%)" : "rgb(255 255 255 / 4%)",
+    color: active ? "#fecaca" : "#cbd5e1",
     fontSize: "11.5px",
     fontWeight: active ? 700 : 500,
     cursor: "pointer",
@@ -299,14 +299,14 @@ export function ThumbnailStudio() {
         {/* Presets */}
         <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
           {Object.entries(PRESETS).map(([k, p]) => (
-            <button key={k} type="button" style={pillBtn(presetKey === k)} onClick={() => applyPreset(k)}>
+            <button key={k} type="button" aria-pressed={presetKey === k} style={pillBtn(presetKey === k)} onClick={() => applyPreset(k)}>
               {p.label}
             </button>
           ))}
         </div>
 
         {/* Main 1280x720 Canvas */}
-        <div style={{ borderRadius: "10px", overflow: "hidden", border: "1px solid rgb(255 255 255 / 12%)", background: "#090b10" }}>
+        <div style={{ borderRadius: "10px 3px 10px 3px", overflow: "hidden", border: "1px solid rgb(255 255 255 / 12%)", background: "#09090b" }}>
           <canvas ref={canvasRef} width={1280} height={720} style={{ width: "100%", height: "auto", display: "block" }} />
         </div>
 
@@ -316,7 +316,7 @@ export function ThumbnailStudio() {
             value={fileName}
             onChange={(e) => setFileName(e.target.value)}
             placeholder="Tên file thumbnail"
-            style={{ flex: "1 1 180px", minHeight: "34px", padding: "0 10px", borderRadius: "7px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0f1219", color: "#f8fafc", fontSize: "12px" }}
+            style={{ flex: "1 1 180px", minHeight: "34px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
           />
           <button type="button" className="btn primary" onClick={() => exportImage("jpg")}>Tải JPG (&lt; 2 MB)</button>
           <button type="button" className="btn" onClick={() => exportImage("png")}>Tải PNG</button>
@@ -324,7 +324,7 @@ export function ThumbnailStudio() {
 
         {/* Live Small Feed Readability Check */}
         <div style={{ paddingTop: "8px", borderTop: "1px solid rgb(255 255 255 / 8%)", display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap" }}>
-          <canvas ref={previewCanvasRef} width={240} height={135} style={{ width: "200px", height: "112px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 12%)" }} />
+          <canvas ref={previewCanvasRef} width={240} height={135} style={{ width: "200px", height: "112px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 12%)" }} />
           <div style={{ fontSize: "12px" }}>
             <strong>Xem trước cỡ nhỏ trên YouTube</strong>
             <p className="muted" style={{ margin: "3px 0 0", fontSize: "11.5px" }}>Kiểm tra chữ vẫn đọc rõ ở kích thước điện thoại &amp; trang chủ YouTube.</p>
@@ -346,40 +346,40 @@ export function ThumbnailStudio() {
         <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
           <span>Nhãn góc trên (VD: REVIEW, FULL TẬP)</span>
           <div style={{ display: "flex", gap: "6px" }}>
-            <input value={badge} onChange={(e) => setBadge(e.target.value)} style={{ flex: 1, minHeight: "34px", padding: "0 10px", borderRadius: "7px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0f1219", color: "#f8fafc" }} />
-            <input type="color" value={badgeBg} onChange={(e) => setBadgeBg(e.target.value)} style={{ width: "36px", height: "34px", borderRadius: "7px", border: "none", cursor: "pointer" }} />
+            <input value={badge} onChange={(e) => setBadge(e.target.value)} style={{ flex: 1, minHeight: "34px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0d0d10", color: "#f8fafc" }} />
+            <input type="color" value={badgeBg} onChange={(e) => setBadgeBg(e.target.value)} style={{ width: "36px", height: "34px", borderRadius: "7px 2px 7px 2px", border: "none", cursor: "pointer" }} />
           </div>
         </label>
 
         <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
           <span>Dòng chữ chính (Nổi bật)</span>
           <div style={{ display: "flex", gap: "6px" }}>
-            <input value={line1} onChange={(e) => setLine1(e.target.value)} style={{ flex: 1, minHeight: "34px", padding: "0 10px", borderRadius: "7px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0f1219", color: "#f8fafc" }} />
-            <input type="color" value={line1Color} onChange={(e) => setLine1Color(e.target.value)} style={{ width: "36px", height: "34px", borderRadius: "7px", border: "none", cursor: "pointer" }} />
+            <input value={line1} onChange={(e) => setLine1(e.target.value)} style={{ flex: 1, minHeight: "34px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0d0d10", color: "#f8fafc" }} />
+            <input type="color" value={line1Color} onChange={(e) => setLine1Color(e.target.value)} style={{ width: "36px", height: "34px", borderRadius: "7px 2px 7px 2px", border: "none", cursor: "pointer" }} />
           </div>
         </label>
 
         <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
           <span>Dòng phụ</span>
           <div style={{ display: "flex", gap: "6px" }}>
-            <input value={line2} onChange={(e) => setLine2(e.target.value)} style={{ flex: 1, minHeight: "34px", padding: "0 10px", borderRadius: "7px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0f1219", color: "#f8fafc" }} />
-            <input type="color" value={line2Color} onChange={(e) => setLine2Color(e.target.value)} style={{ width: "36px", height: "34px", borderRadius: "7px", border: "none", cursor: "pointer" }} />
+            <input value={line2} onChange={(e) => setLine2(e.target.value)} style={{ flex: 1, minHeight: "34px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0d0d10", color: "#f8fafc" }} />
+            <input type="color" value={line2Color} onChange={(e) => setLine2Color(e.target.value)} style={{ width: "36px", height: "34px", borderRadius: "7px 2px 7px 2px", border: "none", cursor: "pointer" }} />
           </div>
         </label>
 
         <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "12px" }}>
           <span>Cỡ chữ chính: <strong>{fontSize}px</strong></span>
-          <input type="range" min="56" max="130" value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} />
+          <input type="range" min="56" max="130" value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} style={{ accentColor: "#ef4444" }} />
         </label>
 
         <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "12px" }}>
           <span>Vị trí chữ dọc: <strong>{textY}%</strong></span>
-          <input type="range" min="35" max="84" value={textY} onChange={(e) => setTextY(Number(e.target.value))} />
+          <input type="range" min="35" max="84" value={textY} onChange={(e) => setTextY(Number(e.target.value))} style={{ accentColor: "#ef4444" }} />
         </label>
 
         <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "12px" }}>
           <span>Độ tối nền chân ảnh (dễ đọc chữ): <strong>{vignette}%</strong></span>
-          <input type="range" min="0" max="100" value={vignette} onChange={(e) => setVignette(Number(e.target.value))} />
+          <input type="range" min="0" max="100" value={vignette} onChange={(e) => setVignette(Number(e.target.value))} style={{ accentColor: "#ef4444" }} />
         </label>
 
         <div style={{ paddingTop: "10px", borderTop: "1px solid rgb(255 255 255 / 8%)", display: "flex", flexDirection: "column", gap: "8px" }}>
@@ -389,7 +389,7 @@ export function ThumbnailStudio() {
             value={topicPrompt}
             onChange={(e) => setTopicPrompt(e.target.value)}
             placeholder="Nhập nội dung video (VD: Nữ tỷ phú giả nghèo về quê bị cả nhà khinh thường)…"
-            style={{ width: "100%", padding: "8px", borderRadius: "7px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0f1219", color: "#f8fafc", fontSize: "12px", resize: "vertical" }}
+            style={{ width: "100%", padding: "8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px", resize: "vertical" }}
           />
           <button type="button" className="btn" onClick={() => setHooks(generateHookSuggestions(topicPrompt))}>
             Gợi ý 3 câu chữ bắt mắt
@@ -399,7 +399,7 @@ export function ThumbnailStudio() {
               key={i}
               type="button"
               onClick={() => { setLine1(h.line1); setLine2(h.line2); }}
-              style={{ textAlign: "left", padding: "7px 9px", borderRadius: "7px", border: "1px solid rgb(255 255 255 / 10%)", background: "rgb(255 255 255 / 3%)", color: "#e2e8f0", cursor: "pointer", fontSize: "11.5px" }}
+              style={{ textAlign: "left", padding: "7px 9px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 10%)", background: "rgb(255 255 255 / 3%)", color: "#e2e8f0", cursor: "pointer", fontSize: "11.5px" }}
             >
               <strong style={{ display: "block", color: "#fde047" }}>{h.line1}</strong>
               <span className="muted">{h.line2}</span>

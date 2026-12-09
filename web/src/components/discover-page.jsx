@@ -44,9 +44,9 @@ const PLATFORM_BADGE_STYLE = {
 };
 
 const SAFETY_STYLE = {
-  safe: { bg: "rgb(16 185 129 / 16%)", border: "rgb(16 185 129 / 45%)", color: "#6ee7b7" },
+  safe: { bg: "rgb(220 38 38 / 14%)", border: "rgb(239 68 68 / 42%)", color: "#fecaca" },
   caution: { bg: "rgb(245 158 11 / 16%)", border: "rgb(245 158 11 / 45%)", color: "#fde68a" },
-  risk: { bg: "rgb(239 68 68 / 16%)", border: "rgb(239 68 68 / 45%)", color: "#fca5a5" },
+  risk: { bg: "rgb(239 68 68 / 22%)", border: "rgb(239 68 68 / 60%)", color: "#fca5a5" },
 };
 
 export function DiscoverPage() {
@@ -327,10 +327,10 @@ export function DiscoverPage() {
 
   const pillBtn = (active) => ({
     padding: "4px 10px",
-    borderRadius: "7px",
-    border: `1px solid ${active ? "rgb(16 185 129 / 55%)" : "rgb(255 255 255 / 11%)"}`,
-    background: active ? "rgb(16 185 129 / 15%)" : "rgb(255 255 255 / 4%)",
-    color: active ? "#a7f3d0" : "#cbd5e1",
+    borderRadius: "7px 2px 7px 2px",
+    border: `1px solid ${active ? "rgb(239 68 68 / 62%)" : "rgb(255 255 255 / 11%)"}`,
+    background: active ? "rgb(220 38 38 / 18%)" : "rgb(255 255 255 / 4%)",
+    color: active ? "#fecaca" : "#cbd5e1",
     fontSize: "11.5px",
     fontWeight: active ? 700 : 500,
     cursor: "pointer",
@@ -347,18 +347,19 @@ export function DiscoverPage() {
               <button
                 key={tab.key}
                 type="button"
+                aria-pressed={active}
                 onClick={() => switchSource(tab.key)}
                 style={{
                   textAlign: "left",
                   padding: "10px 12px",
-                  borderRadius: "10px",
-                  border: `1px solid ${active ? "rgb(16 185 129 / 55%)" : "rgb(255 255 255 / 9%)"}`,
-                  background: active ? "rgb(16 185 129 / 11%)" : "rgb(255 255 255 / 2%)",
+                  borderRadius: "10px 3px 10px 3px",
+                  border: `1px solid ${active ? "rgb(239 68 68 / 60%)" : "rgb(255 255 255 / 9%)"}`,
+                  background: active ? "linear-gradient(135deg, rgb(220 38 38 / 16%), rgb(17 17 20 / 92%))" : "rgb(255 255 255 / 2%)",
                   color: "#f1f5f9",
                   cursor: "pointer",
                 }}
               >
-                <strong style={{ display: "block", fontSize: "12.5px", color: active ? "#6ee7b7" : "#f8fafc" }}>{tab.label}</strong>
+                <strong style={{ display: "block", fontSize: "12.5px", color: active ? "#fca5a5" : "#f8fafc" }}>{tab.label}</strong>
                 <small className="muted" style={{ display: "block", fontSize: "11px", marginTop: "2px", lineHeight: 1.35 }}>{tab.desc}</small>
               </button>
             );
@@ -377,9 +378,9 @@ export function DiscoverPage() {
               flex: "1 1 260px",
               minHeight: "38px",
               padding: "0 12px",
-              borderRadius: "8px",
+              borderRadius: "8px 2px 8px 2px",
               border: "1px solid rgb(255 255 255 / 14%)",
-              background: "#0f1219",
+              background: "#0d0d10",
               color: "#f8fafc",
               fontSize: "13px",
             }}
@@ -388,7 +389,7 @@ export function DiscoverPage() {
             <select
               value={searchLang}
               onChange={(e) => setSearchLang(e.target.value)}
-              style={{ minHeight: "38px", padding: "0 10px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#e2e8f0", fontSize: "12px" }}
+              style={{ minHeight: "38px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#e2e8f0", fontSize: "12px" }}
             >
               <option value="vi">Tìm tiếng Việt</option>
               <option value="en">Dịch → Tiếng Anh</option>
@@ -406,7 +407,7 @@ export function DiscoverPage() {
               className="btn"
               disabled={loading || !connected}
               onClick={() => { setLicenseFilter("cc"); runSearch(null, { licenseFilter: "cc" }); }}
-              style={{ minHeight: "38px", borderColor: "rgb(16 185 129 / 40%)", color: "#6ee7b7" }}
+              style={{ minHeight: "38px", borderColor: "rgb(239 68 68 / 45%)", color: "#fca5a5" }}
             >
               Lọc CC BY sạch
             </button>
@@ -416,7 +417,7 @@ export function DiscoverPage() {
         {/* Quick Topic Chips */}
         <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "12px" }}>
           {(QUICK_TOPICS[source] || []).map((t) => (
-            <button key={t} type="button" onClick={() => runSearch(t)} style={{ ...pillBtn(query === t), borderRadius: "999px", fontSize: "11px" }}>
+            <button key={t} type="button" aria-pressed={query === t} onClick={() => runSearch(t)} style={{ ...pillBtn(query === t), borderRadius: "6px 2px 6px 2px", fontSize: "11px" }}>
               {t}
             </button>
           ))}
@@ -429,7 +430,7 @@ export function DiscoverPage() {
               <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
                 <span className="muted">Nguồn TQ:</span>
                 {[["bilibili", "Bilibili"], ["douyin", "Douyin"], ["rednote", "RedNote"]].map(([k, lbl]) => (
-                  <button key={k} type="button" style={pillBtn(cnPlatforms.includes(k))} onClick={() => toggleCnPlatform(k)}>
+                  <button key={k} type="button" aria-pressed={cnPlatforms.includes(k)} style={pillBtn(cnPlatforms.includes(k))} onClick={() => toggleCnPlatform(k)}>
                     {cnPlatforms.includes(k) ? "✓ " : ""}{lbl}
                   </button>
                 ))}
@@ -437,7 +438,8 @@ export function DiscoverPage() {
             )}
             <button
               type="button"
-              style={{ ...pillBtn(preferSeries), padding: "3px 8px", borderRadius: "999px", fontSize: "10px", lineHeight: 1.1, whiteSpace: "nowrap" }}
+              aria-pressed={preferSeries}
+              style={{ ...pillBtn(preferSeries), padding: "4px 9px", borderRadius: "6px 2px 6px 2px", fontSize: "11px", lineHeight: 1.1, whiteSpace: "nowrap" }}
               onClick={() => setPreferSeries((v) => !v)}
               title="Đẩy các bộ dài tập / hợp tuyển (合集 / 全集) lên đầu"
             >
@@ -446,7 +448,7 @@ export function DiscoverPage() {
             <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
               <span className="muted">Sắp xếp:</span>
               {[["views", "Nhiều view nhất"], ["relevance", "Liên quan"], ["date", "Mới đăng"]].map(([k, lbl]) => (
-                <button key={k} type="button" style={pillBtn(sort === k)} onClick={() => setSort(k)}>{lbl}</button>
+                <button key={k} type="button" aria-pressed={sort === k} style={pillBtn(sort === k)} onClick={() => setSort(k)}>{lbl}</button>
               ))}
             </div>
           </div>
@@ -478,12 +480,12 @@ export function DiscoverPage() {
         )}
 
         {result?.translated_query && (
-          <p className="muted" style={{ fontSize: "11.5px", marginTop: "10px", color: "#7dd3fc" }}>
+          <p className="muted" style={{ fontSize: "11.5px", marginTop: "10px", color: "#fca5a5" }}>
             Đã tự dịch từ khóa sang tiếng Trung: <strong>“{result.original_query}”</strong> → <strong>“{result.translated_query}”</strong>
           </p>
         )}
         {error && <p role="alert" style={{ color: "#fda4af", marginTop: "8px", fontSize: "12.5px" }}>{error}</p>}
-        {notice && <p role="status" style={{ color: "#6ee7b7", marginTop: "8px", fontSize: "12.5px" }}>{notice}</p>}
+        {notice && <p role="status" style={{ color: "#fca5a5", marginTop: "8px", fontSize: "12.5px" }}>{notice}</p>}
       </section>
 
       {/* Results Grid */}
@@ -492,7 +494,7 @@ export function DiscoverPage() {
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap", marginBottom: "12px" }}>
             <div style={{ display: "flex", gap: "14px", flexWrap: "wrap", fontSize: "12.5px" }}>
               <span>Tìm thấy: <strong>{videos.length}</strong> video</span>
-              <span>Series dài tập: <strong style={{ color: "#6ee7b7" }}>{seriesCount}</strong></span>
+              <span>Series dài tập: <strong style={{ color: "#fca5a5" }}>{seriesCount}</strong></span>
               {result.median_views > 0 && <span>Trung vị: <strong>{formatViews(result.median_views)} view</strong></span>}
               {outlierCount > 0 && <span>Đột biến (≥2×): <strong style={{ color: "#fcd34d" }}>{outlierCount}</strong></span>}
             </div>
@@ -524,13 +526,13 @@ export function DiscoverPage() {
                   style={{
                     display: "flex",
                     flexDirection: "column",
-                    borderRadius: "12px",
+                    borderRadius: "10px 3px 10px 3px",
                     overflow: "hidden",
-                    border: `1px solid ${checked ? "rgb(16 185 129 / 60%)" : "rgb(255 255 255 / 9%)"}`,
-                    background: "#13161f",
+                    border: `1px solid ${checked ? "rgb(239 68 68 / 65%)" : "rgb(255 255 255 / 9%)"}`,
+                    background: "#111114",
                   }}
                 >
-                  <div style={{ position: "relative", aspectRatio: "16 / 9", background: "#090b10", cursor: "pointer" }} onClick={() => toggleSelect(v.video_id)}>
+                  <div style={{ position: "relative", aspectRatio: "16 / 9", background: "#09090b", cursor: "pointer" }} onClick={() => toggleSelect(v.video_id)}>
                     {imgSrc ? (
                       <img src={imgSrc} alt={v.title} loading="lazy" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                     ) : (
@@ -538,8 +540,8 @@ export function DiscoverPage() {
                     )}
                     {/* TOP-LEFT PLATFORM SOURCE BADGE + SERIES + OUTLIER */}
                     <span style={{ position: "absolute", left: "8px", top: "8px", display: "inline-flex", gap: "5px", alignItems: "center", flexWrap: "wrap", maxWidth: "calc(100% - 16px)" }}>
-                      <input type="checkbox" checked={checked} onChange={() => {}} aria-label={`Chọn ${v.title}`} style={{ width: "15px", height: "15px", cursor: "pointer" }} />
-                      <span style={{ padding: "2px 7px", borderRadius: "5px", background: pBadge.bg, color: pBadge.color, fontSize: "10.5px", fontWeight: 800, boxShadow: "0 2px 6px rgba(0,0,0,0.45)" }}>
+                      <input type="checkbox" checked={checked} onChange={() => {}} aria-label={`Chọn ${v.title}`} style={{ width: "15px", height: "15px", cursor: "pointer", accentColor: "#ef4444" }} />
+                      <span style={{ padding: "2px 7px", borderRadius: "6px 2px 6px 2px", background: pBadge.bg, color: pBadge.color, fontSize: "10.5px", fontWeight: 800, boxShadow: "0 2px 6px rgba(0,0,0,0.45)" }}>
                         {v.platform_label || pBadge.label}
                       </span>
                       {v.is_series_collection ? (
@@ -547,7 +549,7 @@ export function DiscoverPage() {
                           type="button"
                           onClick={(ev) => { ev.stopPropagation(); void openSeriesList(v); }}
                           title="Bấm để mở danh sách tất cả các tập trong Series này"
-                          style={{ border: "none", padding: "2px 7px", borderRadius: "5px", background: "rgba(16, 185, 129, 0.94)", color: "#052e16", fontSize: "10.5px", fontWeight: 800, cursor: "pointer" }}
+                          style={{ border: "1px solid rgba(252, 165, 165, 0.4)", padding: "2px 7px", borderRadius: "6px 2px 6px 2px", background: "rgba(220, 38, 38, 0.94)", color: "#ffffff", fontSize: "10.5px", fontWeight: 800, cursor: "pointer" }}
                         >
                           {v.episodes_count} tập ▾
                         </button>
@@ -556,28 +558,28 @@ export function DiscoverPage() {
                           type="button"
                           onClick={(ev) => { ev.stopPropagation(); void openSeriesList(v); }}
                           title="Bấm để xem toàn bộ danh sách tập / bộ Series của video này"
-                          style={{ border: "none", padding: "2px 7px", borderRadius: "5px", background: "rgba(16, 185, 129, 0.92)", color: "#052e16", fontSize: "10px", fontWeight: 800, cursor: "pointer" }}
+                          style={{ border: "1px solid rgba(252, 165, 165, 0.4)", padding: "2px 7px", borderRadius: "6px 2px 6px 2px", background: "rgba(220, 38, 38, 0.92)", color: "#ffffff", fontSize: "10px", fontWeight: 800, cursor: "pointer" }}
                         >
                           Series dài tập ▾
                         </button>
                       ) : null}
                       {v.is_outlier && (
-                        <span style={{ padding: "2px 7px", borderRadius: "999px", background: "rgba(245, 158, 11, 0.94)", color: "#0b0d13", fontSize: "10px", fontWeight: 800 }}>
+                        <span style={{ padding: "2px 7px", borderRadius: "6px 2px 6px 2px", background: "rgba(245, 158, 11, 0.94)", color: "#0b0d13", fontSize: "10px", fontWeight: 800 }}>
                           ×{v.outlier_ratio} trung vị
                         </span>
                       )}
                       {v.is_cc && (
-                        <span style={{ padding: "2px 6px", borderRadius: "5px", background: "rgba(16, 185, 129, 0.92)", color: "#052e16", fontSize: "10px", fontWeight: 800 }}>
+                        <span style={{ padding: "2px 6px", borderRadius: "6px 2px 6px 2px", background: "rgba(220, 38, 38, 0.92)", color: "#ffffff", fontSize: "10px", fontWeight: 800 }}>
                           CC BY
                         </span>
                       )}
                     </span>
                     {v.duration > 0 && (
-                      <span style={{ position: "absolute", right: "8px", bottom: "8px", padding: "2px 6px", borderRadius: "5px", background: "rgba(0,0,0,0.82)", color: "#f8fafc", fontSize: "10.5px", fontWeight: 700 }}>
+                      <span style={{ position: "absolute", right: "8px", bottom: "8px", padding: "2px 6px", borderRadius: "5px 2px 5px 2px", background: "rgba(0,0,0,0.82)", color: "#f8fafc", fontSize: "10.5px", fontWeight: 700 }}>
                         {formatDuration(v.duration)}
                       </span>
                     )}
-                    <span style={{ position: "absolute", left: "8px", bottom: "8px", padding: "1px 6px", borderRadius: "5px", background: "rgba(0,0,0,0.72)", color: "#cbd5e1", fontSize: "10px", fontWeight: 700 }}>
+                    <span style={{ position: "absolute", left: "8px", bottom: "8px", padding: "1px 6px", borderRadius: "5px 2px 5px 2px", background: "rgba(0,0,0,0.72)", color: "#cbd5e1", fontSize: "10px", fontWeight: 700 }}>
                       #{idx + 1}
                     </span>
                   </div>
@@ -592,7 +594,7 @@ export function DiscoverPage() {
                     </small>
 
                     {safetyScore !== undefined && (
-                      <div style={{ padding: "5px 8px", borderRadius: "7px", background: sStyle.bg, border: `1px solid ${sStyle.border}`, color: sStyle.color, fontSize: "11px", lineHeight: 1.35 }}>
+                      <div style={{ padding: "5px 8px", borderRadius: "7px 2px 7px 2px", background: sStyle.bg, border: `1px solid ${sStyle.border}`, color: sStyle.color, fontSize: "11px", lineHeight: 1.35 }}>
                         <strong>Điểm sạch: {safetyScore}/100 · {safetyLabel}</strong>
                         {verified?.recommendation && <div style={{ color: "#e2e8f0", marginTop: "2px", fontSize: "10.5px" }}>{verified.recommendation}</div>}
                       </div>
@@ -606,7 +608,7 @@ export function DiscoverPage() {
                         <button
                           type="button"
                           className="btn"
-                          style={{ fontSize: "11px", minHeight: "30px", padding: "0 9px", borderColor: "rgb(16 185 129 / 45%)", color: "#6ee7b7" }}
+                          style={{ fontSize: "11px", minHeight: "30px", padding: "0 9px", borderColor: "rgb(239 68 68 / 48%)", color: "#fca5a5" }}
                           onClick={() => openSeriesList(v)}
                           title="Mở danh sách các tập trong Series của video này"
                         >
@@ -653,10 +655,10 @@ export function DiscoverPage() {
             padding: "18px",
           }}
         >
-          <div style={{ width: "min(860px, 100%)", maxHeight: "88vh", display: "flex", flexDirection: "column", borderRadius: "14px", border: "1px solid rgb(255 255 255 / 14%)", background: "#11141c", color: "#f8fafc", overflow: "hidden" }}>
+          <div style={{ width: "min(860px, 100%)", maxHeight: "88vh", display: "flex", flexDirection: "column", borderRadius: "12px 4px 12px 4px", border: "1px solid rgb(239 68 68 / 28%)", background: "#101013", color: "#f8fafc", overflow: "hidden" }}>
             <div style={{ padding: "14px 18px", borderBottom: "1px solid rgb(255 255 255 / 9%)", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px" }}>
               <div>
-                <span style={{ display: "inline-block", padding: "2px 8px", borderRadius: "999px", background: "rgb(16 185 129 / 18%)", color: "#6ee7b7", fontSize: "10.5px", fontWeight: 700, marginBottom: "4px" }}>
+                <span style={{ display: "inline-block", padding: "2px 8px", borderRadius: "6px 2px 6px 2px", background: "rgb(220 38 38 / 18%)", border: "1px solid rgb(239 68 68 / 38%)", color: "#fca5a5", fontSize: "10.5px", fontWeight: 700, marginBottom: "4px" }}>
                   DANH SÁCH SERIES / TẬP PHIM
                 </span>
                 <h3 style={{ margin: 0, fontSize: "16px" }}>{seriesModal.series_title}</h3>
@@ -672,7 +674,7 @@ export function DiscoverPage() {
                 <>
                   {seriesModal.collections?.length > 0 && (
                     <div>
-                      <strong style={{ display: "block", fontSize: "12px", color: "#6ee7b7", marginBottom: "6px" }}>
+                      <strong style={{ display: "block", fontSize: "12px", color: "#fca5a5", marginBottom: "6px" }}>
                         Các Bộ Series khác trên kênh này ({seriesModal.collections.length} bộ):
                       </strong>
                       <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
@@ -728,17 +730,17 @@ export function DiscoverPage() {
                             alignItems: "center",
                             gap: "10px",
                             padding: "7px 10px",
-                            borderRadius: "9px",
-                            border: `1px solid ${isSel ? "rgb(16 185 129 / 55%)" : "rgb(255 255 255 / 8%)"}`,
-                            background: isSel ? "rgb(16 185 129 / 10%)" : "rgb(255 255 255 / 2%)",
+                            borderRadius: "9px 3px 9px 3px",
+                            border: `1px solid ${isSel ? "rgb(239 68 68 / 58%)" : "rgb(255 255 255 / 8%)"}`,
+                            background: isSel ? "rgb(220 38 38 / 12%)" : "rgb(255 255 255 / 2%)",
                           }}
                         >
-                          <input type="checkbox" checked={isSel} onChange={() => toggleSeriesEp(ep.video_id)} style={{ width: "15px", height: "15px", cursor: "pointer" }} />
-                          <span style={{ padding: "2px 7px", borderRadius: "5px", background: "#00aeec", color: "#041b26", fontSize: "10.5px", fontWeight: 800, flexShrink: 0 }}>
+                          <input type="checkbox" checked={isSel} onChange={() => toggleSeriesEp(ep.video_id)} style={{ width: "15px", height: "15px", cursor: "pointer", accentColor: "#ef4444" }} />
+                          <span style={{ padding: "2px 7px", borderRadius: "6px 2px 6px 2px", background: "#00aeec", color: "#041b26", fontSize: "10.5px", fontWeight: 800, flexShrink: 0 }}>
                             Tập {ep.episode}
                           </span>
                           {epThumb ? (
-                            <img src={epThumb} alt="" referrerPolicy="no-referrer" style={{ width: "74px", height: "42px", objectFit: "cover", borderRadius: "5px", flexShrink: 0, background: "#000" }} />
+                            <img src={epThumb} alt="" referrerPolicy="no-referrer" style={{ width: "74px", height: "42px", objectFit: "cover", borderRadius: "6px 2px 6px 2px", flexShrink: 0, background: "#000" }} />
                           ) : null}
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <strong style={{ display: "block", fontSize: "12.5px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{ep.title}</strong>

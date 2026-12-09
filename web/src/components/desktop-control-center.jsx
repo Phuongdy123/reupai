@@ -186,11 +186,11 @@ export function DesktopControlCenter({ client, connected, supported }) {
         </div>
       </div>
 
-      {notice && <p className="muted" role="status" style={{ marginBottom: "10px", color: "#6ee7b7" }}>{notice}</p>}
+      {notice && <p className="muted" role="status" style={{ marginBottom: "10px", color: "#fca5a5" }}>{notice}</p>}
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))", gap: "12px" }}>
         {/* 1. Hardware Telemetry & Readiness */}
-        <div style={{ padding: "12px 14px", borderRadius: "10px", border: "1px solid rgb(255 255 255 / 9%)", background: "rgb(255 255 255 / 2%)" }}>
+        <div style={{ padding: "12px 14px", borderRadius: "10px 3px 10px 3px", border: "1px solid rgb(255 255 255 / 9%)", background: "#111114" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
             <strong style={{ fontSize: "13px" }}>Hiệu năng GPU &amp; Phần cứng</strong>
             <span className="setting-status">
@@ -207,7 +207,7 @@ export function DesktopControlCenter({ client, connected, supported }) {
             <div className="setting-row"><span>GPU rời NVIDIA</span><strong>Không phát hiện (dùng CPU/DirectML)</strong></div>
           )}
           <div className="setting-row"><span>RAM hệ thống</span><strong>{mem?.total_mb ? `${(mem.used_mb / 1024).toFixed(1)} / ${(mem.total_mb / 1024).toFixed(1)} GB (${mem.percent}%)` : "—"}</strong></div>
-          <div className="setting-row"><span>Boost GPU khuyên dùng</span><strong style={{ color: "#6ee7b7" }}>{telemetry ? `${telemetry.recommended_boost_level}%` : "—"}</strong></div>
+          <div className="setting-row"><span>Boost GPU khuyên dùng</span><strong style={{ color: "#fca5a5" }}>{telemetry ? `${telemetry.recommended_boost_level}%` : "—"}</strong></div>
           <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "10px" }}>
             {[
               ["CUDA", readiness.cuda_ort],
@@ -222,10 +222,10 @@ export function DesktopControlCenter({ client, connected, supported }) {
                   fontSize: "11px",
                   fontWeight: 600,
                   padding: "2px 8px",
-                  borderRadius: "999px",
-                  border: `1px solid ${ok ? "rgb(16 185 129 / 35%)" : "rgb(255 255 255 / 12%)"}`,
-                  background: ok ? "rgb(16 185 129 / 12%)" : "rgb(255 255 255 / 4%)",
-                  color: ok ? "#6ee7b7" : "#94a3b8",
+                  borderRadius: "6px 2px 6px 2px",
+                  border: `1px solid ${ok ? "rgb(239 68 68 / 42%)" : "rgb(255 255 255 / 12%)"}`,
+                  background: ok ? "rgb(220 38 38 / 15%)" : "rgb(255 255 255 / 4%)",
+                  color: ok ? "#fecaca" : "#94a3b8",
                 }}
               >
                 {ok ? "✓" : "•"} {label}
@@ -235,7 +235,7 @@ export function DesktopControlCenter({ client, connected, supported }) {
         </div>
 
         {/* 2. Storage Manager */}
-        <div style={{ padding: "12px 14px", borderRadius: "10px", border: "1px solid rgb(255 255 255 / 9%)", background: "rgb(255 255 255 / 2%)" }}>
+        <div style={{ padding: "12px 14px", borderRadius: "10px 3px 10px 3px", border: "1px solid rgb(255 255 255 / 9%)", background: "#111114" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
             <strong style={{ fontSize: "13px" }}>Bộ nhớ &amp; Dọn dẹp ổ đĩa</strong>
             <span className="setting-status">Trống {formatBytes(storage?.disk?.free_bytes)}</span>
@@ -269,7 +269,7 @@ export function DesktopControlCenter({ client, connected, supported }) {
         </div>
 
         {/* 3. Batch Queue & Auto-Throttle */}
-        <div style={{ padding: "12px 14px", borderRadius: "10px", border: "1px solid rgb(255 255 255 / 9%)", background: "rgb(255 255 255 / 2%)" }}>
+        <div style={{ padding: "12px 14px", borderRadius: "10px 3px 10px 3px", border: "1px solid rgb(255 255 255 / 9%)", background: "#111114" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
             <strong style={{ fontSize: "13px" }}>Hàng đợi hàng loạt &amp; Hẹn giờ</strong>
             <span className="setting-status">{queue?.paused ? "Đang tạm dừng" : counts.running ? "Đang xử lý" : "Sẵn sàng"}</span>
@@ -287,10 +287,10 @@ export function DesktopControlCenter({ client, connected, supported }) {
               Xóa mục đã xong
             </button>
           </div>
-          <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", padding: "7px 8px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 8%)", background: "rgb(255 255 255 / 2%)", marginBottom: "8px", fontSize: "11.5px" }}>
+          <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", padding: "7px 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 8%)", background: "rgb(255 255 255 / 2%)", marginBottom: "8px", fontSize: "11.5px" }}>
             <label style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
               <span>Hẹn giờ:</span>
-              <input type="time" value={scheduleTime} onChange={(e) => setScheduleTime(e.target.value)} style={{ padding: "2px 6px", borderRadius: "5px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0d13", color: "#f8fafc", fontSize: "11.5px" }} />
+              <input type="time" value={scheduleTime} onChange={(e) => setScheduleTime(e.target.value)} style={{ padding: "2px 6px", borderRadius: "6px 2px 6px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0b0d", color: "#f8fafc", fontSize: "11.5px" }} />
             </label>
             <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", cursor: "pointer" }}>
               <input type="checkbox" checked={sleepWhenDone} onChange={(e) => setSleepWhenDone(e.target.checked)} />
@@ -307,7 +307,7 @@ export function DesktopControlCenter({ client, connected, supported }) {
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "150px", overflowY: "auto", marginTop: "6px" }}>
               {queueItems.slice().reverse().slice(0, 8).map((item) => (
-                <div key={item.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", padding: "6px 8px", borderRadius: "7px", background: "rgb(255 255 255 / 3%)", fontSize: "11.5px" }}>
+                <div key={item.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", padding: "6px 8px", borderRadius: "7px 2px 7px 2px", background: "rgb(255 255 255 / 3%)", fontSize: "11.5px" }}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "180px" }}>{item.title}</div>
                     <small className="muted">
@@ -334,7 +334,7 @@ export function DesktopControlCenter({ client, connected, supported }) {
         </div>
 
         {/* 4. System Tray, Notifications & Crash Recovery */}
-        <div style={{ padding: "12px 14px", borderRadius: "10px", border: "1px solid rgb(255 255 255 / 9%)", background: "rgb(255 255 255 / 2%)" }}>
+        <div style={{ padding: "12px 14px", borderRadius: "10px 3px 10px 3px", border: "1px solid rgb(255 255 255 / 9%)", background: "#111114" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
             <strong style={{ fontSize: "13px" }}>Khay hệ thống &amp; Tự phục hồi</strong>
             <span className="setting-status">Đang bảo vệ</span>

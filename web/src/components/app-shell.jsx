@@ -141,18 +141,18 @@ function DesktopStatusPill({ collapsed }) {
         gap: "8px",
         margin: "4px 10px 6px",
         padding: "7px 10px",
-        borderRadius: "9px",
-        border: `1px solid ${info.hot ? "rgb(251 191 36 / 35%)" : "rgb(16 185 129 / 24%)"}`,
-        background: info.hot ? "rgb(251 191 36 / 8%)" : "rgb(16 185 129 / 7%)",
-        color: "#e2e8f0",
+        borderRadius: "8px 2px 8px 2px",
+        border: `1px solid ${info.hot ? "rgb(251 191 36 / 40%)" : "rgb(239 68 68 / 34%)"}`,
+        background: info.hot ? "rgb(251 191 36 / 10%)" : "linear-gradient(135deg, rgb(220 38 38 / 12%), rgb(17 17 20 / 90%))",
+        color: "#f1f5f9",
         textDecoration: "none",
         fontSize: "11px",
         lineHeight: 1.3,
       }}
     >
-      <span style={{ width: "7px", height: "7px", borderRadius: "999px", flexShrink: 0, background: info.hot ? "#fbbf24" : "#34d399" }} />
+      <span style={{ width: "7px", height: "7px", borderRadius: "999px", flexShrink: 0, background: info.hot ? "#fbbf24" : "#ef4444" }} />
       <span style={{ minWidth: 0, overflow: "hidden" }}>
-        <strong style={{ display: "block", fontSize: "11px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", color: info.hot ? "#fde68a" : "#a7f3d0" }}>{info.label}</strong>
+        <strong style={{ display: "block", fontSize: "11px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", color: info.hot ? "#fde68a" : "#fecaca" }}>{info.label}</strong>
         <small style={{ display: "block", fontSize: "10px", color: "#94a3b8", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{info.sub}</small>
       </span>
     </Link>
@@ -209,8 +209,8 @@ function DesktopStatusBar() {
         alignItems: "center",
         justifyContent: "space-between",
         gap: "12px",
-        background: "rgba(11, 13, 19, 0.94)",
-        borderTop: "1px solid rgb(255 255 255 / 8%)",
+        background: "rgba(10, 10, 12, 0.94)",
+        borderTop: "1px solid rgb(239 68 68 / 18%)",
         color: "#94a3b8",
         fontSize: "10.5px",
         fontVariantNumeric: "tabular-nums",
@@ -219,8 +219,8 @@ function DesktopStatusBar() {
       }}
     >
       <span style={{ display: "inline-flex", alignItems: "center", gap: "10px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: running > 0 ? "#fcd34d" : "#6ee7b7" }}>
-          <i style={{ width: "6px", height: "6px", borderRadius: "999px", background: running > 0 ? "#fbbf24" : "#34d399", display: "inline-block" }} />
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: running > 0 ? "#fcd34d" : "#fca5a5" }}>
+          <i style={{ width: "6px", height: "6px", borderRadius: "999px", background: running > 0 ? "#fbbf24" : "#ef4444", display: "inline-block" }} />
           Việc nền: {bgLabel}
         </span>
         <span>Bộ mã hóa: <strong style={{ color: "#cbd5e1", fontWeight: 600 }}>{encLabel}</strong></span>

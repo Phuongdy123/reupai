@@ -256,10 +256,10 @@ export function RecapStudioPage() {
 
   const pillBtn = (active) => ({
     padding: "6px 13px",
-    borderRadius: "8px",
-    border: `1px solid ${active ? "rgb(16 185 129 / 55%)" : "rgb(255 255 255 / 11%)"}`,
-    background: active ? "rgb(16 185 129 / 15%)" : "rgb(255 255 255 / 4%)",
-    color: active ? "#a7f3d0" : "#cbd5e1",
+    borderRadius: "7px 2px 7px 2px",
+    border: `1px solid ${active ? "rgb(239 68 68 / 60%)" : "rgb(255 255 255 / 11%)"}`,
+    background: active ? "rgb(220 38 38 / 18%)" : "rgb(255 255 255 / 4%)",
+    color: active ? "#fecaca" : "#cbd5e1",
     fontSize: "12px",
     fontWeight: active ? 700 : 500,
     cursor: "pointer",
@@ -269,10 +269,10 @@ export function RecapStudioPage() {
     <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
       {/* Mode Switcher */}
       <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-        <button type="button" style={pillBtn(activeTab === "recap")} onClick={() => setActiveTab("recap")}>
+        <button type="button" aria-pressed={activeTab === "recap"} style={pillBtn(activeTab === "recap")} onClick={() => setActiveTab("recap")}>
           Viết lại kịch bản từ Video Thành Phẩm (Anti-Reuse)
         </button>
-        <button type="button" style={pillBtn(activeTab === "calendar")} onClick={() => setActiveTab("calendar")}>
+        <button type="button" aria-pressed={activeTab === "calendar"} style={pillBtn(activeTab === "calendar")} onClick={() => setActiveTab("calendar")}>
           Kế hoạch nội dung 14 ngày
         </button>
       </div>
@@ -314,18 +314,18 @@ export function RecapStudioPage() {
                         alignItems: "center",
                         gap: "10px",
                         padding: "7px 10px",
-                        borderRadius: "9px",
-                        border: "1px solid rgb(16 185 129 / 40%)",
-                        background: "#0f1219",
+                        borderRadius: "9px 3px 9px 3px",
+                        border: "1px solid rgb(239 68 68 / 45%)",
+                        background: "#0d0d10",
                         color: "#f8fafc",
                         cursor: "pointer",
                         textAlign: "left",
                       }}
                     >
                       {activeThumb ? (
-                        <img src={activeThumb} alt="" referrerPolicy="no-referrer" style={{ width: "56px", height: "34px", objectFit: "cover", borderRadius: "5px", flexShrink: 0, background: "#000" }} />
+                        <img src={activeThumb} alt="" referrerPolicy="no-referrer" style={{ width: "56px", height: "34px", objectFit: "cover", borderRadius: "6px 2px 6px 2px", flexShrink: 0, background: "#000" }} />
                       ) : (
-                        <span style={{ width: "56px", height: "34px", borderRadius: "5px", background: "rgb(255 255 255 / 6%)", display: "grid", placeItems: "center", fontSize: "10px", color: "#94a3b8", flexShrink: 0 }}>VIDEO</span>
+                        <span style={{ width: "56px", height: "34px", borderRadius: "6px 2px 6px 2px", background: "rgb(255 255 255 / 6%)", display: "grid", placeItems: "center", fontSize: "10px", color: "#94a3b8", flexShrink: 0 }}>VIDEO</span>
                       )}
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <strong style={{ display: "block", fontSize: "12px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
@@ -339,12 +339,12 @@ export function RecapStudioPage() {
                     </button>
 
                     {pickerOpen && (
-                      <div style={{ marginTop: "6px", padding: "8px", borderRadius: "10px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0d14", display: "flex", flexDirection: "column", gap: "6px", maxHeight: "290px", overflowY: "auto" }}>
+                      <div style={{ marginTop: "6px", padding: "8px", borderRadius: "10px 3px 10px 3px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0b0d", display: "flex", flexDirection: "column", gap: "6px", maxHeight: "290px", overflowY: "auto" }}>
                         <input
                           value={pickerSearch}
                           onChange={(e) => setPickerSearch(e.target.value)}
                           placeholder="Lọc nhanh theo tên hoặc mã video…"
-                          style={{ minHeight: "30px", padding: "0 8px", borderRadius: "6px", border: "1px solid rgb(255 255 255 / 12%)", background: "#131620", color: "#f8fafc", fontSize: "11.5px" }}
+                          style={{ minHeight: "30px", padding: "0 8px", borderRadius: "7px 2px 7px 2px", border: "1px solid rgb(255 255 255 / 12%)", background: "#141418", color: "#f8fafc", fontSize: "11.5px" }}
                         />
                         {visibleVids.length === 0 ? (
                           <small className="muted" style={{ padding: "8px", textAlign: "center" }}>Không tìm thấy video phù hợp.</small>
@@ -363,24 +363,24 @@ export function RecapStudioPage() {
                                   alignItems: "center",
                                   gap: "9px",
                                   padding: "6px 7px",
-                                  borderRadius: "8px",
-                                  border: `1px solid ${isSel ? "rgb(16 185 129 / 55%)" : "rgb(255 255 255 / 7%)"}`,
-                                  background: isSel ? "rgb(16 185 129 / 12%)" : "rgb(255 255 255 / 2%)",
+                                  borderRadius: "8px 2px 8px 2px",
+                                  border: `1px solid ${isSel ? "rgb(239 68 68 / 60%)" : "rgb(255 255 255 / 7%)"}`,
+                                  background: isSel ? "rgb(220 38 38 / 14%)" : "rgb(255 255 255 / 2%)",
                                   color: "#f1f5f9",
                                   cursor: "pointer",
                                   textAlign: "left",
                                 }}
                               >
                                 {tUrl ? (
-                                  <img src={tUrl} alt="" loading="lazy" referrerPolicy="no-referrer" style={{ width: "68px", height: "40px", objectFit: "cover", borderRadius: "5px", flexShrink: 0, background: "#000" }} />
+                                  <img src={tUrl} alt="" loading="lazy" referrerPolicy="no-referrer" style={{ width: "68px", height: "40px", objectFit: "cover", borderRadius: "6px 2px 6px 2px", flexShrink: 0, background: "#000" }} />
                                 ) : (
-                                  <span style={{ width: "68px", height: "40px", borderRadius: "5px", background: "rgb(255 255 255 / 6%)", display: "grid", placeItems: "center", fontSize: "10px", color: "#64748b", flexShrink: 0 }}>NO IMG</span>
+                                  <span style={{ width: "68px", height: "40px", borderRadius: "6px 2px 6px 2px", background: "rgb(255 255 255 / 6%)", display: "grid", placeItems: "center", fontSize: "10px", color: "#64748b", flexShrink: 0 }}>NO IMG</span>
                                 )}
                                 <span style={{ flex: 1, minWidth: 0 }}>
                                   <strong style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", fontSize: "11.5px", lineHeight: 1.3 }}>
                                     {v.title}
                                   </strong>
-                                  <small style={{ color: v.is_output ? "#6ee7b7" : "#94a3b8", fontSize: "10px" }}>
+                                  <small style={{ color: v.is_output ? "#fca5a5" : "#94a3b8", fontSize: "10px" }}>
                                     {v.is_output ? "✓ Thành phẩm" : "• Đã tải"} · {v.video_id}
                                   </small>
                                 </span>
@@ -395,7 +395,7 @@ export function RecapStudioPage() {
               })()}
               {loadingScript && <small style={{ color: "#fde68a" }}>Đang nạp phụ đề gốc từ video thành phẩm…</small>}
               {loadedLinesCount > 0 && !loadingScript && (
-                <small style={{ color: "#6ee7b7" }}>✓ Đã tự nạp {loadedLinesCount} câu phụ đề thật từ video thành phẩm.</small>
+                <small style={{ color: "#fca5a5" }}>✓ Đã tự nạp {loadedLinesCount} câu phụ đề thật từ video thành phẩm.</small>
               )}
             </div>
 
@@ -405,20 +405,20 @@ export function RecapStudioPage() {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Tự điền khi chọn video thành phẩm…"
-                style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#f8fafc" }}
+                style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }}
               />
             </label>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
               <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
                 <span>Phong cách viết lại</span>
-                <select value={style} onChange={(e) => setStyle(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#f8fafc" }}>
+                <select value={style} onChange={(e) => setStyle(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }}>
                   {STYLE_OPTIONS.map(([k, lbl]) => <option key={k} value={k}>{lbl}</option>)}
                 </select>
               </label>
               <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
                 <span>Thời lượng kịch bản</span>
-                <select value={String(targetMinutes)} onChange={(e) => setTargetMinutes(Number(e.target.value))} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#f8fafc" }}>
+                <select value={String(targetMinutes)} onChange={(e) => setTargetMinutes(Number(e.target.value))} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }}>
                   <option value="1">1 phút (Shorts / TikTok)</option>
                   <option value="3">3 phút (Review nhanh)</option>
                   <option value="5">5 phút (Review chi tiết)</option>
@@ -434,7 +434,7 @@ export function RecapStudioPage() {
                 value={sourceText}
                 onChange={(e) => setSourceText(e.target.value)}
                 placeholder="Chọn video thành phẩm ở trên để tự nạp phụ đề thật, hoặc dán SRT gốc vào đây…"
-                style={{ padding: "8px 10px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#f8fafc", fontSize: "12px", resize: "vertical" }}
+                style={{ padding: "8px 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px", resize: "vertical" }}
               />
             </label>
 
@@ -457,7 +457,7 @@ export function RecapStudioPage() {
             ) : (
               <>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-                  <strong style={{ fontSize: "14px", color: "#6ee7b7" }}>
+                  <strong style={{ fontSize: "14px", color: "#fca5a5" }}>
                     {recap.used_ai ? `Đã viết lại bằng Gemini (${recap.model})` : "Kịch bản khung sẵn (kết nối Gemini để viết sâu hơn)"}
                   </strong>
                   <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
@@ -478,14 +478,14 @@ export function RecapStudioPage() {
                 </div>
 
                 {/* 1-Click Re-process Selected Video with Rewritten Script */}
-                <div style={{ padding: "11px 13px", borderRadius: "10px", border: "1px solid rgb(16 185 129 / 35%)", background: "linear-gradient(145deg, rgb(16 185 129 / 10%), rgba(17,20,28,0.85))", display: "flex", flexDirection: "column", gap: "8px" }}>
-                  <strong style={{ fontSize: "12.5px", color: "#6ee7b7" }}>Áp dụng kịch bản mới này để xử lý lại chính video đã chọn</strong>
+                <div style={{ padding: "11px 13px", borderRadius: "10px 3px 10px 3px", border: "1px solid rgb(239 68 68 / 42%)", background: "linear-gradient(145deg, rgb(220 38 38 / 12%), rgba(17,17,20,0.9))", display: "flex", flexDirection: "column", gap: "8px" }}>
+                  <strong style={{ fontSize: "12.5px", color: "#fca5a5" }}>Áp dụng kịch bản mới này để xử lý lại chính video đã chọn</strong>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "8px", fontSize: "11.5px" }}>
-                    <select value={applyMode} onChange={(e) => setApplyMode(e.target.value)} style={{ minHeight: "34px", padding: "0 8px", borderRadius: "7px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0d13", color: "#f8fafc" }}>
+                    <select value={applyMode} onChange={(e) => setApplyMode(e.target.value)} style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0b0d", color: "#f8fafc" }}>
                       <option value="voice">Lồng tiếng + Vietsub mới</option>
                       <option value="subtitle">Chỉ gắn Vietsub mới</option>
                     </select>
-                    <select value={applyVoice} onChange={(e) => setApplyVoice(e.target.value)} style={{ minHeight: "34px", padding: "0 8px", borderRadius: "7px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0d13", color: "#f8fafc" }}>
+                    <select value={applyVoice} onChange={(e) => setApplyVoice(e.target.value)} style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0b0d", color: "#f8fafc" }}>
                       <option value="Trúc Ly">Giọng Trúc Ly</option>
                       <option value="Hoài My">Giọng Hoài My</option>
                       <option value="Nam Minh">Giọng Nam Minh</option>
@@ -507,10 +507,10 @@ export function RecapStudioPage() {
                     <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
                       {applyJob.status === "processing" && (
                         <div style={{ height: "6px", borderRadius: "999px", background: "rgb(255 255 255 / 10%)", overflow: "hidden" }}>
-                          <div style={{ height: "100%", width: `${Math.max(4, applyJob.progress || 0)}%`, background: "linear-gradient(90deg, #10b981, #34d399)", transition: "width 250ms ease" }} />
+                          <div style={{ height: "100%", width: `${Math.max(4, applyJob.progress || 0)}%`, background: "linear-gradient(90deg, #dc2626, #ef4444)", transition: "width 250ms ease" }} />
                         </div>
                       )}
-                      <small style={{ color: applyJob.status === "error" ? "#fda4af" : "#a7f3d0", fontSize: "11.5px" }}>
+                      <small style={{ color: applyJob.status === "error" ? "#fda4af" : "#fecaca", fontSize: "11.5px" }}>
                         {applyJob.message}
                       </small>
                     </div>
@@ -518,7 +518,7 @@ export function RecapStudioPage() {
                 </div>
 
                 {recap.hook_3s && (
-                  <div style={{ padding: "10px 12px", borderRadius: "9px", border: "1px solid rgb(245 158 11 / 35%)", background: "rgb(245 158 11 / 10%)", fontSize: "12.5px" }}>
+                  <div style={{ padding: "10px 12px", borderRadius: "9px 3px 9px 3px", border: "1px solid rgb(245 158 11 / 35%)", background: "rgb(245 158 11 / 10%)", fontSize: "12.5px" }}>
                     <strong style={{ color: "#fde68a", display: "block", fontSize: "11px", marginBottom: "2px" }}>HOOK 3 GIÂY ĐẦU</strong>
                     {recap.hook_3s}
                   </div>
@@ -529,7 +529,7 @@ export function RecapStudioPage() {
                     <strong style={{ fontSize: "12px", display: "block", marginBottom: "6px" }}>3 Tiêu đề CTR cao</strong>
                     <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
                       {recap.titles.map((t, i) => (
-                        <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: "8px", padding: "6px 9px", borderRadius: "7px", background: "rgb(255 255 255 / 3%)", fontSize: "12px" }}>
+                        <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: "8px", padding: "6px 9px", borderRadius: "7px 2px 7px 2px", background: "rgb(255 255 255 / 3%)", fontSize: "12px" }}>
                           <span>{i + 1}. {t}</span>
                           <button type="button" className="btn" style={{ padding: "2px 7px", fontSize: "10.5px" }} onClick={() => copyText(`t${i}`, t)}>
                             {copied === `t${i}` ? "✓" : "Copy"}
@@ -544,8 +544,8 @@ export function RecapStudioPage() {
                   <strong style={{ fontSize: "12px", display: "block", marginBottom: "6px" }}>Kịch bản viết lại ({recap.scenes?.length || 0} phân đoạn)</strong>
                   <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                     {(recap.scenes || []).map((sc, i) => (
-                      <div key={i} style={{ padding: "9px 11px", borderRadius: "9px", border: "1px solid rgb(255 255 255 / 8%)", background: "rgb(255 255 255 / 2%)", fontSize: "12px" }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "4px", fontSize: "11px", color: "#6ee7b7" }}>
+                      <div key={i} style={{ padding: "9px 11px", borderRadius: "9px 3px 9px 3px", border: "1px solid rgb(255 255 255 / 8%)", background: "rgb(255 255 255 / 2%)", fontSize: "12px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "4px", fontSize: "11px", color: "#fca5a5" }}>
                           <strong>Cảnh #{sc.index || i + 1} · {sc.time_range}</strong>
                           <span className="muted">{sc.visual_cue}</span>
                         </div>
@@ -556,10 +556,10 @@ export function RecapStudioPage() {
                 </div>
 
                 {recap.seo_description && (
-                  <div style={{ padding: "9px 11px", borderRadius: "8px", background: "rgb(255 255 255 / 3%)", fontSize: "11.5px" }}>
+                  <div style={{ padding: "9px 11px", borderRadius: "8px 2px 8px 2px", background: "rgb(255 255 255 / 3%)", fontSize: "11.5px" }}>
                     <strong style={{ display: "block", marginBottom: "4px" }}>Mô tả SEO &amp; Hashtag</strong>
                     <p className="muted" style={{ margin: "0 0 6px" }}>{recap.seo_description}</p>
-                    <div style={{ color: "#7dd3fc" }}>{(recap.hashtags || []).join(" ")}</div>
+                    <div style={{ color: "#fca5a5" }}>{(recap.hashtags || []).join(" ")}</div>
                   </div>
                 )}
               </>
@@ -576,11 +576,11 @@ export function RecapStudioPage() {
               <p className="muted" style={{ margin: "2px 0 0", fontSize: "12px" }}>Lên lịch ý tưởng đều đặn mỗi ngày · bấm 1 chạm để tìm nguồn sạch hoặc viết lại kịch bản.</p>
             </div>
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
-              <select value={calNiche} onChange={(e) => setCalNiche(e.target.value)} style={{ minHeight: "34px", padding: "0 10px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#f8fafc", fontSize: "12px" }}>
+              <select value={calNiche} onChange={(e) => setCalNiche(e.target.value)} style={{ minHeight: "34px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}>
                 <option value="review">Ngách Review Phim / Anime</option>
                 <option value="knowledge">Ngách Kiến thức / Tài liệu</option>
               </select>
-              <select value={String(calDaysCount)} onChange={(e) => setCalDaysCount(Number(e.target.value))} style={{ minHeight: "34px", padding: "0 10px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#f8fafc", fontSize: "12px" }}>
+              <select value={String(calDaysCount)} onChange={(e) => setCalDaysCount(Number(e.target.value))} style={{ minHeight: "34px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}>
                 <option value="7">7 ngày</option>
                 <option value="14">14 ngày</option>
               </select>
@@ -595,9 +595,9 @@ export function RecapStudioPage() {
           ) : (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "10px" }}>
               {calendar.map((day, idx) => (
-                <div key={day.id} style={{ padding: "10px 12px", borderRadius: "10px", border: `1px solid ${day.done ? "rgb(16 185 129 / 45%)" : "rgb(255 255 255 / 9%)"}`, background: day.done ? "rgb(16 185 129 / 8%)" : "#13161f", display: "flex", flexDirection: "column", gap: "8px" }}>
+                <div key={day.id} style={{ padding: "10px 12px", borderRadius: "10px 3px 10px 3px", border: `1px solid ${day.done ? "rgb(239 68 68 / 50%)" : "rgb(255 255 255 / 9%)"}`, background: day.done ? "rgb(220 38 38 / 11%)" : "#111114", display: "flex", flexDirection: "column", gap: "8px" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11.5px" }}>
-                    <strong style={{ color: "#6ee7b7" }}>{day.dateLabel}</strong>
+                    <strong style={{ color: "#fca5a5" }}>{day.dateLabel}</strong>
                     <label style={{ display: "inline-flex", alignItems: "center", gap: "4px", cursor: "pointer", fontSize: "11px" }}>
                       <input
                         type="checkbox"
@@ -606,6 +606,7 @@ export function RecapStudioPage() {
                           const next = calendar.map((c, i) => (i === idx ? { ...c, done: e.target.checked } : c));
                           saveCalendar(next);
                         }}
+                        style={{ accentColor: "#ef4444" }}
                       />
                       <span>Xong</span>
                     </label>
@@ -617,7 +618,7 @@ export function RecapStudioPage() {
                       const next = calendar.map((c, i) => (i === idx ? { ...c, topic: e.target.value } : c));
                       saveCalendar(next);
                     }}
-                    style={{ width: "100%", padding: "6px 7px", borderRadius: "6px", border: "1px solid rgb(255 255 255 / 10%)", background: "#0b0d13", color: "#f1f5f9", fontSize: "11.5px", resize: "none" }}
+                    style={{ width: "100%", padding: "6px 7px", borderRadius: "7px 2px 7px 2px", border: "1px solid rgb(255 255 255 / 10%)", background: "#0b0b0d", color: "#f1f5f9", fontSize: "11.5px", resize: "none" }}
                   />
                   <div style={{ display: "flex", gap: "5px", marginTop: "auto" }}>
                     <button

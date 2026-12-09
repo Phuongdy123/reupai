@@ -130,12 +130,12 @@
   --ds-space-12: 48px;
   --ds-space-16: 64px;
 
-  /* ---------- Radius ---------- */
-  --ds-radius-xs: 4px;
-  --ds-radius-sm: 6px;
-  --ds-radius-md: 8px;
-  --ds-radius-lg: 12px;
-  --ds-radius-xl: 16px;
+  /* ---------- Radius (Unified Image-2 chamfered corners) ---------- */
+  --ds-radius-xs: 5px 2px 5px 2px;
+  --ds-radius-sm: 7px 2px 7px 2px;
+  --ds-radius-md: 8px 2px 8px 2px;
+  --ds-radius-lg: 11px 3px 11px 3px;
+  --ds-radius-xl: 14px 4px 14px 4px;
   --ds-radius-full: 999px;
 
   /* ---------- Elevation ---------- */

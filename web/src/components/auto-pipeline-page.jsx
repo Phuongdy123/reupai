@@ -232,10 +232,10 @@ export function AutoPipelinePage() {
 
   const pillBtn = (active) => ({
     padding: "6px 14px",
-    borderRadius: "8px",
-    border: `1px solid ${active ? "rgb(16 185 129 / 60%)" : "rgb(255 255 255 / 12%)"}`,
-    background: active ? "rgb(16 185 129 / 16%)" : "rgb(255 255 255 / 4%)",
-    color: active ? "#a7f3d0" : "#cbd5e1",
+    borderRadius: "7px 2px 7px 2px",
+    border: `1px solid ${active ? "rgb(239 68 68 / 62%)" : "rgb(255 255 255 / 12%)"}`,
+    background: active ? "rgb(220 38 38 / 18%)" : "rgb(255 255 255 / 4%)",
+    color: active ? "#fecaca" : "#cbd5e1",
     fontSize: "12px",
     fontWeight: active ? 700 : 500,
     cursor: "pointer",
@@ -248,13 +248,13 @@ export function AutoPipelinePage() {
         className="panel"
         style={{
           padding: "18px 20px",
-          border: "1px solid rgb(16 185 129 / 38%)",
-          background: "linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(14, 165, 233, 0.08) 45%, #11141c 100%)",
+          border: "1px solid rgb(239 68 68 / 42%)",
+          background: "linear-gradient(135deg, rgba(220, 38, 38, 0.16), rgba(239, 68, 68, 0.05) 45%, #111114 100%)",
         }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", flexWrap: "wrap" }}>
           <div>
-            <span style={{ display: "inline-block", padding: "2px 9px", borderRadius: "999px", background: "rgba(16,185,129,0.22)", border: "1px solid rgba(16,185,129,0.5)", color: "#6ee7b7", fontSize: "10.5px", fontWeight: 800, letterSpacing: "0.05em", marginBottom: "6px" }}>
+            <span style={{ display: "inline-block", padding: "2px 9px", borderRadius: "6px 2px 6px 2px", background: "rgba(220,38,38,0.22)", border: "1px solid rgba(239,68,68,0.5)", color: "#fca5a5", fontSize: "10.5px", fontWeight: 800, letterSpacing: "0.05em", marginBottom: "6px" }}>
               ★ AUTO-PIPELINE 1 CHẠM · NGUỒN ĐÃ LƯU &amp; SERIES
             </span>
             <h2 style={{ margin: 0, fontSize: "18px" }}>Tự động hóa trọn gói “1 Chạm” cho Nguồn &amp; Series</h2>
@@ -263,10 +263,10 @@ export function AutoPipelinePage() {
             </p>
           </div>
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            <button type="button" style={pillBtn(tab === "pipeline")} onClick={() => setTab("pipeline")}>
+            <button type="button" aria-pressed={tab === "pipeline"} style={pillBtn(tab === "pipeline")} onClick={() => setTab("pipeline")}>
               ⚡ Auto-Pipeline 1 Chạm
             </button>
-            <button type="button" style={pillBtn(tab === "voice")} onClick={() => setTab("voice")}>
+            <button type="button" aria-pressed={tab === "voice"} style={pillBtn(tab === "voice")} onClick={() => setTab("voice")}>
               🎙 Nhân bản giọng nói 10s ({customVoices.length})
             </button>
           </div>
@@ -283,12 +283,12 @@ export function AutoPipelinePage() {
                 key={lbl}
                 style={{
                   padding: "7px 10px",
-                  borderRadius: "8px",
-                  border: `1px solid ${isDone ? "rgb(16 185 129 / 55%)" : isRun ? "rgb(251 191 36 / 55%)" : "rgb(255 255 255 / 10%)"}`,
-                  background: isDone ? "rgb(16 185 129 / 15%)" : isRun ? "rgb(251 191 36 / 12%)" : "rgba(11,13,19,0.55)",
+                  borderRadius: "8px 2px 8px 2px",
+                  border: `1px solid ${isDone ? "rgb(239 68 68 / 58%)" : isRun ? "rgb(251 191 36 / 55%)" : "rgb(255 255 255 / 10%)"}`,
+                  background: isDone ? "rgb(220 38 38 / 16%)" : isRun ? "rgb(251 191 36 / 12%)" : "rgba(11,11,14,0.62)",
                   fontSize: "11.5px",
                   fontWeight: 700,
-                  color: isDone ? "#6ee7b7" : isRun ? "#fde68a" : "#cbd5e1",
+                  color: isDone ? "#fecaca" : isRun ? "#fde68a" : "#cbd5e1",
                 }}
               >
                 {isDone ? "✓ " : isRun ? "● " : ""}{lbl}
@@ -299,7 +299,7 @@ export function AutoPipelinePage() {
       </section>
 
       {error && <p role="alert" style={{ color: "#fda4af", margin: 0, fontSize: "12.5px" }}>{error}</p>}
-      {notice && <p role="status" style={{ color: "#6ee7b7", margin: 0, fontSize: "12.5px" }}>{notice}</p>}
+      {notice && <p role="status" style={{ color: "#fca5a5", margin: 0, fontSize: "12.5px" }}>{notice}</p>}
 
       {tab === "pipeline" && (
         <div style={{ display: "grid", gridTemplateColumns: "minmax(300px, 0.95fr) minmax(0, 1.35fr)", gap: "14px", alignItems: "start" }}>
@@ -311,10 +311,10 @@ export function AutoPipelinePage() {
             </div>
 
             <div style={{ display: "flex", gap: "6px" }}>
-              <button type="button" style={{ ...pillBtn(targetKind === "source"), flex: 1 }} onClick={() => setTargetKind("source")}>
+              <button type="button" aria-pressed={targetKind === "source"} style={{ ...pillBtn(targetKind === "source"), flex: 1 }} onClick={() => setTargetKind("source")}>
                 Nguồn đã lưu ({savedSources.length})
               </button>
-              <button type="button" style={{ ...pillBtn(targetKind === "series"), flex: 1 }} onClick={() => setTargetKind("series")}>
+              <button type="button" aria-pressed={targetKind === "series"} style={{ ...pillBtn(targetKind === "series"), flex: 1 }} onClick={() => setTargetKind("series")}>
                 Bộ Series ({savedSeries.length})
               </button>
             </div>
@@ -325,7 +325,7 @@ export function AutoPipelinePage() {
                 <select
                   value={selectedSourceId}
                   onChange={(e) => setSelectedSourceId(e.target.value)}
-                  style={{ minHeight: "38px", padding: "0 10px", borderRadius: "8px", border: "1px solid rgb(16 185 129 / 35%)", background: "#0f1219", color: "#f8fafc" }}
+                  style={{ minHeight: "38px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(239 68 68 / 42%)", background: "#0d0d10", color: "#f8fafc" }}
                 >
                   {savedSources.length === 0 && <option value="">Chưa có nguồn đã lưu (hãy lưu 1 kênh ở trang Nguồn video)</option>}
                   {savedSources.map((s) => (
@@ -341,7 +341,7 @@ export function AutoPipelinePage() {
                 <select
                   value={selectedSeriesName}
                   onChange={(e) => setSelectedSeriesName(e.target.value)}
-                  style={{ minHeight: "38px", padding: "0 10px", borderRadius: "8px", border: "1px solid rgb(16 185 129 / 35%)", background: "#0f1219", color: "#f8fafc" }}
+                  style={{ minHeight: "38px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(239 68 68 / 42%)", background: "#0d0d10", color: "#f8fafc" }}
                 >
                   {savedSeries.length === 0 && <option value="">Chưa có Series nào (hãy tạo ở mục Series)</option>}
                   {savedSeries.map((sr) => (
@@ -356,7 +356,7 @@ export function AutoPipelinePage() {
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
               <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
                 <span>Số video chạy mỗi lượt</span>
-                <select value={String(maxVideos)} onChange={(e) => setMaxVideos(Number(e.target.value))} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#f8fafc" }}>
+                <select value={String(maxVideos)} onChange={(e) => setMaxVideos(Number(e.target.value))} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }}>
                   <option value="1">1 video mới nhất</option>
                   <option value="3">3 video nối tiếp</option>
                   <option value="5">5 video nối tiếp</option>
@@ -365,7 +365,7 @@ export function AutoPipelinePage() {
               </label>
               <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
                 <span>Chế độ xử lý AI</span>
-                <select value={mode} onChange={(e) => setMode(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#f8fafc" }}>
+                <select value={mode} onChange={(e) => setMode(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }}>
                   <option value="voice">Vietsub + Lồng tiếng AI</option>
                   <option value="subtitle">Chỉ Vietsub (Giữ tiếng gốc)</option>
                 </select>
@@ -375,7 +375,7 @@ export function AutoPipelinePage() {
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
               <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
                 <span>Xóa chữ / Logo gốc</span>
-                <select value={blurMode} onChange={(e) => setBlurMode(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#f8fafc" }}>
+                <select value={blurMode} onChange={(e) => setBlurMode(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }}>
                   <option value="inpaint">Xóa sạch AI (LaMa HD)</option>
                   <option value="delogo">Xóa nội suy (Delogo)</option>
                   <option value="blur">Làm mờ (Boxblur)</option>
@@ -383,7 +383,7 @@ export function AutoPipelinePage() {
               </label>
               <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
                 <span>Khung hình xuất</span>
-                <select value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#f8fafc" }}>
+                <select value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }}>
                   <option value="">Giữ tỷ lệ gốc</option>
                   <option value="shorts">Dọc 9:16 (Shorts / TikTok)</option>
                   <option value="youtube">Ngang 16:9 (YouTube)</option>
@@ -394,7 +394,7 @@ export function AutoPipelinePage() {
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
               <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
                 <span>Giọng đọc AI / Thương hiệu</span>
-                <select value={voice} onChange={(e) => setVoice(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#f8fafc" }}>
+                <select value={voice} onChange={(e) => setVoice(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }}>
                   <option value="Trúc Ly">Trúc Ly (Nữ truyền cảm)</option>
                   <option value="Hoài My">Hoài My (Nữ chuẩn)</option>
                   <option value="Nam Minh">Nam Minh (Nam review)</option>
@@ -405,12 +405,12 @@ export function AutoPipelinePage() {
               </label>
               <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
                 <span>Boost GPU: <strong>{boostLevel}%</strong></span>
-                <input type="range" min="0" max="100" step="5" value={boostLevel} onChange={(e) => setBoostLevel(Number(e.target.value))} style={{ marginTop: "8px" }} />
+                <input type="range" min="0" max="100" step="5" value={boostLevel} onChange={(e) => setBoostLevel(Number(e.target.value))} style={{ marginTop: "8px", accentColor: "#ef4444" }} />
               </label>
             </div>
 
             <label style={{ display: "inline-flex", alignItems: "center", gap: "7px", fontSize: "12px", cursor: "pointer" }}>
-              <input type="checkbox" checked={onlyUnprocessed} onChange={(e) => setOnlyUnprocessed(e.target.checked)} />
+              <input type="checkbox" checked={onlyUnprocessed} onChange={(e) => setOnlyUnprocessed(e.target.checked)} style={{ accentColor: "#ef4444" }} />
               <span>Tự bỏ qua các video đã xuất thành phẩm trước đó</span>
             </label>
 
@@ -418,7 +418,7 @@ export function AutoPipelinePage() {
               <span>Nền tảng đăng &amp; Hẹn giờ</span>
               <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
                 {[["youtube", "YouTube"], ["tiktok", "TikTok"], ["facebook", "Facebook Reels"]].map(([k, lbl]) => (
-                  <button key={k} type="button" style={pillBtn(platforms.includes(k))} onClick={() => togglePlatform(k)}>
+                  <button key={k} type="button" aria-pressed={platforms.includes(k)} style={pillBtn(platforms.includes(k))} onClick={() => togglePlatform(k)}>
                     {platforms.includes(k) ? "✓ " : ""}{lbl}
                   </button>
                 ))}
@@ -426,7 +426,7 @@ export function AutoPipelinePage() {
                   type="time"
                   value={scheduleTime}
                   onChange={(e) => setScheduleTime(e.target.value)}
-                  style={{ minHeight: "30px", padding: "0 8px", borderRadius: "7px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#f8fafc", fontSize: "12px" }}
+                  style={{ minHeight: "30px", padding: "0 8px", borderRadius: "7px 2px 7px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
                 />
               </div>
             </div>
@@ -439,9 +439,6 @@ export function AutoPipelinePage() {
                 minHeight: "42px",
                 fontSize: "13.5px",
                 fontWeight: 800,
-                background: "linear-gradient(90deg, #10b981, #059669)",
-                borderColor: "#34d399",
-                color: "#022c22",
               }}
             >
               {activeRun?.status === "running"
@@ -462,20 +459,20 @@ export function AutoPipelinePage() {
             ) : (
               <>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                  <strong style={{ fontSize: "14px", color: activeRun.status === "completed" ? "#6ee7b7" : "#fde68a" }}>
+                  <strong style={{ fontSize: "14px", color: activeRun.status === "completed" ? "#fca5a5" : "#fde68a" }}>
                     {activeRun.status === "completed" ? "✓ Hoàn tất Tự động hóa 1 Chạm!" : activeRun.message}
                   </strong>
                   <span className="setting-status">{activeRun.progress || 0}%</span>
                 </div>
 
                 <div style={{ height: "7px", borderRadius: "999px", background: "rgb(255 255 255 / 10%)", overflow: "hidden" }}>
-                  <div style={{ height: "100%", width: `${Math.max(4, activeRun.progress || 0)}%`, background: "linear-gradient(90deg, #10b981, #38bdf8)", transition: "width 250ms ease" }} />
+                  <div style={{ height: "100%", width: `${Math.max(4, activeRun.progress || 0)}%`, background: "linear-gradient(90deg, #dc2626, #ef4444)", transition: "width 250ms ease" }} />
                 </div>
 
                 <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
                   {(activeRun.stages || []).map((st) => (
-                    <div key={st.key} style={{ display: "flex", justifyContent: "space-between", gap: "10px", padding: "7px 10px", borderRadius: "8px", background: "rgb(255 255 255 / 3%)", fontSize: "12px" }}>
-                      <strong style={{ color: st.status === "done" ? "#6ee7b7" : st.status === "running" ? "#fde68a" : "#94a3b8" }}>
+                    <div key={st.key} style={{ display: "flex", justifyContent: "space-between", gap: "10px", padding: "7px 10px", borderRadius: "8px 2px 8px 2px", background: "rgb(255 255 255 / 3%)", fontSize: "12px" }}>
+                      <strong style={{ color: st.status === "done" ? "#fca5a5" : st.status === "running" ? "#fde68a" : "#94a3b8" }}>
                         {st.status === "done" ? "✓" : st.status === "running" ? "●" : "○"} {st.label}
                       </strong>
                       <span className="muted" style={{ textAlign: "right", fontSize: "11.5px" }}>{st.detail || "Chờ…"}</span>
@@ -489,25 +486,25 @@ export function AutoPipelinePage() {
                       {videoUrl && (
                         <div>
                           <small className="muted" style={{ display: "block", marginBottom: "4px" }}>Video thành phẩm ({activeRun.video?.filename})</small>
-                          <video src={videoUrl} controls style={{ width: "100%", maxHeight: "260px", borderRadius: "8px", background: "#000" }} />
+                          <video src={videoUrl} controls style={{ width: "100%", maxHeight: "260px", borderRadius: "9px 3px 9px 3px", background: "#000" }} />
                         </div>
                       )}
                       {thumbUrl && (
                         <div>
                           <small className="muted" style={{ display: "block", marginBottom: "4px" }}>Thumbnail 1280×720 (từ khung hình video thật)</small>
-                          <img src={thumbUrl} alt="Thumbnail từ video thật" style={{ width: "100%", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 12%)" }} />
+                          <img src={thumbUrl} alt="Thumbnail từ video thật" style={{ width: "100%", borderRadius: "9px 3px 9px 3px", border: "1px solid rgb(255 255 255 / 12%)" }} />
                         </div>
                       )}
                     </div>
 
                     {activeRun.seo && (
-                      <div style={{ padding: "10px 12px", borderRadius: "9px", background: "rgb(255 255 255 / 3%)", fontSize: "12px" }}>
-                        <strong style={{ display: "block", marginBottom: "5px", color: "#6ee7b7" }}>Gói SEO sẵn sàng đăng ({(activeRun.platforms || []).join(" · ").toUpperCase()})</strong>
+                      <div style={{ padding: "10px 12px", borderRadius: "9px 3px 9px 3px", background: "rgb(255 255 255 / 3%)", fontSize: "12px" }}>
+                        <strong style={{ display: "block", marginBottom: "5px", color: "#fca5a5" }}>Gói SEO sẵn sàng đăng ({(activeRun.platforms || []).join(" · ").toUpperCase()})</strong>
                         {(activeRun.seo.titles || []).map((t, i) => (
                           <div key={i} style={{ marginBottom: "3px" }}>{i + 1}. {t}</div>
                         ))}
                         <p className="muted" style={{ margin: "6px 0 4px", fontSize: "11.5px" }}>{activeRun.seo.description}</p>
-                        <div style={{ color: "#7dd3fc", fontSize: "11.5px" }}>{(activeRun.seo.hashtags || []).join(" ")}</div>
+                        <div style={{ color: "#fca5a5", fontSize: "11.5px" }}>{(activeRun.seo.hashtags || []).join(" ")}</div>
                       </div>
                     )}
 
@@ -535,7 +532,7 @@ export function AutoPipelinePage() {
             </div>
             <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
               <span>Tên giọng thương hiệu</span>
-              <input value={cloneName} onChange={(e) => setCloneName(e.target.value)} placeholder="VD: Giọng Review Kênh Chính" style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#f8fafc" }} />
+              <input value={cloneName} onChange={(e) => setCloneName(e.target.value)} placeholder="VD: Giọng Review Kênh Chính" style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }} />
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
               <span>File âm thanh mẫu (WAV / MP3 / M4A · 8–15 giây)</span>
@@ -543,7 +540,7 @@ export function AutoPipelinePage() {
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
               <span>Nội dung câu nói trong file mẫu (tùy chọn)</span>
-              <input value={cloneRefText} onChange={(e) => setCloneRefText(e.target.value)} placeholder="VD: Chào mừng các bạn đã quay trở lại với kênh…" style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0f1219", color: "#f8fafc" }} />
+              <input value={cloneRefText} onChange={(e) => setCloneRefText(e.target.value)} placeholder="VD: Chào mừng các bạn đã quay trở lại với kênh…" style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }} />
             </label>
             <button type="submit" className="btn primary" disabled={!connected || cloneBusy} style={{ minHeight: "38px" }}>
               {cloneBusy ? "Đang chuẩn hóa mẫu giọng…" : "Lưu & Nhân bản giọng nói"}
@@ -556,9 +553,9 @@ export function AutoPipelinePage() {
               <p className="muted" style={{ fontSize: "12px" }}>Chưa có giọng nhân bản nào. Hãy nạp 1 mẫu giọng 10 giây ở bên trái để dùng ngay trong Auto-Pipeline.</p>
             ) : (
               customVoices.map((v) => (
-                <div key={v.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", padding: "9px 11px", borderRadius: "9px", border: "1px solid rgb(255 255 255 / 9%)", background: "rgb(255 255 255 / 3%)" }}>
+                <div key={v.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", padding: "9px 11px", borderRadius: "9px 3px 9px 3px", border: "1px solid rgb(255 255 255 / 9%)", background: "rgb(255 255 255 / 3%)" }}>
                   <div>
-                    <strong style={{ fontSize: "13px", color: "#6ee7b7" }}>🎙 {v.name}</strong>
+                    <strong style={{ fontSize: "13px", color: "#fca5a5" }}>🎙 {v.name}</strong>
                     <small className="muted" style={{ display: "block", fontSize: "11px" }}>Mẫu {v.duration_sec}s · 24kHz WAV cục bộ</small>
                   </div>
                   <button type="button" className="btn" style={{ padding: "3px 9px", fontSize: "11px" }} onClick={() => removeCustomVoice(v.id)}>Xóa</button>
@@ -579,9 +576,9 @@ export function AutoPipelinePage() {
                 key={r.run_id}
                 type="button"
                 onClick={() => { setActiveRun(r); resolveMedia(r); }}
-                style={{ textAlign: "left", padding: "9px 11px", borderRadius: "9px", border: "1px solid rgb(255 255 255 / 9%)", background: "rgb(255 255 255 / 3%)", color: "#e2e8f0", cursor: "pointer", fontSize: "11.5px" }}
+                style={{ textAlign: "left", padding: "9px 11px", borderRadius: "9px 3px 9px 3px", border: "1px solid rgb(255 255 255 / 9%)", background: "rgb(255 255 255 / 3%)", color: "#e2e8f0", cursor: "pointer", fontSize: "11.5px" }}
               >
-                <strong style={{ display: "block", color: r.status === "completed" ? "#6ee7b7" : "#fde68a" }}>{r.topic}</strong>
+                <strong style={{ display: "block", color: r.status === "completed" ? "#fca5a5" : "#fde68a" }}>{r.topic}</strong>
                 <small className="muted">{r.status === "completed" ? "Hoàn tất" : r.status} · {(r.platforms || []).join(", ").toUpperCase()}</small>
               </button>
             ))}
