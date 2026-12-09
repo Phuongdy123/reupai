@@ -236,6 +236,15 @@ class AdvancedAndPresetsTests(unittest.TestCase):
         self.assertNotIn("萧炎", sources)  # already in existing_glossary
         self.assertEqual(entries[0]["target"], "Lâm Phàm")
 
+    def test_discover_sort_tags_map_to_bilibili_orders(self):
+        from services.youtube_discovery import _resolve_bilibili_order
+
+        self.assertEqual(_resolve_bilibili_order("newest"), "pubdate")
+        self.assertEqual(_resolve_bilibili_order("likes"), "stow")
+        self.assertEqual(_resolve_bilibili_order("hot"), "totalrank")
+        self.assertEqual(_resolve_bilibili_order("views"), "click")
+        self.assertEqual(_resolve_bilibili_order("comments"), "dm")
+
 
 if __name__ == "__main__":
     unittest.main()

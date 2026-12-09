@@ -204,6 +204,8 @@ def search_youtube_videos(
                 "channel": str(entry.get("channel") or entry.get("uploader") or ""),
                 "channel_url": str(entry.get("channel_url") or entry.get("uploader_url") or ""),
                 "view_count": int(entry.get("view_count") or 0),
+                "like_count": int(entry.get("like_count") or 0),
+                "comment_count": int(entry.get("comment_count") or 0),
                 "duration": dur,
                 "thumbnail": thumb,
                 "upload_date": str(entry.get("upload_date") or ""),
@@ -214,10 +216,15 @@ def search_youtube_videos(
             }
         )
 
-    if sort == "views":
+    sort_key = str(sort or "hot").strip().lower()
+    if sort_key in {"views", "hot"}:
         videos.sort(key=lambda x: int(x.get("view_count") or 0), reverse=True)
-    elif sort == "date":
+    elif sort_key in {"newest", "date"}:
         videos.sort(key=lambda x: str(x.get("upload_date") or ""), reverse=True)
+    elif sort_key in {"likes", "most_liked"}:
+        videos.sort(key=lambda x: (int(x.get("like_count") or 0), int(x.get("view_count") or 0)), reverse=True)
+    elif sort_key in {"comments", "engagement"}:
+        videos.sort(key=lambda x: (int(x.get("comment_count") or 0), int(x.get("view_count") or 0)), reverse=True)
 
     median_views, scored = compute_outlier_scores(videos)
     hot_phrases = extract_hot_title_phrases([v["title"] for v in scored])
@@ -555,12 +562,27 @@ def _clean_html_tags(text: str) -> str:
     return re.sub(r"<[^>]+>", "", str(text or "")).strip()
 
 
+def _resolve_bilibili_order(sort: str) -> str:
+    key = str(sort or "hot").strip().lower()
+    if key in {"newest", "date", "pubdate"}:
+        return "pubdate"
+    if key in {"likes", "most_liked", "stow"}:
+        return "stow"
+    if key in {"comments", "engagement", "dm"}:
+        return "dm"
+    if key in {"hot", "trending", "relevance", "totalrank"}:
+        return "totalrank"
+    return "click"
+
+
 def _search_bilibili_api(keyword: str, *, order: str = "click", limit: int = 20, platform_tag: str = "bilibili", platform_label: str = "Bilibili") -> list[dict[str, Any]]:
     """Query Bilibili's public search API (fast, free, real view counts & BV links)."""
+    from datetime import datetime, timezone
+
     params = urllib.parse.urlencode(
         {
             "search_type": "video",
-            "order": order if order in {"click", "totalrank", "pubdate", "dm"} else "click",
+            "order": order if order in {"click", "totalrank", "pubdate", "dm", "stow"} else "click",
             "page": "1",
             "page_size": str(max(6, min(30, int(limit)))),
             "keyword": keyword,
@@ -591,6 +613,15 @@ def _search_bilibili_api(keyword: str, *, order: str = "click", limit: int = 20,
             pic = "https:" + pic
         dur = _parse_mmss_duration(item.get("duration"))
         views = int(item.get("play") or 0)
+        likes = int(item.get("like") or item.get("favorites") or 0)
+        favorites = int(item.get("favorites") or 0)
+        comments = int(item.get("review") or item.get("video_review") or 0)
+        pubdate = int(item.get("pubdate") or 0)
+        upload_date = (
+            datetime.fromtimestamp(pubdate, tz=timezone.utc).strftime("%Y-%m-%d")
+            if pubdate > 0
+            else ""
+        )
         is_series = _is_long_series_video(title, dur)
         cover_path = f"/api/cover?url={urllib.parse.quote(pic, safe='')}" if pic.startswith(("http://", "https://")) else ""
         videos.append(
@@ -600,11 +631,15 @@ def _search_bilibili_api(keyword: str, *, order: str = "click", limit: int = 20,
                 "url": f"https://www.bilibili.com/video/{bvid}",
                 "channel": str(item.get("author") or platform_label),
                 "view_count": views,
+                "like_count": likes,
+                "favorite_count": favorites,
+                "comment_count": comments,
+                "pubdate": pubdate,
                 "duration": dur,
                 "thumbnail": pic,
                 "cover_path": cover_path,
                 "mid": int(item.get("mid") or 0),
-                "upload_date": "",
+                "upload_date": upload_date,
                 "is_cc": False,
                 "platform": platform_tag,
                 "platform_label": platform_label,
@@ -630,7 +665,8 @@ def search_chinese_platforms(
     zh_base = translate_discovery_query(raw_q, "zh")
     series_q = f"{zh_base} 合集" if (prefer_series and "合集" not in zh_base and "全集" not in zh_base) else zh_base
     selected = [p.lower() for p in (platforms or ["bilibili", "douyin", "rednote"])]
-    bili_order = "pubdate" if sort == "date" else ("totalrank" if sort == "relevance" else "click")
+    sort_key = str(sort or "newest").strip().lower()
+    bili_order = _resolve_bilibili_order(sort_key)
 
     collected: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -662,18 +698,27 @@ def search_chinese_platforms(
         except Exception:
             pass
 
-    # Rank: prioritize multi-episode series first when prefer_series=True, then by views
+    def _metric_value(item: dict[str, Any]) -> int:
+        if sort_key in {"newest", "date", "pubdate"}:
+            return int(item.get("pubdate") or 0)
+        if sort_key in {"likes", "most_liked", "stow"}:
+            return int(item.get("like_count") or item.get("favorite_count") or 0)
+        if sort_key in {"comments", "engagement", "dm"}:
+            return int(item.get("comment_count") or 0)
+        return int(item.get("view_count") or 0)
+
+    # Rank: prioritize multi-episode series first when prefer_series=True, then selected sort metric
     if prefer_series:
         collected.sort(
             key=lambda x: (
                 1 if x.get("is_series") else 0,
-                1 if int(x.get("duration") or 0) >= 600 else 0,
+                _metric_value(x),
                 int(x.get("view_count") or 0),
             ),
             reverse=True,
         )
-    elif sort == "views":
-        collected.sort(key=lambda x: int(x.get("view_count") or 0), reverse=True)
+    elif sort_key not in {"hot", "trending", "relevance", "totalrank"}:
+        collected.sort(key=_metric_value, reverse=True)
 
     trimmed = collected[: max(8, min(36, int(limit)))]
     median_views, scored = compute_outlier_scores(trimmed)
@@ -757,6 +802,7 @@ def search_bilibili_series(
     query: str,
     *,
     min_episodes: int = 3,
+    sort: str = "newest",
     limit: int = 24,
 ) -> dict[str, Any]:
     """Find real multi-episode Bilibili Series/Collections (合集) matching a Vietnamese/Chinese topic."""
@@ -773,7 +819,7 @@ def search_bilibili_series(
     params = urllib.parse.urlencode(
         {
             "search_type": "video",
-            "order": "click",
+            "order": _resolve_bilibili_order(sort),
             "page": "1",
             "page_size": "24",
             "keyword": search_kw,

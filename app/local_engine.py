@@ -2408,6 +2408,7 @@ def discovery_youtube_search(payload: dict[str, Any], _: bool = Depends(require_
             return search_bilibili_series(
                 raw_query,
                 min_episodes=int(payload.get("min_episodes") or 3),
+                sort=str(payload.get("sort") or "newest"),
                 limit=int(payload.get("limit") or 24),
             )
         if source in {"cn", "bilibili", "douyin", "rednote"}:
@@ -2418,15 +2419,16 @@ def discovery_youtube_search(payload: dict[str, Any], _: bool = Depends(require_
                 raw_query,
                 platforms=plats,
                 prefer_series=prefer_series,
-                sort=str(payload.get("sort") or "views"),
+                sort=str(payload.get("sort") or "newest"),
                 limit=int(payload.get("limit") or 24),
             )
         if source == "all_platforms":
+            req_sort = str(payload.get("sort") or "newest").strip().lower()
             cn_res = search_chinese_platforms(
                 raw_query,
                 platforms=["bilibili", "douyin", "rednote"],
                 prefer_series=prefer_series,
-                sort=str(payload.get("sort") or "views"),
+                sort=req_sort,
                 limit=16,
             )
             yt_q = translate_discovery_query(raw_query, search_lang)
@@ -2434,7 +2436,7 @@ def discovery_youtube_search(payload: dict[str, Any], _: bool = Depends(require_
             try:
                 yt_res = search_youtube_videos(
                     yt_q,
-                    sort=str(payload.get("sort") or "views"),
+                    sort=req_sort,
                     time_filter=str(payload.get("time_filter") or "all"),
                     license_filter=str(payload.get("license_filter") or "all"),
                     limit=10,
@@ -2444,7 +2446,12 @@ def discovery_youtube_search(payload: dict[str, Any], _: bool = Depends(require_
                 yt_vids = []
             merged = list(cn_res.get("videos") or []) + yt_vids
             if prefer_series:
-                merged.sort(key=lambda x: (1 if x.get("is_series") else 0, int(x.get("view_count") or 0)), reverse=True)
+                if req_sort in {"newest", "date"}:
+                    merged.sort(key=lambda x: (1 if x.get("is_series") else 0, str(x.get("upload_date") or ""), int(x.get("pubdate") or 0)), reverse=True)
+                elif req_sort in {"likes", "most_liked"}:
+                    merged.sort(key=lambda x: (1 if x.get("is_series") else 0, int(x.get("like_count") or 0), int(x.get("view_count") or 0)), reverse=True)
+                else:
+                    merged.sort(key=lambda x: (1 if x.get("is_series") else 0, int(x.get("view_count") or 0)), reverse=True)
             cn_res["source"] = "all_platforms"
             cn_res["videos"] = merged
             cn_res["count"] = len(merged)

@@ -36,6 +36,14 @@ const QUICK_TOPICS = {
   all_platforms: ["tổng tài", "hoạt hình tiên hiệp", "review phim", "xuyên không", "truyện tranh động"],
 };
 
+const SORT_TAGS = [
+  { key: "newest", label: "Mới nhất", hint: "Video mới đăng gần đây nhất" },
+  { key: "likes", label: "Nhiều tim", hint: "Ưu tiên video nhiều lượt tim / yêu thích" },
+  { key: "hot", label: "Hot nhất", hint: "Đang thịnh hành & lên xu hướng" },
+  { key: "views", label: "Nhiều view", hint: "Nhiều lượt xem nhất" },
+  { key: "comments", label: "Nhiều tương tác", hint: "Nhiều bình luận & thảo luận" },
+];
+
 const PLATFORM_BADGE_STYLE = {
   bilibili: { bg: "#00aeec", color: "#041b26", label: "Bilibili" },
   douyin: { bg: "#fe2c55", color: "#ffffff", label: "Douyin" },
@@ -59,7 +67,7 @@ export function DiscoverPage() {
   const [cnPlatforms, setCnPlatforms] = useState(["bilibili", "douyin", "rednote"]);
   const [preferSeries, setPreferSeries] = useState(true);
   const [searchLang, setSearchLang] = useState("vi");
-  const [sort, setSort] = useState("views");
+  const [sort, setSort] = useState("newest");
   const [timeFilter, setTimeFilter] = useState("month");
   const [licenseFilter, setLicenseFilter] = useState("all");
   const [durationFilter, setDurationFilter] = useState("all");
@@ -441,8 +449,8 @@ export function DiscoverPage() {
           ))}
         </div>
 
-        {/* CN Platform Filters + Series Priority */}
-        {(source === "cn" || source === "all_platforms") && (
+        {/* CN Platform Filters + Series Priority + Sort Tags */}
+        {(source === "cn" || source === "cn_series" || source === "all_platforms") && (
           <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap", fontSize: "12px" }}>
             {source === "cn" && (
               <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
@@ -454,19 +462,35 @@ export function DiscoverPage() {
                 ))}
               </div>
             )}
-            <button
-              type="button"
-              aria-pressed={preferSeries}
-              style={{ ...pillBtn(preferSeries), padding: "4px 9px", borderRadius: "6px 2px 6px 2px", fontSize: "11px", lineHeight: 1.1, whiteSpace: "nowrap" }}
-              onClick={() => setPreferSeries((v) => !v)}
-              title="Đẩy các bộ dài tập / hợp tuyển (合集 / 全集) lên đầu"
-            >
-              {preferSeries ? "✓ " : ""}Ưu tiên Series
-            </button>
-            <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-              <span className="muted">Sắp xếp:</span>
-              {[["views", "Nhiều view nhất"], ["relevance", "Liên quan"], ["date", "Mới đăng"]].map(([k, lbl]) => (
-                <button key={k} type="button" aria-pressed={sort === k} style={pillBtn(sort === k)} onClick={() => setSort(k)}>{lbl}</button>
+            {source !== "cn_series" && (
+              <button
+                type="button"
+                aria-pressed={preferSeries}
+                style={{ ...pillBtn(preferSeries), padding: "4px 9px", borderRadius: "6px 2px 6px 2px", fontSize: "11px", lineHeight: 1.1, whiteSpace: "nowrap" }}
+                onClick={() => setPreferSeries((v) => !v)}
+                title="Đẩy các bộ dài tập / hợp tuyển (合集 / 全集) lên đầu"
+              >
+                {preferSeries ? "✓ " : ""}Ưu tiên Series
+              </button>
+            )}
+            <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+              <span className="muted">Bộ lọc:</span>
+              {SORT_TAGS.map((tag) => (
+                <button
+                  key={tag.key}
+                  type="button"
+                  aria-pressed={sort === tag.key}
+                  title={tag.hint}
+                  style={pillBtn(sort === tag.key)}
+                  onClick={() => {
+                    setSort(tag.key);
+                    if (connected && query.trim()) {
+                      void runSearch(null, { sort: tag.key });
+                    }
+                  }}
+                >
+                  {tag.label}
+                </button>
               ))}
             </div>
           </div>
@@ -476,9 +500,23 @@ export function DiscoverPage() {
         {source === "youtube" && (
           <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "12px" }}>
             <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
-              <span className="muted" style={{ minWidth: "70px" }}>Sắp xếp:</span>
-              {[["relevance", "Liên quan"], ["views", "Nhiều view nhất"], ["date", "Mới đăng"]].map(([k, lbl]) => (
-                <button key={k} type="button" style={pillBtn(sort === k)} onClick={() => setSort(k)}>{lbl}</button>
+              <span className="muted" style={{ minWidth: "70px" }}>Bộ lọc:</span>
+              {SORT_TAGS.map((tag) => (
+                <button
+                  key={tag.key}
+                  type="button"
+                  aria-pressed={sort === tag.key}
+                  title={tag.hint}
+                  style={pillBtn(sort === tag.key)}
+                  onClick={() => {
+                    setSort(tag.key);
+                    if (connected && query.trim()) {
+                      void runSearch(null, { sort: tag.key });
+                    }
+                  }}
+                >
+                  {tag.label}
+                </button>
               ))}
             </div>
             <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
@@ -614,7 +652,12 @@ export function DiscoverPage() {
                     <small className="muted" style={{ fontSize: "11px" }}>
                       {v.is_series_collection
                         ? `Trọn bộ ${v.episodes_count} tập · Kênh ${v.channel || pBadge.label}`
-                        : `${v.view_count > 0 ? `${formatViews(v.view_count)} lượt xem · ` : ""}${v.channel || pBadge.label}`}
+                        : [
+                            v.view_count > 0 ? `${formatViews(v.view_count)} view` : "",
+                            v.like_count > 0 ? `♥ ${formatViews(v.like_count)}` : "",
+                            v.upload_date ? v.upload_date : "",
+                            v.channel || pBadge.label,
+                          ].filter(Boolean).join(" · ")}
                     </small>
 
                     {safetyScore !== undefined && (
