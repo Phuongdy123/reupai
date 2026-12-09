@@ -842,14 +842,14 @@ def build_prompt(
 QUY TẮC NÂNG CAO CHẤT LƯỢNG DỊCH TIẾNG VIỆT (CỰC QUAN TRỌNG):
 A. SỬA LỖI NGHE NHẦM ĐỒNG ÂM CỦA WHISPER (ASR HOMOPHONE REPAIR):
    - Whisper thường phiên âm nhầm chữ Hán đồng âm/gần âm thành cụm vô lý theo ngữ cảnh:
-     * Cụm từ cố định: "撇了你一夜" -> "瞥了你一眼" ("liếc nhìn cậu một cái", TUYỆT ĐỐI không dịch "cả đêm"); "伸出元首" -> "伸出援手" ("giúp đỡ"); "长相初衷" -> "长相出众" ("ngoại hình nổi bật"); "深厚的优异" -> "深厚的友谊" ("tình bạn sâu sắc"); "心挥意冷" -> "心灰意冷" ("nguội lạnh"); "恶欲相向" -> "恶语相向" ("buông lời cay nghiệt"); "气喘虚虚" -> "气喘吁吁" ("thở hồng hộc"); "不过一切" -> "不顾一切" ("bất chấp tất cả"); "捡的外卖" khi gọi đồ -> "点的外卖" ("đồ ăn đặt"); "豆角的味道" -> "臭脚的味道" ("mùi hôi chân"); "祝大明" -> "救大命" ("trời ơi cứu mạng!").
+     * Cụm từ cố định: "撇了你一夜" -> "瞥了你一眼" ("liếc nhìn cậu một cái", TUYỆT ĐỐI không dịch "cả đêm"); "伸出元首" -> "伸出援手" ("giúp đỡ"); "长相初衷" -> "长相出众" ("ngoại hình nổi bật"); "深厚的优异" -> "深厚的友谊" ("tình bạn sâu sắc"); "心挥意冷" -> "心灰意冷" ("nguội lạnh"); "恶欲相向" -> "恶语相向" ("buông lời cay nghiệt"); "气喘虚虚" -> "气喘吁吁" ("thở hồng hộc"); "不过一切" -> "不顾一切" ("bất chấp tất cả"); "捡的外卖" khi gọi đồ -> "点的外卖" ("đồ ăn đặt"); "豆角的味道" -> "臭脚的味道" ("mùi hôi chân"); "祝大明" -> "救大命" ("trời ơi cứu mạng!"); "琴鼓/情谷" -> "情蛊" ("Tình Cổ", không dịch "Cầm Cổ"); "迷琴骨" -> "迷情蛊" ("Mê Tình Cổ"); "骨虫" -> "蛊虫" ("Cổ Trùng"); "苗江" -> "苗疆" ("Miêu Cương").
      * Tên riêng/thuật ngữ bị lệch chữ theo âm đọc (vd: "龙小满 / 龙小曼 / 龙小们", "灭建国 / 密箭国", "下蛊 / 下骨 / 下股 / 下谷", "情蛊 / 琴鼓 / 情谷"): BẮT BUỘC nhận ra là cùng 1 tên/thuật ngữ và dịch thống nhất 100%!
    - BẮT BUỘC đọc tiêu đề + hồ sơ cốt truyện + ngữ cảnh trước/sau trước khi dịch từng câu. Nếu câu gốc có chữ Hán vô lý so với ngữ cảnh, suy luận âm đọc gốc (pinyin) hợp lý rồi dịch đúng nghĩa thật, đồng thời gắn `"suspect_asr": true` cho ID đó; TUYỆT ĐỐI KHÔNG dịch máy móc theo chữ bị nghe sai!
 B. DỊCH CHUẨN SÁT NGHĨA & TỰ NHIÊN (CHUẨN VIETSUB / LỒNG TIẾNG):
    - {tone_instruction}
    - Từ điển Việt hóa mặc định (tránh dịch sai nghĩa): {BUILTIN_VI_NATURAL_GLOSSARY}
    - Dịch đủ ý, đúng cấu trúc câu tiếng Việt tự nhiên; KHÔNG thêm thắt tình tiết, KHÔNG chêm tiếng lóng hoặc lời bình không tồn tại trong câu gốc.
-   - Với các câu bị Whisper cắt làm nhiều ID liên tiếp (vd ID 6 + 7 + 8 là cùng 1 câu), hãy dịch nối mạch chính xác theo đúng nghĩa gốc nhưng vẫn giữ đủ từng ID.
+   - CẤM LẶP VẾ GIỮA 2 ID LIÊN TIẾP: Khi 1 câu bị Whisper cắt làm 2 ID liên tiếp (vd ID 11 "我就要把这只情蛊" và ID 12 "从嘴巴里塞进去"), mỗi ID CHỈ dịch đúng phần chữ có trong ID đó để ghép nối tự nhiên, TUYỆT ĐỐI KHÔNG dịch lấn trước vế của ID sau vào ID trước (tránh lặp lại cùng một cụm từ ở 2 câu liền nhau!).
    - Thán từ ngắn ("哇", "啊", "喂", "哦") dịch gọn và đúng sắc thái gốc ("Oa", "Á", "Này", "Ồ"), không thêm câu dài dòng.
 """
         if effective_target == "vi"
@@ -1856,7 +1856,28 @@ def _polish_translated_line(text: str, original_text: str = "", target_language:
         cleaned = re.sub(r"\bMì gà cay\b", "Mì cay", cleaned)
         if original_text and re.search(r"撇.{0,3}一夜", original_text):
             cleaned = re.sub(r"cả đêm\b", "một cái", cleaned, flags=re.IGNORECASE)
+        if original_text and ("琴鼓" in original_text or "迷琴骨" in original_text or "琴骨" in original_text):
+            cleaned = re.sub(r"\bCầm Cổ\b", "Tình Cổ", cleaned)
+            cleaned = re.sub(r"\bcầm cổ\b", "tình cổ", cleaned)
     return cleaned
+
+
+def _dedupe_adjacent_overlap(translated: list[dict]) -> int:
+    """Trim duplicated trailing phrase on line k when line k+1 repeats that exact suffix."""
+    fixed = 0
+    for idx in range(len(translated) - 1):
+        cur = str(translated[idx].get("translated_text") or "").strip()
+        nxt = str(translated[idx + 1].get("translated_text") or "").strip()
+        nxt_core = nxt.rstrip(".,!?… ").strip()
+        if len(nxt_core) < 10 or len(cur) <= len(nxt_core) + 4:
+            continue
+        cur_core = cur.rstrip(".,!?… ").strip()
+        if cur_core.casefold().endswith(nxt_core.casefold()):
+            trimmed = cur_core[: len(cur_core) - len(nxt_core)].rstrip(" ,;:-—")
+            if len(trimmed) >= 4:
+                translated[idx]["translated_text"] = trimmed + ","
+                fixed += 1
+    return fixed
 
 
 def _qa_polish_suspect_lines(
@@ -2292,6 +2313,14 @@ def translate_all(
             save_checkpoint(translated, source_hash, target_language=target_language)
     except Exception as qa_err:
         print(f"[TRANSLATE QA WARN] {qa_err}")
+
+    try:
+        deduped = _dedupe_adjacent_overlap(translated)
+        if deduped:
+            print(f"[TRANSLATE QA] Da loai bo {deduped} ve lap giua 2 cau lien tiep.")
+            save_checkpoint(translated, source_hash, target_language=target_language)
+    except Exception:
+        pass
 
     _save_speaker_roles(translated)
     return translated

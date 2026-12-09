@@ -513,6 +513,19 @@ class AdvancedAndPresetsTests(unittest.TestCase):
         d_key, _ = translator.detect_video_genre_profile("霸总离婚后，少爷才知道夫人是豪门千金")
         self.assertEqual(d_key, "drama")
 
+        # Verify adjacent overlap deduplication & 琴鼓 -> Tình Cổ fix
+        self.assertEqual(
+            translator._polish_translated_line("Một con Tứ Chuyển Mê Cầm Cổ.", original_text="一只四转迷琴骨", target_language="vi"),
+            "Một con Tứ Chuyển Mê Tình Cổ.",
+        )
+        overlap_rows = [
+            {"id": 11, "translated_text": "mình sẽ nhét con Tình Cổ này vào trong miệng của Đinh Đông Cơ."},
+            {"id": 12, "translated_text": "vào trong miệng của Đinh Đông Cơ."},
+        ]
+        self.assertEqual(translator._dedupe_adjacent_overlap(overlap_rows), 1)
+        self.assertEqual(overlap_rows[0]["translated_text"], "mình sẽ nhét con Tình Cổ này,")
+        self.assertEqual(overlap_rows[1]["translated_text"], "vào trong miệng của Đinh Đông Cơ.")
+
 
 if __name__ == "__main__":
     unittest.main()
