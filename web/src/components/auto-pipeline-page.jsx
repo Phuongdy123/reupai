@@ -184,8 +184,8 @@ export function AutoPipelinePage() {
         const vid = encodeURIComponent(runObj.video.video_id);
         const m = encodeURIComponent(runObj.video.mode || "voiceover");
         try {
-          streamUrl = await client.mediaUrl(`/api/result/${ch}/${vid}/${m}`, { filename: vidFilename, download: false });
-          dlUrl = await client.mediaUrl(`/api/result/${ch}/${vid}/${m}`, { filename: vidFilename, download: true });
+          streamUrl = await client.mediaUrl(`/api/stream/${vid}?channel=${ch}&mode=${m}`, { refresh: true });
+          dlUrl = await client.mediaUrl(`/api/result/${vid}?channel=${ch}&mode=${m}`, { refresh: true });
         } catch {}
       }
       if (streamUrl) setVideoUrl(streamUrl);

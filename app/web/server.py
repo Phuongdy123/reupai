@@ -6406,6 +6406,7 @@ def api_auto_extract_glossary(req: AutoGlossaryExtractRequest):
 
         if safe_vid:
             for srt_candidate in (
+                job_dir_for(safe_ch, safe_vid) / "chinese.srt",
                 JOBS_ROOT / safe_ch / safe_vid / "chinese.srt",
                 JOBS_ROOT / safe_vid / "chinese.srt",
             ):

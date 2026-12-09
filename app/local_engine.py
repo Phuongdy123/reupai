@@ -57,6 +57,8 @@ from web.server import (
     ProcessRequest,
     RenderEditRequest,
     SourceRequest,
+    AutoGlossaryExtractRequest,
+    api_auto_extract_glossary,
     api_download,
     api_process,
     api_output_edit,
@@ -1907,6 +1909,12 @@ async def audio_transcript_preview_status(video_id: str, task_id: str, _: str = 
         task["updated_at"] = now_poll
         task["last_polled_at"] = now_poll
         return {key: value for key, value in task.items() if key not in {"updated_at", "last_polled_at"}}
+
+
+@app.post("/api/glossary/auto-extract")
+async def glossary_auto_extract(body: AutoGlossaryExtractRequest, _: str = Depends(require_token)):
+    """Bridge auto character/glossary extraction on Local Engine so web UI never hits 404."""
+    return await run_in_threadpool(api_auto_extract_glossary, body)
 
 
 @app.post("/api/preview/subtitle-translation")
