@@ -92,6 +92,92 @@ class VideoOptionsTests(unittest.TestCase):
         reconstructed = " ".join(" ".join(chunk["lines"]) for chunk in chunks)
         self.assertIn("tiếp theo", reconstructed)
 
+    def test_video_settings_request_preserves_boost_level_aspect_erase_and_clean_ai(self):
+        from pydantic import ValidationError
+        from web.server import ProcessRequest
+
+        req = ProcessRequest(
+            video_id="BV1i1dZBAEdE",
+            url="https://www.bilibili.com/video/BV1i1dZBAEdE/",
+            preview_seconds=30,
+            aspect_ratio="shorts",
+            blur_mode="delogo",
+            auto_brand_blur=True,
+            boost_gpu=True,
+            gpu_boost_level=100,
+            clean_video_ai=False,
+            clean_video_mode="delogo",
+            clean_video_scope="subtitles",
+            clean_video_model="migan",
+        )
+        dumped = req.model_dump(exclude_none=True)
+        self.assertEqual(dumped["preview_seconds"], 30.0)
+        self.assertEqual(dumped["aspect_ratio"], "shorts")
+        self.assertEqual(dumped["blur_mode"], "delogo")
+        self.assertTrue(dumped["auto_brand_blur"])
+        self.assertTrue(dumped["boost_gpu"])
+        self.assertEqual(dumped["gpu_boost_level"], 100)
+        self.assertFalse(dumped["clean_video_ai"])
+        self.assertEqual(dumped["clean_video_mode"], "delogo")
+        self.assertEqual(dumped["clean_video_scope"], "subtitles")
+        self.assertEqual(dumped["clean_video_model"], "migan")
+
+        with self.assertRaises(ValidationError):
+            ProcessRequest(video_id="BV1i1dZBAEdE", url="https://www.bilibili.com/video/BV1i1dZBAEdE/", gpu_boost_level=101)
+        with self.assertRaises(ValidationError):
+            ProcessRequest(video_id="BV1i1dZBAEdE", url="https://www.bilibili.com/video/BV1i1dZBAEdE/", blur_mode="invalid_mode")
+
+    def test_boost_gpu_level_scaling_and_legacy_fallback(self):
+        from core.pipeline import resolve_boost_gpu_settings
+
+        turbo = resolve_boost_gpu_settings({"gpu_boost_level": 100, "boost_gpu": True, "ocr_parallelism": 2})
+        self.assertEqual(turbo, {"gpu_boost_level": 100, "boost_gpu": True, "ocr_use_gpu": True, "ocr_parallelism": 6})
+
+        balanced = resolve_boost_gpu_settings({"gpu_boost_level": 50, "boost_gpu": True, "ocr_parallelism": 2})
+        self.assertEqual(balanced, {"gpu_boost_level": 50, "boost_gpu": True, "ocr_use_gpu": True, "ocr_parallelism": 4})
+
+        stable = resolve_boost_gpu_settings({"gpu_boost_level": 0, "boost_gpu": False, "ocr_use_gpu": False, "ocr_parallelism": 2})
+        self.assertEqual(stable, {"gpu_boost_level": 0, "boost_gpu": False, "ocr_use_gpu": False, "ocr_parallelism": 2})
+
+        legacy = resolve_boost_gpu_settings({"boost_gpu": True, "ocr_parallelism": 2})
+        self.assertEqual(legacy["gpu_boost_level"], 75)
+        self.assertEqual(legacy["ocr_parallelism"], 4)
+
+    def test_aspect_ratio_and_erase_mode_build_expected_filters(self):
+        with patch.object(final_renderer, "OUTPUT_ASPECT_RATIO", None):
+            self.assertIsNone(final_renderer._resolve_output_target_geometry(1920, 1080))
+        with patch.object(final_renderer, "OUTPUT_ASPECT_RATIO", "shorts"):
+            geom = final_renderer._resolve_output_target_geometry(1920, 1080)
+            self.assertEqual((geom["target_w"], geom["target_h"]), (1080, 1920))
+            self.assertEqual(geom["crop_w"] % 2, 0)
+        with patch.object(final_renderer, "OUTPUT_ASPECT_RATIO", "facebook"):
+            geom_fb = final_renderer._resolve_output_target_geometry(1920, 1080)
+            self.assertEqual((geom_fb["target_w"], geom_fb["target_h"]), (1080, 1350))
+
+        region = {
+            "video": {"width": 1920, "height": 1080},
+            "blur": {"x": 200, "y": 900, "width": 1520, "height": 120},
+            "subtitle": {"x": 960, "y": 960},
+            "blur_enabled": True,
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            ass_file = Path(folder) / "sub.ass"
+            ass_file.write_text("[Script Info]\nTitle: test\n", encoding="utf-8")
+            with patch.object(final_renderer, "BLUR_MODE", "delogo"), \
+                 patch.object(final_renderer, "AUTO_BRAND_BLUR_ENABLED", False), \
+                 patch.object(final_renderer, "OUTPUT_ASPECT_RATIO", "shorts"):
+                flt_delogo = final_renderer.build_video_filter(region, ass_path_override=str(ass_file))
+            self.assertIn("delogo=", flt_delogo)
+            self.assertIn("scale=1080:1920", flt_delogo)
+
+            with patch.object(final_renderer, "BLUR_MODE", "blur"), \
+                 patch.object(final_renderer, "AUTO_BRAND_BLUR_ENABLED", True), \
+                 patch.object(final_renderer, "OUTPUT_ASPECT_RATIO", None), \
+                 patch("services.watermark_detector.detect_watermark_regions", return_value={"video": {"width": 1920, "height": 1080}, "boxes": [{"x": 40, "y": 30, "width": 220, "height": 48}]}):
+                flt_blur = final_renderer.build_video_filter(region, ass_path_override=str(ass_file))
+            self.assertIn("boxblur=", flt_blur)
+            self.assertIn("wm_out_1", flt_blur)
+
 
 if __name__ == "__main__":
     unittest.main()

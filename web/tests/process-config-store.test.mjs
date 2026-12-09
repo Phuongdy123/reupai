@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import {
   buildProcessPayloadFromSavedPreset,
@@ -128,4 +129,74 @@ test('buildProcessPayloadFromSavedPreset preserves explicit zero original_volume
 
   const halfPayload = buildProcessPayloadFromSavedPreset({ processOriginalVolume: '0.5' }, { original_volume: 0.15 });
   assert.equal(halfPayload.original_volume, 0.5);
+});
+
+test('video settings cluster maps preview duration, aspect ratio, delogo/blur mode, auto watermark, boost GPU 0-100%, and AI clean options', () => {
+  const turboPreset = buildProcessPayloadFromSavedPreset({
+    processPreviewSeconds: '30',
+    processAspectRatio: 'shorts',
+    processEraseMode: 'delogo',
+    auto_brand_blur: true,
+    processBoostGpuLevel: '100',
+    boost_gpu: true,
+    processCleanVideoMode: 'inpaint',
+    processCleanVideoScope: 'subtitles',
+    processCleanVideoModel: 'migan',
+    clean_video_ai: false,
+  });
+  assert.equal(turboPreset.preview_seconds, 30);
+  assert.equal(turboPreset.aspect_ratio, 'shorts');
+  assert.equal(turboPreset.blur_mode, 'delogo');
+  assert.equal(turboPreset.auto_brand_blur, true);
+  assert.equal(turboPreset.boost_gpu, true);
+  assert.equal(turboPreset.gpu_boost_level, 100);
+  assert.equal(turboPreset.ocr_use_gpu, true);
+  assert.equal(turboPreset.ocr_parallelism, 6);
+  assert.equal(turboPreset.clean_video_ai, false);
+  assert.equal(turboPreset.clean_video_mode, 'inpaint');
+  assert.equal(turboPreset.clean_video_scope, 'subtitles');
+  assert.equal(turboPreset.clean_video_model, 'migan');
+
+  const stableZero = buildProcessPayloadFromSavedPreset({
+    processPreviewSeconds: '',
+    processAspectRatio: '',
+    processEraseMode: 'blur',
+    auto_brand_blur: false,
+    processBoostGpuLevel: '0',
+    boost_gpu: false,
+  });
+  assert.equal(stableZero.preview_seconds, null);
+  assert.equal(stableZero.aspect_ratio, null);
+  assert.equal(stableZero.blur_mode, 'blur');
+  assert.equal(stableZero.auto_brand_blur, false);
+  assert.equal(stableZero.boost_gpu, false);
+  assert.equal(stableZero.gpu_boost_level, 0);
+  assert.equal(stableZero.ocr_parallelism, 2);
+
+  const clamped = buildProcessPayloadFromSavedPreset({ processBoostGpuLevel: '160' });
+  assert.equal(clamped.gpu_boost_level, 100);
+  assert.equal(clamped.boost_gpu, true);
+});
+
+test('process-config-dialog Video Settings inspector exposes expected control IDs and options', () => {
+  const html = fs.readFileSync(new URL('../src/legacy/process-config-dialog.js', import.meta.url), 'utf8');
+  for (const id of [
+    'processPreviewSeconds',
+    'processAspectRatio',
+    'processEraseMode',
+    'processAutoBrandBlur',
+    'processBoostGpu',
+    'processBoostGpuLevel',
+    'processCleanVideoMode',
+    'processCleanVideoScope',
+    'processCleanVideoModel',
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`), `Missing control #${id} in process-config-dialog.js`);
+  }
+  for (const eraseMode of ['value="blur"', 'value="delogo"', 'value="inpaint"']) {
+    assert.ok(html.includes(eraseMode), `Missing ${eraseMode} option`);
+  }
+  for (const aspect of ['value=""', 'value="shorts"', 'value="youtube"', 'value="facebook"', 'value="tiktok"']) {
+    assert.ok(html.includes(aspect), `Missing aspect ${aspect} option`);
+  }
 });

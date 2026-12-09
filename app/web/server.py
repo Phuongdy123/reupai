@@ -527,6 +527,7 @@ class ProcessRequest(BaseModel):
     ocr_parallelism: int = Field(default=2, ge=1, le=8)
     ocr_use_gpu: bool = False
     boost_gpu: bool = False
+    gpu_boost_level: Optional[int] = Field(default=None, ge=0, le=100)
     ocr_merge_similar: bool = True
     ocr_similarity_threshold: float = Field(default=0.82, ge=0.5, le=0.99)
     subtitle_style: Literal["minimal", "bold", "cinema", "neon", "box"] = "minimal"
@@ -559,6 +560,7 @@ class ProcessRequest(BaseModel):
     clean_video_ai: bool = False
     clean_video_mode: Literal["inpaint", "delogo", "blur"] = "inpaint"
     clean_video_scope: Literal["all", "subtitles"] = "all"
+    clean_video_model: Literal["lama", "auto", "migan", "cloud_propainter"] = "lama"
     bgm_mood: Optional[str] = None
     anti_reuse: bool = False
     anti_reuse_zoom: float = 1.04

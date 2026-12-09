@@ -326,6 +326,27 @@ def file_ok(path: Path | None) -> bool:
     return path.exists() and path.is_file() and path.stat().st_size > 0
 
 
+def resolve_boost_gpu_settings(config: dict) -> dict:
+    """Resolve Boost GPU level (0-100), ocr_use_gpu, and ocr_parallelism consistently."""
+    raw_boost_level = config.get("gpu_boost_level")
+    if raw_boost_level is not None and raw_boost_level != "":
+        gpu_boost_level = max(0, min(100, int(round(float(raw_boost_level)))))
+    else:
+        gpu_boost_level = 75 if config.get("boost_gpu") else 0
+    enabled = gpu_boost_level > 0
+    ocr_use_gpu = True if enabled else bool(config.get("ocr_use_gpu", False))
+    ocr_parallelism = int(config.get("ocr_parallelism") or 2)
+    if enabled:
+        min_ocr_workers = 6 if gpu_boost_level >= 76 else (4 if gpu_boost_level >= 41 else 3)
+        ocr_parallelism = max(ocr_parallelism, min_ocr_workers)
+    return {
+        "gpu_boost_level": gpu_boost_level,
+        "boost_gpu": enabled,
+        "ocr_use_gpu": ocr_use_gpu,
+        "ocr_parallelism": ocr_parallelism,
+    }
+
+
 def stable_fingerprint(payload) -> str:
     encoded = json.dumps(
         payload,
@@ -3370,19 +3391,15 @@ def pipeline(
     target_language_force = target_language != previous_target_language
     transcript_source = config.get("transcript_source", "audio")
     transcription_signature_path = job_dir / "transcription_settings.sha256"
-    raw_boost_level = config.get("gpu_boost_level")
-    if raw_boost_level is not None and raw_boost_level != "":
-        gpu_boost_level = max(0, min(100, int(round(float(raw_boost_level)))))
-    else:
-        gpu_boost_level = 75 if config.get("boost_gpu") else 0
+    boost_resolved = resolve_boost_gpu_settings(config)
+    gpu_boost_level = boost_resolved["gpu_boost_level"]
     config["gpu_boost_level"] = gpu_boost_level
-    config["boost_gpu"] = gpu_boost_level > 0
+    config["boost_gpu"] = boost_resolved["boost_gpu"]
+    config["ocr_use_gpu"] = boost_resolved["ocr_use_gpu"]
+    config["ocr_parallelism"] = boost_resolved["ocr_parallelism"]
     os.environ["REUP_BOOST_GPU_LEVEL"] = str(gpu_boost_level)
     if gpu_boost_level > 0:
         os.environ["REUP_BOOST_GPU"] = "1"
-        config["ocr_use_gpu"] = True
-        min_ocr_workers = 6 if gpu_boost_level >= 76 else (4 if gpu_boost_level >= 41 else 3)
-        config["ocr_parallelism"] = max(int(config.get("ocr_parallelism") or 2), min_ocr_workers)
     else:
         os.environ.pop("REUP_BOOST_GPU", None)
 

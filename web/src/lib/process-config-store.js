@@ -284,6 +284,12 @@ export function buildProcessPayloadFromSavedPreset(presetConfig, defaults = {}) 
         : [];
 
     const musicVolumeNum = Number(str('processMusicVolume', '0.25'));
+    const rawBoostLevel = presetConfig.processBoostGpuLevel ?? presetConfig.gpu_boost_level ?? base.gpu_boost_level;
+    const boostLevelNum = rawBoostLevel !== undefined && rawBoostLevel !== null && String(rawBoostLevel).trim() !== '' && Number.isFinite(Number(rawBoostLevel))
+        ? Math.max(0, Math.min(100, Math.round(Number(rawBoostLevel))))
+        : ((presetConfig.boost_gpu ?? presetConfig.ocr_use_gpu ?? base.boost_gpu) ? 50 : 0);
+    const boostEnabled = boostLevelNum > 0;
+    const resolvedOcrParallelism = numOrNull('processOcrParallelism') ?? base.ocr_parallelism ?? (boostLevelNum >= 76 ? 6 : boostEnabled ? 4 : 2);
 
     return {
         ...base,
@@ -297,9 +303,10 @@ export function buildProcessPayloadFromSavedPreset(presetConfig, defaults = {}) 
         ocr_language: str('processOcrLanguage', base.ocr_language || 'auto') || 'auto',
         ocr_fps: numOrNull('processOcrFps') ?? base.ocr_fps ?? 2,
         ocr_min_confidence: numOrNull('processOcrConfidence') ?? base.ocr_min_confidence ?? 0.45,
-        ocr_parallelism: numOrNull('processOcrParallelism') ?? base.ocr_parallelism ?? 2,
-        ocr_use_gpu: Boolean(presetConfig.ocr_use_gpu ?? base.ocr_use_gpu),
-        boost_gpu: Boolean(presetConfig.boost_gpu ?? presetConfig.ocr_use_gpu ?? base.boost_gpu),
+        ocr_parallelism: boostEnabled ? Math.max(resolvedOcrParallelism, boostLevelNum >= 76 ? 6 : 4) : resolvedOcrParallelism,
+        ocr_use_gpu: boostEnabled || Boolean(presetConfig.ocr_use_gpu ?? base.ocr_use_gpu),
+        boost_gpu: boostEnabled,
+        gpu_boost_level: boostLevelNum,
         stability_mode: true,
         ocr_merge_similar: presetConfig.ocr_merge_similar !== undefined
             ? Boolean(presetConfig.ocr_merge_similar)
@@ -314,6 +321,10 @@ export function buildProcessPayloadFromSavedPreset(presetConfig, defaults = {}) 
         music_volume: Number.isFinite(musicVolumeNum) ? Math.min(2, Math.max(0, musicVolumeNum)) : 0.25,
         auto_brand_blur: Boolean(presetConfig.auto_brand_blur),
         blur_mode: str('processEraseMode', 'blur') || 'blur',
+        clean_video_ai: Boolean(presetConfig.clean_video_ai ?? base.clean_video_ai ?? false),
+        clean_video_mode: str('processCleanVideoMode', base.clean_video_mode || 'inpaint') || 'inpaint',
+        clean_video_scope: str('processCleanVideoScope', base.clean_video_scope || 'all') || 'all',
+        clean_video_model: str('processCleanVideoModel', base.clean_video_model || 'lama') || 'lama',
         glossary: str('processGlossary', '').trim() || null,
         vocal_separation: Boolean(presetConfig.vocal_separation),
         trim_silence: Boolean(presetConfig.trim_silence),
