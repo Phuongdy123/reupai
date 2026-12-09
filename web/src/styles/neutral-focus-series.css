@@ -19,13 +19,28 @@ html[data-theme="light"] {
   --ds-focus-color: rgba(15, 23, 42, 0.36);
 }
 
-/* Remove all purple focus/hover glows across legacy & React controls. */
-body.theme-xports :is(input, select, textarea):is(:focus, :focus-visible),
-body.theme-xports :is(.search-field, .files-search-field, .auth-input-wrap):focus-within {
+/* Remove all purple focus/hover glows across legacy & React controls without drawing square boxes inside wrapper inputs. */
+body.theme-xports :is(input, select, textarea):not(.assistant-composer textarea):focus {
   border-color: var(--ds-focus-color) !important;
-  outline: 1px solid var(--ds-focus-color) !important;
-  outline-offset: 1px;
+  outline: none !important;
   box-shadow: none !important;
+}
+
+body.theme-xports :is(input, select, textarea):not(.assistant-composer textarea):focus-visible,
+body.theme-xports :is(.search-field, .files-search-field, .auth-input-wrap, .assistant-composer):focus-within {
+  border-color: var(--ds-focus-color) !important;
+  outline: none !important;
+  box-shadow: 0 0 0 2px rgb(239 68 68 / 14%) !important;
+}
+
+body.theme-xports :is(.assistant-composer textarea, .search-field input, .files-search-field input, .auth-input-wrap input, .guest-source-input input, .guest-browse-search input):is(:hover, :focus, :focus-visible) {
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+body.theme-xports :is(button, a, summary, [role="button"]):focus {
+  outline: none !important;
 }
 
 body.theme-xports :is(button, a, summary, [role="button"]):focus-visible {
@@ -33,7 +48,7 @@ body.theme-xports :is(button, a, summary, [role="button"]):focus-visible {
   outline-offset: 2px;
 }
 
-body.theme-xports :is(input, select, textarea):hover:not(:disabled) {
+body.theme-xports :is(input, select, textarea):not(.assistant-composer textarea):hover:not(:disabled) {
   border-color: var(--ds-border-hover) !important;
   box-shadow: none !important;
 }

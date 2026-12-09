@@ -42,7 +42,25 @@ export function Dashboard() {
   const loadJobs = useCallback(async () => {
     if (status !== "connected" || jobsRequest.current) return;
     jobsRequest.current = true;
-    try { const result = await client.json("/api/jobs", { cache: "no-store" }); setJobs(result.jobs || []); }
+    try {
+      const result = await client.json("/api/jobs", { cache: "no-store" });
+      const baseJobs = result.jobs || [];
+      const activeIndices = baseJobs.map((j, idx) => (ACTIVE_JOBS.has(j.status) ? idx : -1)).filter((idx) => idx >= 0).slice(0, 3);
+      if (!activeIndices.length) { setJobs(baseJobs); return; }
+      const detailed = await Promise.allSettled(activeIndices.map(async (idx) => {
+        const j = baseJobs[idx];
+        const id = jobVideoId(j);
+        if (!id) return j;
+        const q = new URLSearchParams({ channel: j.channel_key || "default", mode: j.mode || "subtitle" });
+        const detail = await client.json(`/api/jobs/${encodeURIComponent(id)}?${q}`, { cache: "no-store" });
+        return { ...j, stage: detail.stage || j.stage, status: detail.state || detail.status || j.status, progress: detail.percent ?? detail.progress ?? j.progress, message: detail.message || j.message };
+      }));
+      const merged = [...baseJobs];
+      activeIndices.forEach((idx, pos) => {
+        if (detailed[pos]?.status === "fulfilled" && detailed[pos].value) merged[idx] = detailed[pos].value;
+      });
+      setJobs(merged);
+    }
     catch (requestError) { setError(requestError.message || "Không thể đọc tiến độ xử lý."); }
     finally { jobsRequest.current = false; }
   }, [client, status]);
@@ -116,6 +134,7 @@ export function Dashboard() {
       <div className="dashboard-welcome-copy"><span className="workspace-eyebrow"><i aria-hidden="true" /> KHÔNG GIAN SÁNG TẠO</span><h2>Từ ý tưởng đến <span>video của bạn.</span></h2><p>{isGuest ? "Khám phá không gian sáng tạo. Đăng nhập khi bạn sẵn sàng xử lý video." : "Tạo phụ đề, thêm giọng đọc và hoàn thiện câu chuyện tiếp theo."}</p><Link className="btn primary dashboard-create" href="/sources"><Icon name="plus" size={16} /> Tạo video mới</Link></div>
       <div className="dashboard-welcome-orbit" aria-hidden="true"><span className="dashboard-orbit-ring ring-outer" /><span className="dashboard-orbit-ring ring-inner" /><span className="dashboard-orbit-core"><Icon name="play" size={29} /></span><span className="dashboard-orbit-node node-spark"><Icon name="spark" size={16} /></span><span className="dashboard-orbit-node node-sound"><Icon name="download" size={15} /></span><span className="dashboard-orbit-point" /></div>
     </section>
+    <WorkspaceAssistant client={client} connected={status === "connected"} check={check} />
     <section className="dashboard-overview" aria-label="Tổng quan công việc">
       <div className="dashboard-overview-grid">{[
         ["play", "Video nguồn", stats.total_videos], ["download", "Đã tải", stats.downloaded], ["spark", "Thành phẩm", stats.outputs], ["settings", "Đang xử lý", !isGuest && status === "connected" ? jobs.length : null],
@@ -140,11 +159,10 @@ export function Dashboard() {
           </div>
         </section>
       )}
-      {status === "connected" && jobs.length > 0 && <div className="dashboard-active-jobs">{jobs.slice(0, 2).map((job) => <div className="dashboard-active-job" key={job.id || job.job_key || `${jobVideoId(job)}-${job.mode}`}><div><strong>{jobVideoId(job)}</strong><small>{stageLabel(job.stage)} · {modeLabel(job.mode)}</small></div><span>{progressValue(job.progress)}%</span><div className="dashboard-active-track"><i style={{ width: `${progressValue(job.progress)}%` }} /></div>{ACTIVE_JOBS.has(job.status) && <button type="button" disabled={stopping === jobVideoId(job)} onClick={() => stopJob(job)}>{stopping === jobVideoId(job) ? "Đang dừng…" : "Dừng"}</button>}</div>)}{jobs.length > 2 && <Link href="/history">Xem thêm {jobs.length - 2} job →</Link>}</div>}
+      {status === "connected" && jobs.length > 0 && <div className="dashboard-active-jobs">{jobs.slice(0, 2).map((job) => <div className="dashboard-active-job" key={job.id || job.job_key || `${jobVideoId(job)}-${job.mode}`}><div><strong>{jobVideoId(job)}</strong><small title={job.message || ""}>{job.message || stageLabel(job.stage)} · {modeLabel(job.mode)}</small></div><span>{progressValue(job.progress ?? job.percent)}%</span><div className="dashboard-active-track"><i style={{ width: `${progressValue(job.progress ?? job.percent)}%` }} /></div>{ACTIVE_JOBS.has(job.status) && <button type="button" disabled={stopping === jobVideoId(job)} onClick={() => stopJob(job)}>{stopping === jobVideoId(job) ? "Đang dừng…" : "Dừng"}</button>}</div>)}{jobs.length > 2 && <Link href="/history">Xem thêm {jobs.length - 2} job →</Link>}</div>}
     </section>
     {!isGuest && <MxhConnectionCompact youtube={youtube} social={social} className="dashboard-mxh-bar" />}
     {!isGuest && <ChannelAnalytics youtube={youtube.connection} social={social} />}
-    <WorkspaceAssistant client={client} connected={status === "connected"} check={check} />
     <DashboardRecentJobs client={client} items={!isGuest && status === "connected" ? data?.recent_jobs || [] : []} media={recentMedia} loading={!isGuest && status === "connected" && !data && !error} guest={isGuest} />
     <DashboardSuggestions />
     {status === "connected" && <ErrorMessage error={error} retry={load} />}

@@ -7539,17 +7539,18 @@ body.theme-xports {
 .theme-xports .dashboard-circles .assistant-hero h2 { margin: 10px 0 8px; color: #e5e5ed; font-size: clamp(25px,3vw,34px); font-weight: 550; letter-spacing: -.05em; }
 .theme-xports .dashboard-circles .assistant-hero h2 em { color: #92929e; }
 .theme-xports .dashboard-circles .assistant-hero p { color: #81818d; font-size: 12px; line-height: 1.6; }
-.theme-xports .dashboard-circles .assistant-new-chat { min-height: 32px; border: 1px solid #34343c; border-radius: 999px; padding-inline: 12px; color: #b4b4c0; background: #18181c; font-size: 10px; }
+.theme-xports .dashboard-circles .assistant-new-chat { min-height: 32px; border: 1px solid #34343c; border-radius: 7px 2px 7px 2px; padding-inline: 12px; color: #b4b4c0; background: #18181c; font-size: 10px; }
 .theme-xports .dashboard-circles .assistant-starters { gap: 7px; margin-bottom: 12px; }
-.theme-xports .dashboard-circles .assistant-starters button { min-height: 32px; border: 1px solid #2d2d35; border-radius: 999px; padding-inline: 11px; color: #a9a9b6; background: #131316; font-size: 10px; font-weight: 500; }
-.theme-xports .dashboard-circles .assistant-starters button:hover { border-color: #5a5a65; color: #e9e9f0; background: #202026; }
-.theme-xports .dashboard-circles .assistant-starters .icon { color: #a0a0ad; }
-.theme-xports .dashboard-circles .assistant-composer { min-height: 128px; border: 1px solid #36363f; border-radius: 18px; padding: 14px; background: #121215; box-shadow: inset 0 1px #ffffff04; }
-.theme-xports .dashboard-circles .assistant-composer:focus-within { border-color: #868691; box-shadow: 0 0 0 3px #ffffff04; }
-.theme-xports .dashboard-circles .assistant-composer textarea { min-height: 65px; border: 0; padding: 2px 3px 7px; color: #d2d2dc; background: transparent; box-shadow: none; font-size: 13px; }
+.theme-xports .dashboard-circles .assistant-starters button { min-height: 32px; border: 1px solid #2d2d35; border-radius: 7px 2px 7px 2px; padding-inline: 11px; color: #a9a9b6; background: #131316; font-size: 10px; font-weight: 500; }
+.theme-xports .dashboard-circles .assistant-starters button:hover { border-color: rgb(239 68 68 / 45%); color: #f4f4f6; background: #1d1517; }
+.theme-xports .dashboard-circles .assistant-starters .icon { color: #ef4444; }
+.theme-xports .dashboard-circles .assistant-composer { min-height: 128px; border: 1px solid #36363f; border-radius: 10px 3px 10px 3px; padding: 14px; background: #121215; box-shadow: inset 0 1px #ffffff04; }
+.theme-xports .dashboard-circles .assistant-composer:focus-within { border-color: rgb(239 68 68 / 58%); box-shadow: 0 0 0 2px rgb(239 68 68 / 14%); }
+.theme-xports .dashboard-circles .assistant-composer textarea,
+.theme-xports .dashboard-circles .assistant-composer textarea:is(:hover, :focus, :focus-visible) { min-height: 65px; border: 0 !important; outline: none !important; padding: 2px 3px 7px; color: #d2d2dc; background: transparent !important; box-shadow: none !important; font-size: 13px; }
 .theme-xports .dashboard-circles .assistant-composer textarea::placeholder { color: #666673; }
 .theme-xports .dashboard-circles .assistant-tool { min-height: 30px; color: #8d8d9b; font-size: 10px; }
-.theme-xports .dashboard-circles .assistant-send { min-width: 63px; min-height: 33px; border: 1px solid #e3e3e9; border-radius: 999px; padding: 0 12px; color: #19191e; background: #e3e3e9; font-size: 11px; }
+.theme-xports .dashboard-circles .assistant-send { min-width: 63px; min-height: 33px; border: 1px solid #ef4444; border-radius: 7px 2px 7px 2px; padding: 0 12px; color: #ffffff; background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%); font-size: 11px; }
 .theme-xports .dashboard-circles .assistant-note { color: #646471; font-size: 9px; line-height: 1.6; }
 .theme-xports .dashboard-circles .dashboard-section-title { margin-bottom: 13px; }
 .theme-xports .dashboard-circles .dashboard-section-title h2 { display: flex; align-items: center; gap: 8px; color: #d2d2dd; font-size: 14px; font-weight: 550; letter-spacing: -.015em; }
@@ -13284,16 +13285,16 @@ html:not([data-theme="light"]) body.theme-xports .nav-item.active > :is(span:fir
 html:not([data-theme="light"]) body.theme-xports .nav-item.active .sidebar-favorite-icon {
   color: #f87171 !important;
 }
-html:not([data-theme="light"]) body.theme-xports :is(.panel, .studio-hero, .v13-manager, .source-youtube-banner, .mxh-connect-bar, .settings-card, .tracked-channel-card, .library-card, .series-card) {
+html:not([data-theme="light"]) body.theme-xports :is(.panel, .studio-hero, .v13-manager, .source-youtube-banner, .mxh-connect-bar, .settings-card, .tracked-channel-card, .library-card, .series-card, .workspace-assistant) {
   border-radius: 11px 3px 11px 3px !important;
 }
-html:not([data-theme="light"]) body.theme-xports :is(.btn.primary, .btn-primary, .primary) {
+html:not([data-theme="light"]) body.theme-xports :is(.btn.primary, .btn-primary, .primary, .assistant-send) {
   border-color: #ef4444 !important;
   border-radius: 7px 2px 7px 2px !important;
   background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%) !important;
   color: #ffffff !important;
 }
-html:not([data-theme="light"]) body.theme-xports :is(.btn.primary, .btn-primary, .primary):hover:not(:disabled) {
+html:not([data-theme="light"]) body.theme-xports :is(.btn.primary, .btn-primary, .primary, .assistant-send):hover:not(:disabled) {
   border-color: #f87171 !important;
   background: linear-gradient(135deg, #f87171 0%, #dc2626 100%) !important;
   color: #ffffff !important;
@@ -13302,12 +13303,28 @@ html:not([data-theme="light"]) body.theme-xports :is(.btn.primary, .btn-primary,
 html:not([data-theme="light"]) body.theme-xports :is(.btn, .local-engine-action, .theme-toggle-btn, .quick-nav-trigger) {
   border-radius: 7px 2px 7px 2px !important;
 }
-html:not([data-theme="light"]) body.theme-xports :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea) {
+html:not([data-theme="light"]) body.theme-xports :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea):not(.assistant-composer textarea):not(.search-field input):not(.files-search-field input):not(.auth-input-wrap input):not(.guest-source-input input):not(.guest-browse-search input) {
   border-radius: 8px 2px 8px 2px !important;
 }
-html:not([data-theme="light"]) body.theme-xports :is(input, select, textarea):focus {
+html:not([data-theme="light"]) body.theme-xports :is(input, select, textarea):not(.assistant-composer textarea):not(.search-field input):not(.files-search-field input):not(.auth-input-wrap input):not(.guest-source-input input):not(.guest-browse-search input):focus {
   border-color: rgb(239 68 68 / 65%) !important;
+  outline: none !important;
   box-shadow: 0 0 0 2px rgb(239 68 68 / 16%) !important;
+}
+html:not([data-theme="light"]) body.theme-xports .assistant-composer {
+  border-radius: 10px 3px 10px 3px !important;
+}
+html:not([data-theme="light"]) body.theme-xports .assistant-composer:focus-within {
+  border-color: rgb(239 68 68 / 58%) !important;
+  box-shadow: 0 0 0 2px rgb(239 68 68 / 14%) !important;
+}
+html:not([data-theme="light"]) body.theme-xports :is(.assistant-composer textarea, .search-field input, .files-search-field input, .auth-input-wrap input, .guest-source-input input, .guest-browse-search input),
+html:not([data-theme="light"]) body.theme-xports :is(.assistant-composer textarea, .search-field input, .files-search-field input, .auth-input-wrap input, .guest-source-input input, .guest-browse-search input):is(:hover, :focus, :focus-visible) {
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  border-radius: 0 !important;
 }
 html:not([data-theme="light"]) body.theme-xports :is(.setting-status, .badge, .status-pill, .tag-chip, .mode-badge) {
   border-radius: 6px 2px 6px 2px !important;
@@ -14948,13 +14965,28 @@ html[data-theme="light"] {
   --ds-focus-color: rgba(15, 23, 42, 0.36);
 }
 
-/* Remove all purple focus/hover glows across legacy & React controls. */
-body.theme-xports :is(input, select, textarea):is(:focus, :focus-visible),
-body.theme-xports :is(.search-field, .files-search-field, .auth-input-wrap):focus-within {
+/* Remove all purple focus/hover glows across legacy & React controls without drawing square boxes inside wrapper inputs. */
+body.theme-xports :is(input, select, textarea):not(.assistant-composer textarea):focus {
   border-color: var(--ds-focus-color) !important;
-  outline: 1px solid var(--ds-focus-color) !important;
-  outline-offset: 1px;
+  outline: none !important;
   box-shadow: none !important;
+}
+
+body.theme-xports :is(input, select, textarea):not(.assistant-composer textarea):focus-visible,
+body.theme-xports :is(.search-field, .files-search-field, .auth-input-wrap, .assistant-composer):focus-within {
+  border-color: var(--ds-focus-color) !important;
+  outline: none !important;
+  box-shadow: 0 0 0 2px rgb(239 68 68 / 14%) !important;
+}
+
+body.theme-xports :is(.assistant-composer textarea, .search-field input, .files-search-field input, .auth-input-wrap input, .guest-source-input input, .guest-browse-search input):is(:hover, :focus, :focus-visible) {
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+body.theme-xports :is(button, a, summary, [role="button"]):focus {
+  outline: none !important;
 }
 
 body.theme-xports :is(button, a, summary, [role="button"]):focus-visible {
@@ -14962,7 +14994,7 @@ body.theme-xports :is(button, a, summary, [role="button"]):focus-visible {
   outline-offset: 2px;
 }
 
-body.theme-xports :is(input, select, textarea):hover:not(:disabled) {
+body.theme-xports :is(input, select, textarea):not(.assistant-composer textarea):hover:not(:disabled) {
   border-color: var(--ds-border-hover) !important;
   box-shadow: none !important;
 }

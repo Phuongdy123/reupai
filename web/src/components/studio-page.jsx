@@ -66,14 +66,14 @@ const YOUTUBE_PROFILES = [
     id: "yt_cinema",
     name: "Review Tổng Tài / Phim Full",
     tag: "ĂN TIỀN",
-    desc: "LaMa HD xóa sub · Chống Reused · Tách lời + Nhạc Lo-fi sạch",
+    desc: "Delogo nhanh · Chống Reused · Tách lời + Nhạc Lo-fi sạch",
     mode: "voiceover",
     voice: "Hải Đăng",
     ttsSpeed: 1.0,
     subtitleStyle: "cinema",
     originalVolume: 0.12,
     musicMood: "lofi",
-    blurMode: "inpaint",
+    blurMode: "delogo",
     antiReuse: true,
     vocalSeparation: true,
     trimSilence: false,
@@ -92,7 +92,7 @@ const YOUTUBE_PROFILES = [
     subtitleStyle: "minimal",
     originalVolume: 0.12,
     musicMood: "epic",
-    blurMode: "inpaint",
+    blurMode: "delogo",
     antiReuse: true,
     vocalSeparation: true,
     trimSilence: false,
@@ -152,7 +152,7 @@ const SHORTS_PROFILES = [
     subtitleStyle: "bold",
     originalVolume: 0.1,
     musicMood: "action",
-    blurMode: "inpaint",
+    blurMode: "delogo",
     antiReuse: true,
     vocalSeparation: true,
     trimSilence: true,
@@ -171,7 +171,7 @@ const SHORTS_PROFILES = [
     subtitleStyle: "bold",
     originalVolume: 0.08,
     musicMood: "",
-    blurMode: "inpaint",
+    blurMode: "delogo",
     antiReuse: true,
     vocalSeparation: true,
     trimSilence: true,
@@ -190,7 +190,7 @@ const SHORTS_PROFILES = [
     subtitleStyle: "neon",
     originalVolume: 0.12,
     musicMood: "epic",
-    blurMode: "inpaint",
+    blurMode: "delogo",
     antiReuse: true,
     vocalSeparation: true,
     trimSilence: false,
@@ -355,7 +355,8 @@ export function StudioPage({ mode = "youtube" }) {
   const [ttsSpeed, setTtsSpeed] = useState(isYoutube ? 1.0 : 1.15);
   const [subtitleStyle, setSubtitleStyle] = useState(isYoutube ? "cinema" : "bold");
   const [originalVolume, setOriginalVolume] = useState(0.12);
-  const [blurMode, setBlurMode] = useState("inpaint");
+  const [blurMode, setBlurMode] = useState("delogo");
+  const [cleanVideoAi, setCleanVideoAi] = useState(false);
   const [antiReuse, setAntiReuse] = useState(true);
   const [vocalSeparation, setVocalSeparation] = useState(true);
   const [trimSilence, setTrimSilence] = useState(!isYoutube);
@@ -916,7 +917,7 @@ export function StudioPage({ mode = "youtube" }) {
       music_volume: musicVolume,
       auto_brand_blur: Boolean(autoBrandBlur),
       blur_mode: blurMode,
-      clean_video_ai: Boolean(autoBrandBlur) && blurMode === "inpaint",
+      clean_video_ai: Boolean(cleanVideoAi),
       clean_video_mode: blurMode,
       anti_reuse: Boolean(antiReuse),
       anti_reuse_zoom: antiReuse ? 1.04 : 1.0,
@@ -1215,8 +1216,8 @@ export function StudioPage({ mode = "youtube" }) {
           <label>
             Xóa chữ gốc
             <select value={blurMode} onChange={(e) => setBlurMode(e.target.value)}>
-              <option value="inpaint">Xóa sạch AI (LaMa HD)</option>
-              <option value="delogo">Nội suy mượt (Delogo)</option>
+              <option value="delogo">Nội suy mượt (Delogo · Nhanh)</option>
+              <option value="inpaint">Xóa vùng sub AI (LaMa)</option>
               <option value="blur">Làm mờ (Boxblur)</option>
             </select>
           </label>
@@ -1233,6 +1234,10 @@ export function StudioPage({ mode = "youtube" }) {
           <label className="studio-check-pill">
             <input type="checkbox" checked={autoBrandBlur} onChange={(e) => setAutoBrandBlur(e.target.checked)} />
             <span>Che Watermark</span>
+          </label>
+          <label className="studio-check-pill" title="Tái tạo toàn khung hình bằng LaMa AI HD (chỉ bật khi video dính logo/chữ dày đặc, xử lý chậm hơn)">
+            <input type="checkbox" checked={cleanVideoAi} onChange={(e) => setCleanVideoAi(e.target.checked)} />
+            <span>Sạch nền AI toàn khung</span>
           </label>
           <label className="studio-check-pill" title="Zoom nhẹ + chỉnh nhịp + đổi màu chống Reused Content">
             <input type="checkbox" checked={antiReuse} onChange={(e) => setAntiReuse(e.target.checked)} />
