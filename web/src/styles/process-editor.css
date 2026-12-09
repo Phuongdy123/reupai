@@ -41,7 +41,7 @@ body.theme-xports #processConfigDialog.tour-active .process-config-preview { min
 body.theme-xports #processConfigDialog .process-preview-poster { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .24; filter: grayscale(.3); pointer-events: none; }
 body.theme-xports #processConfigDialog .process-preview-poster[hidden],
 body.theme-xports #processConfigDialog[data-preview-state="ready"] .process-preview-poster { display: none !important; }
-body.theme-xports #processConfigDialog:not([data-preview-state="ready"]) .process-preview-stage { display: none; }
+body.theme-xports #processConfigDialog:not([data-preview-state="ready"]) .process-preview-stage { display: none !important; }
 body.theme-xports #processConfigDialog .process-preview-stage { position: relative; display: grid; place-items: center; width: 100%; max-width: 100%; margin: 0 auto; background: transparent; line-height: 0; }
 body.theme-xports #processConfigDialog .process-config-preview video,
 body.theme-xports #processConfigDialog .process-preview-stage[data-aspect] video { width: auto; height: auto; max-width: 100%; max-height: min(46dvh, 420px); aspect-ratio: auto; object-fit: contain; border-radius: 0; }
@@ -316,9 +316,9 @@ body.theme-xports #processConfigDialog .process-stage-metric-badge { display: in
 body.theme-xports #processConfigDialog .process-expand-stage-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; font-size: 11px; font-weight: 600; }
 
 body.theme-xports #processConfigDialog .process-config-showcase.is-stage-expanded { position: fixed; inset: 14px; z-index: 90; margin: 0; padding: 14px 16px; border-radius: 10px; border: 1px solid #35353c; background: #101012; box-shadow: 0 28px 80px rgba(0, 0, 0, 0.88); display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
-body.theme-xports #processConfigDialog .process-config-showcase.is-stage-expanded .process-config-preview { flex: 1 1 auto; min-height: 0; max-height: none; height: auto; display: flex; align-items: center; justify-content: center; background: #09090b; border-radius: 8px; }
-body.theme-xports #processConfigDialog .process-config-showcase.is-stage-expanded .process-preview-stage { width: 100%; height: 100%; max-height: 100%; display: flex; align-items: center; justify-content: center; }
-body.theme-xports #processConfigDialog .process-config-showcase.is-stage-expanded video#processConfigPreview { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+body.theme-xports #processConfigDialog .process-config-showcase.is-stage-expanded .process-config-preview { flex: 1 1 auto; min-height: 0; max-height: none; height: auto; padding: 8px; display: flex; align-items: center; justify-content: center; background: #09090b; border-radius: 8px; }
+body.theme-xports #processConfigDialog[data-preview-state="ready"] .process-config-showcase.is-stage-expanded .process-preview-stage { width: fit-content; height: fit-content; max-width: 100%; max-height: 100%; display: grid; place-items: center; }
+body.theme-xports #processConfigDialog .process-config-showcase.is-stage-expanded video#processConfigPreview { max-width: 100%; max-height: 100%; object-fit: fill; }
 body.theme-xports #processConfigDialog .process-config-showcase.is-stage-expanded .process-video-info,
 body.theme-xports #processConfigDialog .process-config-showcase.is-stage-expanded .process-copyright-card,
 body.theme-xports #processConfigDialog .process-config-showcase.is-stage-expanded .process-showcase-subbar { display: none !important; }

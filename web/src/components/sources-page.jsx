@@ -154,7 +154,7 @@ export function SourcesPage() {
       .source-runtime-host #processConfigDialog .process-config-preview {
         width: 100%; max-width: 100%; margin: 0;
       }
-      .source-runtime-host #processConfigDialog .process-config-preview video {
+      .source-runtime-host #processConfigDialog .process-config-showcase:not(.is-stage-expanded) .process-config-preview video {
         max-height: min(46vh, 520px); max-width: 100%; width: auto; height: auto; object-fit: contain;
       }
       .source-runtime-host #processConfigPreviewEmpty {

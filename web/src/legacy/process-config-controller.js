@@ -1659,6 +1659,25 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     };
     dialog._syncLogoOverlay = syncLogoOverlay;
 
+    const fitExpandedPreviewSize = () => {
+        if (!showcaseEl || !preview) return;
+        const expanded = showcaseEl.classList.contains('is-stage-expanded');
+        if (!expanded || !preview.videoWidth || !preview.videoHeight) {
+            preview.style.width = '';
+            preview.style.height = '';
+            return;
+        }
+        const wrap = dialog.querySelector('#processConfigPreviewWrap');
+        if (!wrap) return;
+        const availW = Math.max(240, wrap.clientWidth - 16);
+        const availH = Math.max(180, wrap.clientHeight - 16);
+        const scale = Math.min(availW / preview.videoWidth, availH / preview.videoHeight);
+        if (Number.isFinite(scale) && scale > 0) {
+            preview.style.width = `${Math.max(1, Math.floor(preview.videoWidth * scale))}px`;
+            preview.style.height = `${Math.max(1, Math.floor(preview.videoHeight * scale))}px`;
+        }
+    };
+
     const setStageExpanded = (expanded) => {
         if (!showcaseEl) return;
         const next = Boolean(expanded);
@@ -1671,11 +1690,19 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         }
         window.requestAnimationFrame(() => {
             if (isCurrent()) {
+                fitExpandedPreviewSize();
                 drawSelection();
                 syncLogoOverlay();
             }
         });
     };
+
+    window.addEventListener('resize', () => {
+        if (!isCurrent() || !showcaseEl?.classList.contains('is-stage-expanded')) return;
+        fitExpandedPreviewSize();
+        drawSelection();
+        syncLogoOverlay();
+    }, { signal });
 
     if (expandStageBtn) {
         expandStageBtn.onclick = () => {
@@ -2398,6 +2425,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         dialog.querySelector('#processConfigDuration').textContent = formatDuration(preview.duration) || dialog.querySelector('#processConfigDuration').textContent;
         dialog.querySelector('#processConfigResolution').textContent = `${preview.videoWidth} × ${preview.videoHeight}`;
         dialog.querySelector('#processConfigRatio').textContent = formatVideoRatio({ width: preview.videoWidth, height: preview.videoHeight }) || 'Chưa rõ';
+        fitExpandedPreviewSize();
         drawSelection();
         dialog._renderSubtitleStylePreview?.();
     };
