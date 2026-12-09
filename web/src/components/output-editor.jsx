@@ -368,7 +368,41 @@ export function OutputEditor({ client, item, onClose, onQueued, onError }) {
                   </div>
                   <label><span>Tốc độ đọc <output>{Number(ttsSpeed).toFixed(2)}x</output></span><input type="range" min="0.5" max="1.6" step="0.05" value={ttsSpeed} onChange={(event) => { setTtsSpeed(Number(event.target.value)); if (item.mode !== "voiceover") setAddVoice(true); }} /></label>
                 </section>
-                <OutputTranscriptEditor cues={cues} supported={Boolean(meta?.subtitle_edit_supported)} onChange={(index,key,value)=>setCues(current=>current.map((cue,i)=>i===index?{...cue,[key]:value}:cue))} onSeek={cue=>{ const video=videoRef.current; if(video) { video.currentTime=Number(cue.start); cueEnd.current=Number(cue.end); video.play().catch(()=>{}); } }} />
+                <OutputTranscriptEditor
+                  cues={cues}
+                  supported={Boolean(meta?.subtitle_edit_supported)}
+                  onChange={(index, key, value) => setCues(current => current.map((cue, i) => i === index ? { ...cue, [key]: value } : cue))}
+                  onSeek={(cue, opts = {}) => {
+                    const startSec = Math.max(0, Number(cue?.start) || 0);
+                    const endSec = Math.max(startSec, Number(cue?.end) || startSec);
+                    const autoplay = opts.autoplay !== false;
+                    const applySeek = (vid) => {
+                      if (!vid) return;
+                      try { vid.currentTime = startSec; } catch {}
+                      if (autoplay) {
+                        cueEnd.current = endSec;
+                        vid.play().catch(() => {});
+                      } else {
+                        cueEnd.current = null;
+                        vid.pause();
+                      }
+                    };
+                    if (previewSource && resultUrl) {
+                      setPreviewSource(false);
+                      window.setTimeout(() => {
+                        const vid = videoRef.current;
+                        if (!vid) return;
+                        if (vid.readyState >= 1) applySeek(vid);
+                        else vid.addEventListener("loadedmetadata", () => applySeek(vid), { once: true });
+                      }, 40);
+                      return;
+                    }
+                    const video = videoRef.current;
+                    if (!video) return;
+                    if (video.readyState >= 1) applySeek(video);
+                    else video.addEventListener("loadedmetadata", () => applySeek(video), { once: true });
+                  }}
+                />
               </>}
 
               {activeTab === "regions" && <div className="output-editor-regions-pane">
