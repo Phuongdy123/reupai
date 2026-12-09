@@ -291,6 +291,94 @@ class PerformanceOptimizationsTests(unittest.TestCase):
             self.assertEqual(len(ep_res["episodes"]), 2)
             self.assertEqual(ep_res["episodes"][0]["video_id"], "BV1TEST12345_p1")
 
+    def test_batch_queue_metadata_update_and_auto_remove_on_process(self):
+        import local_engine as le
+        from services.batch_queue import DesktopBatchQueue
+
+        with tempfile.TemporaryDirectory() as tmp:
+            q = DesktopBatchQueue(state_path=Path(tmp) / "batch_queue.json")
+            added = q.enqueue(
+                [
+                    {
+                        "video_id": "BV1QUEUE0001",
+                        "url": "https://www.bilibili.com/video/BV1QUEUE0001",
+                        "title": "Video test queue",
+                        "channel": "bilibili_discover",
+                        "cover_url": "https://i0.hdslb.com/test.jpg",
+                        "duration": 185,
+                        "play_count": 12000,
+                        "platform": "bilibili",
+                        "mode": "voiceover",
+                        "boost_level": 60,
+                        "config": {"voice": "Trúc Ly", "subtitle_style": "minimal"},
+                    }
+                ]
+            )
+            self.assertEqual(len(added), 1)
+            item_id = added[0]["id"]
+
+            # Re-enqueuing same video_id deduplicates & updates metadata/config
+            q.enqueue(
+                [
+                    {
+                        "video_id": "BV1QUEUE0001",
+                        "title": "Video test queue updated",
+                        "mode": "subtitle",
+                        "boost_level": 80,
+                        "config": {"voice": "Nam Minh"},
+                    }
+                ]
+            )
+            snap = q.snapshot()
+            self.assertEqual(len(snap["items"]), 1)
+            self.assertEqual(snap["items"][0]["title"], "Video test queue updated")
+            self.assertEqual(snap["items"][0]["cover_url"], "https://i0.hdslb.com/test.jpg")
+            self.assertEqual(snap["items"][0]["config"]["subtitle_style"], "minimal")
+            self.assertEqual(snap["items"][0]["config"]["voice"], "Nam Minh")
+
+            # update_item updates config cleanly
+            snap2 = q.update_item(item_id, mode="voiceover", boost_level=75, config={"anti_reuse": True})
+            self.assertEqual(snap2["items"][0]["mode"], "voiceover")
+            self.assertEqual(snap2["items"][0]["boost_level"], 75)
+            self.assertTrue(snap2["items"][0]["config"]["anti_reuse"])
+
+            # Processing a queued video via /api/process automatically removes it from the queue
+            body = le.ProcessRequest(
+                url="https://www.bilibili.com/video/BV1QUEUE0001",
+                video_id="BV1QUEUE0001",
+                channel="bilibili_discover",
+                mode="voiceover",
+            )
+            with patch.object(le, "desktop_batch_queue", q), \
+                 patch.object(le, "api_process", return_value={"status": "started"}), \
+                 patch("services.billing.billing_enabled", return_value=False):
+                out = le.process(body, True)
+                self.assertEqual(out["status"], "started")
+            self.assertEqual(len(q.snapshot()["items"]), 0)
+
+            # Auto-runner removes completed item from active items & logs to recent_completed
+            q.enqueue([{"video_id": "BV1AUTO00002", "title": "Auto video", "mode": "subtitle"}])
+            done_evt = __import__("threading").Event()
+
+            def fake_runner(item):
+                q.update_progress(item["id"], progress=65, stage="Đang dịch")
+                done_evt.set()
+
+            with patch("services.batch_queue.get_hardware_snapshot", return_value={"should_throttle": False, "recommended_boost_level": 50}), \
+                 patch("services.batch_queue.notify_desktop"):
+                q.start(fake_runner)
+                self.assertTrue(done_evt.wait(timeout=5.0))
+                # Wait briefly for loop to finish state transition
+                deadline = __import__("time").time() + 3.0
+                while __import__("time").time() < deadline and q.snapshot()["items"]:
+                    __import__("time").sleep(0.05)
+                q.stop()
+
+            final_snap = q.snapshot()
+            self.assertEqual(len(final_snap["items"]), 0)
+            self.assertEqual(len(final_snap["recent_completed"]), 1)
+            self.assertEqual(final_snap["recent_completed"][0]["video_id"], "BV1AUTO00002")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEngine } from "./engine-provider";
+import { QUEUE_EVENT_NAME } from "../lib/queue-events";
 import { useBilling } from "./billing-provider";
 import { Icon } from "./icon";
 import { EngineUpdateNotice } from "./engine-update-notice";
@@ -17,7 +18,7 @@ import { PublicFooter } from "./public-footer";
 import { useWorkspaceTheme } from "./workspace-theme";
 
 const groups = [
-  ["WORKSPACE", [["/app", "home", "Trang chủ"], ["/sources", "video", "Nguồn video"], ["/discover", "radio", "Khám phá & CC"]]],
+  ["WORKSPACE", [["/app", "home", "Trang chủ"], ["/sources", "video", "Nguồn video"], ["/queue", "clock", "Hàng đợi", "sidebarQueue"], ["/discover", "radio", "Khám phá & CC"]]],
   ["STUDIO CHUYÊN NGHIỆP", [["/studio/auto-pipeline", "sparkles", "Tự động hóa 1 Chạm"], ["/studio/youtube", "play", "YouTube Studio"], ["/studio/shorts", "sparkles", "Shorts Studio"], ["/studio/recap", "captions", "AI Review & Lịch"], ["/studio/thumbnail", "sparkles", "Thumbnail Studio"]]],
   ["THƯ VIỆN", [["/downloads", "download", "Video đã tải"], ["/outputs", "sparkles", "Thành phẩm"], ["/favorites", "heart", "Video yêu thích", "sidebarFavorites"], ["/collections", "folder", "Collections"], ["/series", "folder", "Series"], ["/history", "history", "Lịch sử"], ["/sources?view=tracked", "radio", "Nguồn theo dõi", "trackedSourcesNav"]]],
   ["TÀI KHOẢN", [["/profile", "user", "Hồ sơ"], ["/plans", "sparkles", "Gói dịch vụ"], ["/settings", "settings", "Cài đặt"], ["/help", "check", "Trợ giúp"], ["/feedback", "mail", "Gửi phản hồi"]]],
@@ -25,6 +26,7 @@ const groups = [
 const pages = {
   "/app": ["Trang chủ", "Trò chuyện với trợ lý và theo dõi công việc xử lý video"],
   "/sources": ["Nguồn video", "Tìm video nguồn, tải xuống và chạy Vietsub / Voice AI"],
+  "/queue": ["Hàng đợi xử lý", "Tự động xử lý lần lượt hoặc tùy chỉnh đầy đủ Vietsub / Voice / AI cho từng video đang chờ"],
   "/discover": ["Khám phá & Nguồn CC", "Tìm video YouTube hot, lọc nguồn Creative Commons (CC BY) & phát hiện video đột biến"],
   "/studio/auto-pipeline": ["Tự động hóa trọn gói 1 Chạm", "Tìm nguồn sạch → Dựng Video AI → Thumbnail 1280×720 → SEO → Hẹn lịch đa nền tảng"],
   "/studio/youtube": ["YouTube Studio", "Chọn lọc video ngang (16:9) & dài phù hợp để reup chuẩn YouTube"],
@@ -216,8 +218,8 @@ function DesktopStatusBar() {
 
   return (
     <Link
-      href="/settings"
-      title="Mở Trung tâm điều khiển Desktop"
+      href={running > 0 || queued > 0 ? "/queue" : "/settings"}
+      title={running > 0 || queued > 0 ? "Mở trang Hàng đợi xử lý" : "Mở Trung tâm điều khiển Desktop"}
       style={{
         position: "fixed",
         left: 0,
@@ -256,10 +258,150 @@ function DesktopStatusBar() {
   );
 }
 
+function QueueToastHost({ pathname }) {
+  const router = useRouter();
+  const [toast, setToast] = useState(null);
+  const timerRef = useRef(null);
+  const pausedRef = useRef(false);
+
+  const scheduleHide = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      if (!pausedRef.current) setToast(null);
+    }, 9000);
+  };
+
+  useEffect(() => {
+    const onQueueEvent = (event) => {
+      const detail = event?.detail || {};
+      if (!detail.showToast) return;
+      const added = Number(detail.added || 1);
+      const total = detail.totalQueued != null ? Number(detail.totalQueued) : null;
+      const titleText = detail.message
+        || (detail.title
+          ? `Đã đẩy “${detail.title}” vào Hàng đợi`
+          : `Đã đẩy ${added} video vào Hàng đợi`);
+      const subText = total != null
+        ? `Hiện có ${total} video trong hàng đợi · Chỉnh cấu hình hoặc để tự xử lý lần lượt.`
+        : "Bạn có thể chuyển sang Hàng đợi để chỉnh chi tiết hoặc để tự động xử lý.";
+      setToast({ id: detail.ts || Date.now(), title: titleText, sub: subText });
+      scheduleHide();
+    };
+    window.addEventListener(QUEUE_EVENT_NAME, onQueueEvent);
+    return () => {
+      window.removeEventListener(QUEUE_EVENT_NAME, onQueueEvent);
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pathname === "/queue") setToast(null);
+  }, [pathname]);
+
+  if (!toast) return null;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      onMouseEnter={() => { pausedRef.current = true; }}
+      onMouseLeave={() => { pausedRef.current = false; scheduleHide(); }}
+      style={{
+        position: "fixed",
+        right: "18px",
+        bottom: "36px",
+        zIndex: 95,
+        width: "min(390px, calc(100vw - 32px))",
+        padding: "13px 15px",
+        borderRadius: "12px 4px 12px 4px",
+        border: "1px solid rgb(239 68 68 / 45%)",
+        background: "linear-gradient(155deg, rgba(24, 15, 18, 0.97), rgba(12, 12, 16, 0.97))",
+        boxShadow: "0 16px 40px rgba(0, 0, 0, 0.55)",
+        color: "#f8fafc",
+        backdropFilter: "blur(10px)",
+        display: "flex",
+        flexDirection: "column",
+        gap: "10px",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "10px" }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "7px", marginBottom: "3px" }}>
+            <span style={{ width: "8px", height: "8px", borderRadius: "999px", background: "#ef4444", flexShrink: 0 }} />
+            <strong style={{ fontSize: "13px", color: "#fecaca", lineHeight: 1.35 }}>{toast.title}</strong>
+          </div>
+          <p style={{ margin: 0, fontSize: "11.5px", color: "#cbd5e1", lineHeight: 1.45 }}>{toast.sub}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setToast(null)}
+          aria-label="Đóng thông báo hàng đợi"
+          style={{
+            border: "none",
+            background: "transparent",
+            color: "#94a3b8",
+            fontSize: "16px",
+            lineHeight: 1,
+            cursor: "pointer",
+            padding: "2px 4px",
+          }}
+        >
+          ×
+        </button>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+        <button
+          type="button"
+          className="btn primary"
+          style={{ fontSize: "12px", minHeight: "30px", padding: "4px 12px" }}
+          onClick={() => {
+            setToast(null);
+            router.push("/queue");
+          }}
+        >
+          Chỉnh sửa &amp; Mở Hàng đợi →
+        </button>
+        <button
+          type="button"
+          className="btn"
+          style={{ fontSize: "11.5px", minHeight: "30px", padding: "4px 10px" }}
+          onClick={() => setToast(null)}
+        >
+          Ở lại trang này
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function AppShell({ children }) {
   const pathname = usePathname();
   const { isGuest, promptOpen, requestSignIn } = useGuestAccess();
-  const { preview } = useEngine();
+  const { preview, status: engineStatus, client: engineClient, capabilities: engineCaps } = useEngine();
+  const [queueBadgeCount, setQueueBadgeCount] = useState(0);
+  useEffect(() => {
+    if (preview || engineStatus !== "connected" || !engineClient || !engineCaps?.desktop_power_suite) {
+      setQueueBadgeCount(0);
+      return;
+    }
+    let active = true;
+    const syncCount = async () => {
+      try {
+        const q = await engineClient.json("/api/desktop/queue", { cache: "no-store" });
+        if (!active) return;
+        const c = q?.counts || {};
+        setQueueBadgeCount((c.running || 0) + (c.queued || 0) + (c.scheduled || 0));
+      } catch {}
+    };
+    syncCount();
+    const timer = setInterval(syncCount, 8000);
+    const onQueueUpdated = () => { void syncCount(); };
+    window.addEventListener(QUEUE_EVENT_NAME, onQueueUpdated);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener(QUEUE_EVENT_NAME, onQueueUpdated);
+    };
+  }, [preview, engineStatus, engineClient, engineCaps]);
   const [title, subtitle] = pages[pathname] || ["ReupAI", "Video workspace"];
   const [identity, setIdentity] = useState(() => {
     try {
@@ -354,20 +496,21 @@ export function AppShell({ children }) {
     return () => document.removeEventListener("pointerdown", closeMenu);
   }, []);
   useEffect(() => { setAccountOpen(false); setMobileNavOpen(false); }, [pathname]);
-  const quickLinks = [["/app", "Trang chủ"], ["/studio/auto-pipeline", "Tự động hóa 1 Chạm (Auto-Pipeline)"], ["/sources", "Nguồn video"], ["/discover", "Khám phá & Nguồn CC"], ["/studio/recap", "AI Review & Lịch 14 ngày"], ["/studio/thumbnail", "Thumbnail Studio"], ["/downloads", "Video đã tải"], ["/outputs", "Thành phẩm"], ["/history", "Lịch sử"], ["/profile", "Hồ sơ"], ["/plans", "Gói dịch vụ"], ["/settings", "Cài đặt"], ["/feedback", "Gửi phản hồi"]].filter(([, label]) => label.toLocaleLowerCase("vi-VN").includes(quickQuery.trim().toLocaleLowerCase("vi-VN")));
+  const quickLinks = [["/app", "Trang chủ"], ["/studio/auto-pipeline", "Tự động hóa 1 Chạm (Auto-Pipeline)"], ["/sources", "Nguồn video"], ["/queue", "Hàng đợi xử lý"], ["/discover", "Khám phá & Nguồn CC"], ["/studio/recap", "AI Review & Lịch 14 ngày"], ["/studio/thumbnail", "Thumbnail Studio"], ["/downloads", "Video đã tải"], ["/outputs", "Thành phẩm"], ["/history", "Lịch sử"], ["/profile", "Hồ sơ"], ["/plans", "Gói dịch vụ"], ["/settings", "Cài đặt"], ["/feedback", "Gửi phản hồi"]].filter(([, label]) => label.toLocaleLowerCase("vi-VN").includes(quickQuery.trim().toLocaleLowerCase("vi-VN")));
   return <><IconSprite />{!preview && <GeminiSetupRedirect />}<a className="workspace-skip" href="#workspace-main">Bỏ qua điều hướng</a><div className={`app-shell premium-workspace${pathname === "/app" ? " is-dashboard" : ""}${collapsed ? " is-collapsed" : ""}${mobileNavOpen ? " is-nav-open" : ""}`}>
     <PublicStarfield />
     {mobileNavOpen && <div className="sidebar-backdrop" aria-hidden="true" onClick={() => setMobileNavOpen(false)} />}
     <aside className="sidebar" id="workspace-sidebar" ref={sidebarRef} role={mobileNavOpen ? "dialog" : undefined} aria-modal={mobileNavOpen || undefined} aria-label="Điều hướng ReupAI">
       <button type="button" className="sidebar-mobile-close" onClick={() => setMobileNavOpen(false)} aria-label="Đóng điều hướng">×</button>
       <Link href="/app" className="brand" aria-label="ReupAI Dashboard"><span className="brand-mark"><img src="/images/reupai-logo.png" alt="" /></span><span className="brand-copy"><strong>ReupAI</strong><small>WORKSPACE</small></span></Link>
-      <nav className="nav" aria-label="Điều hướng chính">{groups.map(([label, links]) => <div className="nav-group" key={label}><span className="nav-label">{label}</span>{links.map(([href, icon, text, id]) => <Link id={id} key={href} href={href} title={text} aria-label={text} onClick={() => setMobileNavOpen(false)} className={`nav-item ${pathname === href.split("?")[0] ? "active" : ""}`}><span className="nav-icon">{icon === "mail" ? <Icon name="mail" size={17} /> : <svg className="ui-icon" aria-hidden="true"><use href={`#ui-${icon}`} /></svg>}</span><span>{text}</span></Link>)}{label === "TÀI KHOẢN" && identity?.role === "admin" && <Link className="nav-item" href="/admin/users"><span className="nav-icon"><Icon name="grid" size={17} /></span><span>Quản trị tài khoản</span></Link>}{label === "TÀI KHOẢN" && identity?.role === "admin" && <Link className={`nav-item ${pathname === "/admin/feedback" ? "active" : ""}`} href="/admin/feedback"><span className="nav-icon"><Icon name="mail" size={17} /></span><span>Phản hồi khách hàng</span></Link>}</div>)}</nav>
+      <nav className="nav" aria-label="Điều hướng chính">{groups.map(([label, links]) => <div className="nav-group" key={label}><span className="nav-label">{label}</span>{links.map(([href, icon, text, id]) => <Link id={id} key={href} href={href} title={text} aria-label={text} onClick={() => setMobileNavOpen(false)} className={`nav-item ${pathname === href.split("?")[0] ? "active" : ""}`}><span className="nav-icon">{icon === "mail" ? <Icon name="mail" size={17} /> : <svg className="ui-icon" aria-hidden="true"><use href={`#ui-${icon}`} /></svg>}</span><span>{text}</span>{href === "/queue" && queueBadgeCount > 0 && <span style={{ marginLeft: "auto", padding: "1px 7px", borderRadius: "999px", fontSize: "10.5px", fontWeight: 700, background: "rgb(239 68 68 / 24%)", border: "1px solid rgb(239 68 68 / 55%)", color: "#fecaca", fontVariantNumeric: "tabular-nums" }}>{queueBadgeCount}</span>}</Link>)}{label === "TÀI KHOẢN" && identity?.role === "admin" && <Link className="nav-item" href="/admin/users"><span className="nav-icon"><Icon name="grid" size={17} /></span><span>Quản trị tài khoản</span></Link>}{label === "TÀI KHOẢN" && identity?.role === "admin" && <Link className={`nav-item ${pathname === "/admin/feedback" ? "active" : ""}`} href="/admin/feedback"><span className="nav-icon"><Icon name="mail" size={17} /></span><span>Phản hồi khách hàng</span></Link>}</div>)}</nav>
       <DesktopStatusPill collapsed={collapsed} />
       <button type="button" className="sidebar-collapse" onClick={toggleSidebar} aria-expanded={!collapsed} aria-label={collapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng"} title={collapsed ? "Mở rộng" : "Thu gọn"}><Icon name="panel" size={18} /><span>Thu gọn thanh bên</span></button>
       <div className="sidebar-user"><AccountAvatar identity={identity} className="avatar" /><div className="sidebar-user-info"><strong>{identity?.name || (isGuest ? "Khách" : "Tài khoản")}</strong><small>{identity?.email || (isGuest ? "Khám phá ReupAI" : "REUPAI WORKSPACE")}</small></div><Link className="logout-icon" href="/profile" title="Hồ sơ tài khoản"><Icon name="user" size={17} /></Link></div>
     </aside>
     <main className="main" id="workspace-main" tabIndex={-1}><header className="topbar"><div className="workspace-page-heading"><button type="button" className="sidebar-mobile-toggle" ref={navToggleRef} onClick={() => setMobileNavOpen(true)} aria-label="Mở điều hướng" aria-expanded={mobileNavOpen} aria-controls="workspace-sidebar"><Icon name="menu" size={20} /></button><div><span className="topbar-kicker">REUPAI <i /> VIDEO WORKSPACE</span><h1>{title}</h1><p>{subtitle}</p></div></div><div className="workspace-account-actions"><button type="button" className="theme-toggle-btn" onClick={toggleTheme} title={theme === "light" ? "Chuyển sang giao diện Tối" : "Chuyển sang giao diện Sáng"} aria-label={theme === "light" ? "Chuyển sang giao diện Tối" : "Chuyển sang giao diện Sáng"}><Icon name={theme === "light" ? "moon" : "sun"} size={14} /><span>{theme === "light" ? "Tối" : "Sáng"}</span></button><button type="button" className="quick-nav-trigger" ref={quickTriggerRef} onClick={() => setQuickOpen(true)}><Icon name="search" size={16} /><span>Tìm chức năng</span><kbd>Ctrl K</kbd></button><StatusControl />{billing?.plan && <Link href="/plans" className={`plan-status-badge plan-status-${billing.plan}`} title="Xem gói dịch vụ"><span aria-hidden="true">{billing.plan === "pro" ? "✦" : billing.plan === "admin" ? "♛" : "●"}</span>{billing.plan === "admin" ? "ADMIN" : billing.plan.toUpperCase()}</Link>}{isGuest ? <button className="workspace-guest-signin" type="button" onClick={() => requestSignIn()}><Icon name="user" size={16} />Đăng nhập</button> : <div className="account-menu-wrap" ref={accountMenuRef}><button type="button" className="topbar-avatar" title="Quản lý tài khoản" aria-label="Mở menu tài khoản" aria-expanded={accountOpen} onClick={() => setAccountOpen((open) => !open)}><AccountAvatar identity={identity} /></button>{accountOpen && <div className="account-menu" role="menu"><div className="account-menu-header"><AccountAvatar identity={identity} /><div><strong>{identity?.name || "Tài khoản ReupAI"}</strong><small>{identity?.email || "Đang tải thông tin…"}</small></div></div>{billing?.plan && <Link href="/plans" className={`account-plan-current plan-status-${billing.plan}`}><span>{billing.plan === "pro" ? "✦" : billing.plan === "admin" ? "♛" : "●"}</span><span><small>GÓI ĐANG DÙNG</small><strong>{billing.plan === "admin" ? "ReupAI Admin" : billing.plan === "pro" ? "ReupAI Pro" : "ReupAI Free"}</strong></span><Icon name="chevron" size={15} /></Link>}<div className="account-menu-links"><Link href="/profile" role="menuitem"><Icon name="user" size={17} /><span>Quản lý tài khoản</span></Link><Link href="/plans" role="menuitem"><Icon name="spark" size={17} /><span>Gói dịch vụ</span></Link><Link href="/settings" role="menuitem"><Icon name="settings" size={17} /><span>Cài đặt</span></Link><Link href="/help" role="menuitem"><Icon name="check" size={17} /><span>Trợ giúp</span></Link><Link href="/feedback" role="menuitem"><Icon name="mail" size={17} /><span>Gửi phản hồi</span></Link>{identity?.role === "admin" && <Link href="/admin/feedback" role="menuitem"><Icon name="mail" size={17} /><span>Phản hồi khách hàng</span></Link>}</div><AccountSignOut menu /></div>}</div>}</div></header>{!preview && <EngineUpdateNotice />}<section className="page-content">{children}<PublicFooter variant="workspace" /></section></main>
     {quickOpen && <div className="quick-nav-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setQuickOpen(false); }}><div className="quick-nav-dialog" ref={quickDialogRef} role="dialog" aria-modal="true" aria-label="Tìm chức năng"><input autoFocus placeholder="Tìm chức năng ReupAI…" value={quickQuery} onChange={(event) => setQuickQuery(event.target.value)} /><div>{quickLinks.length ? quickLinks.map(([href, label]) => <Link key={href} href={href} onClick={() => { setQuickOpen(false); setQuickQuery(""); }}>{label}<span>↗</span></Link>) : <p>Không tìm thấy chức năng.</p>}</div><small>Esc để đóng</small></div></div>}
+    <QueueToastHost pathname={pathname} />
     <DesktopStatusBar />
   </div></>;
 }

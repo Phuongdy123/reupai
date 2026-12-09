@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 function formatBytes(bytes) {
@@ -284,9 +285,14 @@ export function DesktopControlCenter({ client, connected, supported }) {
 
         {/* 3. Batch Queue & Auto-Throttle */}
         <div style={{ padding: "12px 14px", borderRadius: "10px 3px 10px 3px", border: "1px solid rgb(255 255 255 / 9%)", background: "#111114" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "8px", flexWrap: "wrap" }}>
             <strong style={{ fontSize: "13px" }}>Hàng đợi hàng loạt &amp; Hẹn giờ</strong>
-            <span className="setting-status">{queue?.paused ? "Đang tạm dừng" : counts.running ? "Đang xử lý" : "Sẵn sàng"}</span>
+            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <span className="setting-status">{queue?.paused ? "Đang tạm dừng" : counts.running ? "Đang xử lý" : "Sẵn sàng"}</span>
+              <Link href="/queue" className="btn primary" style={{ fontSize: "11px", minHeight: "24px", padding: "2px 8px" }}>
+                Mở trang Hàng đợi →
+              </Link>
+            </div>
           </div>
           <div className="setting-row">
             <span>Trạng thái</span>

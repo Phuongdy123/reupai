@@ -15,6 +15,7 @@ import { DEFAULT_SHORTS_THEME, ShortsThemeDesigner } from "./shorts-theme-design
 import { VIETNAMESE_TTS_VOICES, playVoicePreview } from "../lib/tts-voices";
 import { prepareSourceInput, videoUrlForIdentity } from "../lib/source-url-input";
 import { releaseBillingToken, reserveBillingToken } from "../lib/billing-reserve";
+import { notifyQueueEnqueued } from "../lib/queue-events";
 
 function isDouyinLink(value) {
   return /(?:^|\.)?(?:douyin\.com|v\.douyin\.com|iesdouyin\.com)/i.test(String(value || ""));
@@ -1159,11 +1160,24 @@ export function StudioPage({ mode = "youtube" }) {
         .then(async (response) => response.ok && (await response.json()).enabled === false)
         .catch(() => false);
       if (allowQueueNow) {
-        const items = targets.map(buildStudioPayload).map(({ video_id, title, url, channel, mode, ...config }) => ({
-          video_id, title, url, channel, mode,
-          boost_level: boostGpu ? boostLevel : 0,
-          config,
-        }));
+        const items = targets.map((video) => {
+          const { video_id, title, url, channel, mode, ...config } = buildStudioPayload(video);
+          return {
+            video_id,
+            title,
+            url,
+            channel,
+            mode,
+            cover_url: video.thumbnail || video.cover_url || "",
+            cover_path: video.cover_path || "",
+            duration: Number(video.duration || video.duration_sec || 0),
+            play_count: Number(video.play_count || video.views || video.view_count || 0),
+            like_count: Number(video.like_count || 0),
+            platform: video.platform || "",
+            boost_level: boostGpu ? boostLevel : 0,
+            config,
+          };
+        });
         const result = await studioPost(client, "/api/desktop/queue/enqueue", {
           items,
           schedule_time: scheduleTime || undefined,
@@ -1171,6 +1185,13 @@ export function StudioPage({ mode = "youtube" }) {
         });
         for (const item of result.items || []) accepted.add(item.video_id);
         if (result.queue) setStudioQueue(result.queue);
+        const qCounts = result?.queue?.counts || {};
+        const totalQ = (qCounts.running || 0) + (qCounts.queued || 0) + (qCounts.scheduled || 0);
+        notifyQueueEnqueued({
+          added: result?.added || items.length,
+          totalQueued: totalQ,
+          title: items.length === 1 ? items[0].title : "",
+        });
       } else {
         for (const video of targets) {
           try {

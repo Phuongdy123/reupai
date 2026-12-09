@@ -2153,7 +2153,12 @@ def process(body: ProcessRequest, _: bool = Depends(require_token)):
     except BillingUnavailable as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     try:
-        return api_process(body, local_request())
+        res = api_process(body, local_request())
+        try:
+            desktop_batch_queue.remove_by_video_id(body.video_id, skip_running=True)
+        except Exception:
+            pass
+        return res
     except Exception:
         if enabled:
             finish(body.billing_token or "", "failed")
@@ -2326,7 +2331,8 @@ def _run_queued_batch_item(item: dict[str, Any]) -> None:
     resolved_url = _ensure_source_ready(video_id, channel, raw_url)
     modes = _normalize_process_modes(str(item.get("mode") or "subtitle"))
     proc_kwargs = {k: v for k, v in cfg.items() if k in ProcessRequest.model_fields and k not in {"video_id", "channel", "mode", "url"}}
-    for mode in modes:
+    item_id = str(item.get("id") or "")
+    for mode_idx, mode in enumerate(modes):
         body = ProcessRequest(
             url=resolved_url,
             video_id=video_id,
@@ -2334,6 +2340,7 @@ def _run_queued_batch_item(item: dict[str, Any]) -> None:
             mode=mode,
             **proc_kwargs,
         )
+        desktop_batch_queue.update_progress(item_id, progress=1, stage=f"Khởi động ({mode})")
         api_process(body, local_request())
         deadline = time.time() + 6 * 3600
         finished = False
@@ -2341,6 +2348,10 @@ def _run_queued_batch_item(item: dict[str, Any]) -> None:
             time.sleep(2.0)
             st = api_process_status(video_id=video_id, channel=channel, mode=mode)
             status = str((st or {}).get("status") or "").lower()
+            raw_pct = int((st or {}).get("progress") or 0)
+            scaled_pct = int(((mode_idx * 100) + raw_pct) / max(1, len(modes)))
+            stage_txt = str((st or {}).get("stage") or (st or {}).get("message") or "").strip()
+            desktop_batch_queue.update_progress(item_id, progress=scaled_pct, stage=stage_txt or f"Đang xử lý ({mode})")
             if status in {"completed", "done"}:
                 finished = True
                 break
@@ -2426,9 +2437,27 @@ def desktop_queue_enqueue(payload: dict[str, Any], _: bool = Depends(require_tok
 @app.post("/api/desktop/queue/control")
 def desktop_queue_control(payload: dict[str, Any], _: bool = Depends(require_token)):
     action = str(payload.get("action") or "").strip().lower()
-    if action not in {"pause", "resume", "clear_done", "cancel", "remove", "retry", "run_now"}:
+    if action not in {"pause", "resume", "clear_done", "clear_all", "cancel", "remove", "remove_video", "retry", "run_now"}:
         raise HTTPException(status_code=400, detail="Thao tác hàng đợi không hợp lệ.")
-    return desktop_batch_queue.control(action, item_id=payload.get("item_id"))
+    return desktop_batch_queue.control(
+        action,
+        item_id=payload.get("item_id"),
+        video_id=payload.get("video_id"),
+    )
+
+
+@app.post("/api/desktop/queue/update")
+def desktop_queue_update(payload: dict[str, Any], _: bool = Depends(require_token)):
+    item_id = str(payload.get("item_id") or "").strip()
+    if not item_id:
+        raise HTTPException(status_code=400, detail="Thiếu item_id để cập nhật hàng đợi.")
+    return desktop_batch_queue.update_item(
+        item_id,
+        mode=payload.get("mode"),
+        channel=payload.get("channel"),
+        boost_level=payload.get("boost_level"),
+        config=payload.get("config") if isinstance(payload.get("config"), dict) else None,
+    )
 
 
 @app.post("/api/desktop/queue/schedule")

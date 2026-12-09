@@ -328,42 +328,107 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     }
     if (enqueueBtn) {
         enqueueBtn.hidden = !hasPowerSuite;
+        const isEditingQueued = Boolean(video.queue_item_id);
+        if (isEditingQueued) {
+            enqueueBtn.textContent = 'Lưu cấu hình hàng đợi';
+            enqueueBtn.title = 'Lưu toàn bộ thiết lập hiện tại vào mục này trong Hàng đợi';
+        }
         enqueueBtn.onclick = async () => {
             enqueueBtn.disabled = true;
             const origText = enqueueBtn.textContent;
-            enqueueBtn.textContent = 'Đang xếp hàng…';
+            enqueueBtn.textContent = isEditingQueued ? 'Đang lưu cấu hình…' : 'Đang xếp hàng…';
             try {
                 const boostLvl = Number(dialog.querySelector('#processBoostGpuLevel')?.value ?? 50);
-                const channelName = card.querySelector('.channel')?.value || video.active_channel || 'default';
+                const channelName = card.querySelector('.channel')?.value || video.active_channel || video.channel || 'default';
+                const val = (id, fallback = '') => dialog.querySelector(`#${id}`)?.value ?? fallback;
                 const queueConfig = {
+                    url: video.url || '',
                     gpu_boost_level: boostLvl,
                     boost_gpu: boostLvl > 0,
-                    source_language: dialog.querySelector('#processSourceLanguage')?.value || 'auto',
-                    target_language: dialog.querySelector('#processTargetLanguage')?.value || 'vi',
-                    translation_model: dialog.querySelector('#processTranslationModel')?.value || 'gemini-3.1-flash-lite',
-                    subtitle_style: dialog.querySelector('#processSubtitleStyle')?.value || 'minimal',
-                    voice: dialog.querySelector('#processVoice')?.value || 'Trúc Ly',
-                    aspect_ratio: dialog.querySelector('#processAspectRatio')?.value || null,
-                    blur_mode: dialog.querySelector('#processEraseMode')?.value || 'blur',
+                    output_format: val('processOutputFormat', 'video') || 'video',
+                    source_language: val('processSourceLanguage', 'auto') || 'auto',
+                    target_language: val('processTargetLanguage', 'vi') || 'vi',
+                    translation_model: val('processTranslationModel', 'gemini-3.1-flash-lite') || 'gemini-3.1-flash-lite',
+                    translation_style: val('processTranslationStyle', 'faithful') || 'faithful',
+                    subtitle_style: val('processSubtitleStyle', 'minimal') || 'minimal',
+                    voice: val('processVoice', 'Trúc Ly') || 'Trúc Ly',
+                    secondary_voice: val('processSecondaryVoice', 'Nam Minh') || 'Nam Minh',
+                    multi_voice: !!dialog.querySelector('#processMultiVoice')?.checked,
+                    tts_speed: Number(val('processTtsSpeed', '1') || 1),
+                    aspect_ratio: val('processAspectRatio', '') || null,
+                    blur_mode: val('processEraseMode', 'blur') || 'blur',
+                    blur_preset: val('processBlurPreset', '') || null,
                     auto_brand_blur: !!dialog.querySelector('#processAutoBrandBlur')?.checked,
+                    anti_reuse: !!dialog.querySelector('#processAntiReuse')?.checked,
+                    anti_reuse_mirror: !!dialog.querySelector('#processAntiReuseMirror')?.checked,
+                    anti_reuse_color: !!dialog.querySelector('#processAntiReuseColor')?.checked,
+                    vocal_separation: !!dialog.querySelector('#processVocalSeparation')?.checked,
+                    trim_silence: !!dialog.querySelector('#processTrimSilence')?.checked,
+                    clean_video_mode: val('processCleanVideoMode', 'inpaint') || 'inpaint',
+                    clean_video_scope: val('processCleanVideoScope', 'all') || 'all',
+                    clean_video_model: val('processCleanVideoModel', 'lama') || 'lama',
+                    bgm_mood: val('processBgmMood', '') || null,
+                    glossary: String(val('processGlossary', '')).trim() || null,
+                    auto_glossary: dialog.querySelector('#processAutoGlossary')?.checked !== false,
+                    outro_cta_enabled: !!dialog.querySelector('#processOutroCtaEnabled')?.checked,
+                    outro_cta_text: String(val('processOutroCtaText', '')).trim() || null,
+                    floating_tag_text: String(val('processFloatingTagText', '')).trim() || null,
+                    floating_tag_enabled: Boolean(String(val('processFloatingTagText', '')).trim()),
                 };
-                const res = await requestJson('/api/desktop/queue/enqueue', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        video_id: video.video_id,
-                        title: video.title || video.video_id,
-                        channel: channelName,
-                        mode,
-                        boost_level: boostLvl,
-                        config: queueConfig,
-                    }),
-                });
+                let res;
+                if (isEditingQueued) {
+                    res = await requestJson('/api/desktop/queue/update', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            item_id: video.queue_item_id,
+                            channel: channelName,
+                            mode,
+                            boost_level: boostLvl,
+                            config: queueConfig,
+                        }),
+                    });
+                } else {
+                    res = await requestJson('/api/desktop/queue/enqueue', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            video_id: video.video_id,
+                            url: video.url || '',
+                            title: video.title || video.video_id,
+                            cover_url: video.cover_url || video.thumbnail || '',
+                            cover_path: video.cover_path || '',
+                            duration: Number(video.duration || video.duration_seconds || 0),
+                            play_count: Number(video.play_count || video.view_count || video.views || 0),
+                            platform: video.platform || '',
+                            channel: channelName,
+                            mode,
+                            boost_level: boostLvl,
+                            config: queueConfig,
+                        }),
+                    });
+                }
+                const counts = (res?.queue?.counts || res?.counts || {});
+                const totalQueued = (counts.running || 0) + (counts.queued || 0) + (counts.scheduled || 0);
                 const statusEl = dialog.querySelector('#processAutoBlurStatus');
                 if (statusEl) {
-                    statusEl.textContent = `Đã thêm "${video.title || video.video_id}" vào hàng đợi (${res?.queue?.counts?.queued || 1} video đang chờ). Quản lý trong Cài đặt → Trung tâm điều khiển Desktop.`;
+                    statusEl.textContent = isEditingQueued
+                        ? `Đã lưu cấu hình mới cho “${video.title || video.video_id}” trong Hàng đợi.`
+                        : `Đã đẩy “${video.title || video.video_id}” vào Hàng đợi (${totalQueued || 1} video). Bạn có thể chuyển sang trang Hàng đợi để chỉnh hoặc tự xử lý.`;
                 }
-                enqueueBtn.textContent = '✓ Đã thêm hàng đợi';
+                window.dispatchEvent(new CustomEvent('reupai:queue-updated', {
+                    detail: {
+                        showToast: !isEditingQueued,
+                        added: 1,
+                        totalQueued,
+                        title: video.title || video.video_id,
+                        message: isEditingQueued
+                            ? `Đã cập nhật cấu hình “${video.title || video.video_id}” trong Hàng đợi`
+                            : `Đã đẩy “${video.title || video.video_id}” vào Hàng đợi`,
+                        ts: Date.now(),
+                    },
+                }));
+                enqueueBtn.textContent = isEditingQueued ? '✓ Đã lưu vào hàng đợi' : '✓ Đã thêm hàng đợi';
                 setTimeout(() => {
                     if (isCurrent()) {
                         enqueueBtn.textContent = origText;

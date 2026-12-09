@@ -58,6 +58,7 @@ class DesktopBatchQueue:
         self._stop = threading.Event()
         self._paused = False
         self._items: list[dict[str, Any]] = []
+        self._recent_completed: list[dict[str, Any]] = []
         self._runner: Callable[[dict[str, Any]], None] | None = None
         self._worker: threading.Thread | None = None
         self._throttle_note: str = ""
@@ -72,19 +73,33 @@ class DesktopBatchQueue:
             items = data.get("items") if isinstance(data, dict) else []
             if not isinstance(items, list):
                 items = []
+            recent = data.get("recent_completed") if isinstance(data, dict) else []
+            if not isinstance(recent, list):
+                recent = []
             recovered = 0
+            cleaned_items: list[dict[str, Any]] = []
             for item in items:
-                if isinstance(item, dict) and item.get("status") == "running":
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                if item.get("status") == "completed":
+                    recent.append(item)
+                    continue
+                if item.get("status") == "running":
                     item["status"] = "queued"
+                    item["progress"] = 0
+                    item["stage"] = ""
                     item["note"] = "Tự phục hồi sau sự cố — tiếp tục từ checkpoint"
                     recovered += 1
-            self._items = [i for i in items if isinstance(i, dict) and i.get("id")]
+                cleaned_items.append(item)
+            self._items = cleaned_items
+            self._recent_completed = [i for i in recent if isinstance(i, dict) and i.get("video_id")][-25:]
             self._paused = bool(data.get("paused", False)) if isinstance(data, dict) else False
             self._recovered_count = recovered
             if recovered:
                 self._save_state_locked()
         except Exception:
             self._items = []
+            self._recent_completed = []
 
     def _save_state_locked(self) -> None:
         try:
@@ -94,6 +109,7 @@ class DesktopBatchQueue:
                 "paused": self._paused,
                 "updated_at": time.time(),
                 "items": self._items[-200:],
+                "recent_completed": self._recent_completed[-25:],
             }
             tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
             os.replace(tmp, self._state_path)
@@ -151,14 +167,69 @@ class DesktopBatchQueue:
                 boost = max(0, min(100, boost))
                 cfg["gpu_boost_level"] = boost
                 cfg["boost_gpu"] = boost > 0
+                raw_url = str(raw.get("url") or cfg.get("url") or "").strip()
+                cover_url = str(raw.get("cover_url") or raw.get("thumbnail") or "").strip()
+                cover_path = str(raw.get("cover_path") or "").strip()
+                platform = str(raw.get("platform") or "").strip()
+                duration = int(raw.get("duration") or raw.get("duration_sec") or 0)
+                play_count = int(raw.get("play_count") or raw.get("view_count") or raw.get("views") or 0)
+                like_count = int(raw.get("like_count") or 0)
+                title = str(raw.get("title") or video_id)[:140]
+                channel = str(raw.get("channel") or "default")
+                mode = str(raw.get("mode") or "voiceover")
+
+                existing = next(
+                    (
+                        it for it in self._items
+                        if it.get("video_id") == video_id and it.get("status") in {"queued", "scheduled"}
+                    ),
+                    None,
+                )
+                if existing is not None:
+                    existing["title"] = title or existing.get("title") or video_id
+                    if raw_url:
+                        existing["url"] = raw_url
+                    existing["channel"] = channel or existing.get("channel") or "default"
+                    existing["mode"] = mode or existing.get("mode") or "voiceover"
+                    existing["config"] = {**dict(existing.get("config") or {}), **cfg}
+                    existing["boost_level"] = boost
+                    existing["effective_boost_level"] = boost
+                    if cover_url:
+                        existing["cover_url"] = cover_url
+                        existing["thumbnail"] = cover_url
+                    if cover_path:
+                        existing["cover_path"] = cover_path
+                    if platform:
+                        existing["platform"] = platform
+                    if duration > 0:
+                        existing["duration"] = duration
+                    if play_count > 0:
+                        existing["play_count"] = play_count
+                    if like_count > 0:
+                        existing["like_count"] = like_count
+                    if schedule_time is not None:
+                        existing["scheduled_at"] = sched_ts
+                        existing["schedule_time"] = (schedule_time or "").strip() or None
+                        existing["status"] = "scheduled" if (sched_ts and sched_ts > now) else "queued"
+                    existing["post_action"] = action
+                    added.append(dict(existing))
+                    continue
+
                 entry = {
                     "id": uuid.uuid4().hex[:10],
                     "video_id": video_id,
-                    "url": str(raw.get("url") or cfg.get("url") or "").strip(),
-                    "title": str(raw.get("title") or video_id)[:140],
-                    "channel": str(raw.get("channel") or "default"),
-                    "mode": str(raw.get("mode") or "both"),
+                    "url": raw_url,
+                    "title": title,
+                    "channel": channel,
+                    "mode": mode,
                     "config": cfg,
+                    "cover_url": cover_url,
+                    "thumbnail": cover_url,
+                    "cover_path": cover_path,
+                    "platform": platform,
+                    "duration": duration,
+                    "play_count": play_count,
+                    "like_count": like_count,
                     "boost_level": boost,
                     "effective_boost_level": boost,
                     "throttled": False,
@@ -166,6 +237,8 @@ class DesktopBatchQueue:
                     "schedule_time": (schedule_time or "").strip() or None,
                     "post_action": action,
                     "status": "scheduled" if (sched_ts and sched_ts > now) else "queued",
+                    "progress": 0,
+                    "stage": "",
                     "note": "",
                     "error": "",
                     "created_at": now,
@@ -178,7 +251,80 @@ class DesktopBatchQueue:
         self._wakeup.set()
         return added
 
-    def control(self, action: str, item_id: str | None = None) -> dict[str, Any]:
+    def update_item(
+        self,
+        item_id: str,
+        *,
+        mode: str | None = None,
+        channel: str | None = None,
+        boost_level: int | None = None,
+        config: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        target_id = str(item_id or "").strip()
+        with self._lock:
+            for item in self._items:
+                if item.get("id") != target_id:
+                    continue
+                if item.get("status") == "running":
+                    break
+                if mode:
+                    item["mode"] = str(mode).strip()
+                if channel:
+                    item["channel"] = str(channel).strip()
+                if isinstance(config, dict):
+                    merged_cfg = {**dict(item.get("config") or {}), **config}
+                    if boost_level is None and "gpu_boost_level" in merged_cfg:
+                        boost_level = int(merged_cfg.get("gpu_boost_level") or 50)
+                    item["config"] = merged_cfg
+                if boost_level is not None:
+                    b = max(0, min(100, int(boost_level)))
+                    item["boost_level"] = b
+                    item["effective_boost_level"] = b
+                    cfg_obj = dict(item.get("config") or {})
+                    cfg_obj["gpu_boost_level"] = b
+                    cfg_obj["boost_gpu"] = b > 0
+                    item["config"] = cfg_obj
+                item["note"] = "Đã cập nhật cấu hình xử lý"
+                break
+            self._save_state_locked()
+        return self.snapshot()
+
+    def update_progress(self, item_id: str, *, progress: int | None = None, stage: str | None = None) -> None:
+        target_id = str(item_id or "").strip()
+        if not target_id:
+            return
+        with self._lock:
+            for item in self._items:
+                if item.get("id") == target_id and item.get("status") == "running":
+                    if progress is not None:
+                        item["progress"] = max(0, min(100, int(progress)))
+                    if stage is not None:
+                        item["stage"] = str(stage)[:120]
+                    break
+
+    def remove_by_video_id(self, video_id: str, *, skip_running: bool = True) -> int:
+        """Remove queued/pending items for a video_id once processed externally."""
+        vid = str(video_id or "").strip()
+        if not vid:
+            return 0
+        removed = 0
+        with self._lock:
+            kept: list[dict[str, Any]] = []
+            for item in self._items:
+                if str(item.get("video_id") or "").strip() == vid:
+                    if skip_running and item.get("status") == "running":
+                        kept.append(item)
+                    else:
+                        removed += 1
+                        continue
+                else:
+                    kept.append(item)
+            if removed:
+                self._items = kept
+                self._save_state_locked()
+        return removed
+
+    def control(self, action: str, item_id: str | None = None, video_id: str | None = None) -> dict[str, Any]:
         with self._lock:
             if action == "pause":
                 self._paused = True
@@ -187,6 +333,14 @@ class DesktopBatchQueue:
             elif action == "clear_done":
                 self._items = [
                     i for i in self._items if i.get("status") not in {"completed", "failed", "cancelled"}
+                ]
+                self._recent_completed = []
+            elif action == "clear_all":
+                self._items = [i for i in self._items if i.get("status") == "running"]
+            elif action == "remove_video" and video_id:
+                vid = str(video_id).strip()
+                self._items = [
+                    i for i in self._items if str(i.get("video_id") or "").strip() != vid or i.get("status") == "running"
                 ]
             elif action in {"cancel", "remove"} and item_id:
                 if action == "remove":
@@ -200,14 +354,18 @@ class DesktopBatchQueue:
                     if i.get("id") == item_id and i.get("status") in {"failed", "cancelled"}:
                         i["status"] = "queued"
                         i["error"] = ""
+                        i["progress"] = 0
+                        i["stage"] = ""
                         i["note"] = "Đang thử lại từ checkpoint"
                         i["scheduled_at"] = None
             elif action == "run_now" and item_id:
                 for i in self._items:
-                    if i.get("id") == item_id and i.get("status") == "scheduled":
+                    if i.get("id") == item_id and i.get("status") in {"scheduled", "failed", "cancelled"}:
                         i["status"] = "queued"
+                        i["error"] = ""
                         i["scheduled_at"] = None
                         i["schedule_time"] = None
+                self._paused = False
             self._save_state_locked()
         self._wakeup.set()
         return self.snapshot()
@@ -230,10 +388,10 @@ class DesktopBatchQueue:
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
-            counts = {"queued": 0, "scheduled": 0, "running": 0, "completed": 0, "failed": 0, "cancelled": 0}
+            counts = {"queued": 0, "scheduled": 0, "running": 0, "completed": len(self._recent_completed), "failed": 0, "cancelled": 0}
             for i in self._items:
                 st = str(i.get("status") or "queued")
-                if st in counts:
+                if st in counts and st != "completed":
                     counts[st] += 1
             return {
                 "ok": True,
@@ -241,9 +399,10 @@ class DesktopBatchQueue:
                 "throttle_note": self._throttle_note,
                 "recovered_count": self._recovered_count,
                 "counts": counts,
-                "items": [
+                "items": [dict(i) for i in self._items[-100:]],
+                "recent_completed": [
                     {k: v for k, v in i.items() if k != "config"}
-                    for i in self._items[-60:]
+                    for i in self._recent_completed[-20:]
                 ],
             }
 
@@ -310,6 +469,7 @@ class DesktopBatchQueue:
                 should_sleep_after = False
                 batch_finished = False
                 with self._lock:
+                    finished_entry: dict[str, Any] | None = None
                     for it in self._items:
                         if it.get("id") == item_copy["id"]:
                             it["finished_at"] = time.time()
@@ -318,7 +478,15 @@ class DesktopBatchQueue:
                                 it["error"] = failed_err
                             else:
                                 it["status"] = "completed"
+                                it["progress"] = 100
+                                it["stage"] = "Hoàn tất"
+                                finished_entry = dict(it)
                             break
+                    if finished_entry is not None:
+                        # Auto-remove completed videos from active queue once processed
+                        self._items = [it for it in self._items if it.get("id") != item_copy["id"]]
+                        self._recent_completed.append(finished_entry)
+                        self._recent_completed = self._recent_completed[-25:]
                     remaining = [
                         i for i in self._items if i.get("status") in {"queued", "scheduled", "running"}
                     ]

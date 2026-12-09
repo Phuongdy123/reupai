@@ -78,6 +78,181 @@ let serverStateTimer = null;
 
 const selectedVideoIds = new Set();
 let batchRunning = false;
+const isQueueWorkspace = Boolean(document.body?.dataset?.productRuntime === 'queue');
+const queuedVideoIds = new Set();
+let lastQueueSignature = '';
+
+function dispatchQueueUpdated(detail = {}) {
+    try {
+        window.dispatchEvent(new CustomEvent('reupai:queue-updated', { detail: { ts: Date.now(), ...detail } }));
+    } catch {}
+}
+
+async function syncQueuedVideoIds() {
+    try {
+        const res = await window.reupEngineClient.json('/api/desktop/queue', { cache: 'no-store' });
+        queuedVideoIds.clear();
+        for (const item of (res?.items || [])) {
+            if (item?.video_id && ['queued', 'scheduled', 'running'].includes(item.status)) {
+                queuedVideoIds.add(String(item.video_id));
+            }
+        }
+        const toolbarBtn = document.getElementById('sourcesOpenQueueBtn');
+        if (toolbarBtn) {
+            const c = res?.counts || {};
+            const activeCount = (c.running || 0) + (c.queued || 0) + (c.scheduled || 0);
+            toolbarBtn.innerHTML = `${uiIcon('clock', 15)} Hàng đợi${activeCount > 0 ? ` (${activeCount})` : ''}`;
+        }
+    } catch {}
+}
+
+async function enqueueVideosFromSources(videosList, mode = 'voiceover') {
+    const targets = (videosList || []).filter((v) => v && v.video_id);
+    if (!targets.length) return null;
+    const payloadItems = targets.map((v) => {
+        const cardEl = document.querySelector(`[data-video-id="${CSS.escape(String(v.video_id))}"]`);
+        const ch = cardEl?.querySelector('.channel')?.value || v.active_channel || v.channel || 'default';
+        return {
+            video_id: v.video_id,
+            url: v.url || '',
+            title: v.title || v.video_id,
+            channel: ch,
+            mode,
+            cover_url: v.cover_url || v.thumbnail || '',
+            cover_path: v.cover_path || '',
+            duration: Number(v.duration || v.duration_seconds || 0),
+            play_count: Number(v.play_count || v.view_count || v.views || 0),
+            like_count: Number(v.like_count || 0),
+            platform: v.platform || '',
+            boost_level: 50,
+            config: {
+                url: v.url || '',
+                gpu_boost_level: 50,
+                boost_gpu: true,
+            },
+        };
+    });
+    const res = await window.reupEngineClient.json('/api/desktop/queue/enqueue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: payloadItems }),
+    });
+    for (const item of targets) {
+        queuedVideoIds.add(String(item.video_id));
+    }
+    const counts = res?.queue?.counts || {};
+    const totalQueued = (counts.running || 0) + (counts.queued || 0) + (counts.scheduled || 0);
+    dispatchQueueUpdated({
+        showToast: true,
+        added: res?.added || targets.length,
+        totalQueued,
+        title: targets.length === 1 ? (targets[0].title || targets[0].video_id) : '',
+        message: targets.length === 1
+            ? `Đã đẩy “${targets[0].title || targets[0].video_id}” vào Hàng đợi`
+            : `Đã đẩy ${res?.added || targets.length} video vào Hàng đợi`,
+    });
+    void syncQueuedVideoIds();
+    return res;
+}
+
+async function controlQueueFromCard(action, itemId = null, videoId = null) {
+    const res = await window.reupEngineClient.json('/api/desktop/queue/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, item_id: itemId, video_id: videoId }),
+    });
+    dispatchQueueUpdated({ showToast: false });
+    return res;
+}
+
+function hydrateQueueVideosFromItems(rawItems = [], downloadedIds = null) {
+    const items = Array.isArray(rawItems) ? rawItems : [];
+    const existingById = new Map(currentVideos.map((v) => [String(v.video_id), v]));
+    const nextVideos = [];
+    const seen = new Set();
+
+    for (const item of items) {
+        const vid = String(item.video_id || '').trim();
+        if (!vid || seen.has(vid)) continue;
+        seen.add(vid);
+        const prev = existingById.get(vid);
+        const isManualRunning = Boolean(prev?.processing);
+        const cover = item.cover_url || item.thumbnail || prev?.cover_url || '';
+        const coverPath = item.cover_path || prev?.cover_path || (cover.startsWith('http') ? `/api/cover?url=${encodeURIComponent(cover)}` : '');
+        nextVideos.push({
+            ...(prev || {}),
+            video_id: vid,
+            title: item.title || prev?.title || vid,
+            url: item.url || item.config?.url || prev?.url || '',
+            channel: item.channel || prev?.channel || 'default',
+            channel_key: item.channel || prev?.channel_key || 'default',
+            active_channel: item.channel || prev?.active_channel || 'default',
+            cover_url: cover,
+            cover_path: coverPath,
+            duration: Number(item.duration || prev?.duration || 0),
+            play_count: Number(item.play_count || prev?.play_count || 0),
+            platform: item.platform || prev?.platform || '',
+            downloaded: downloadedIds ? downloadedIds.has(vid) : Boolean(prev?.downloaded),
+            processing: isManualRunning,
+            active_mode: isManualRunning ? prev.active_mode : null,
+            queue_item_id: item.id,
+            queue_status: item.status || 'queued',
+            queue_mode: item.mode || 'voiceover',
+            queue_boost: item.effective_boost_level ?? item.boost_level ?? 50,
+            queue_schedule: item.schedule_time || '',
+            queue_progress: Number(item.progress || 0),
+            queue_stage: item.stage || '',
+            queue_error: item.error || '',
+            queue_note: item.note || '',
+            queue_config: item.config || {},
+        });
+    }
+
+    // Keep any manually-processing card on screen until its manual pipeline completes
+    for (const prev of currentVideos) {
+        const vid = String(prev.video_id || '');
+        if (vid && !seen.has(vid) && prev.processing) {
+            nextVideos.push({ ...prev, queue_status: 'manual_running' });
+            seen.add(vid);
+        }
+    }
+
+    const sig = nextVideos.map((v) => `${v.video_id}:${v.queue_status}:${v.queue_mode}:${v.queue_schedule}:${v.queue_error}`).join('|');
+    const idSig = nextVideos.map((v) => v.video_id).join('|');
+    const prevIdSig = currentVideos.map((v) => v.video_id).join('|');
+    const hasManualActive = currentVideos.some((v) => v.processing);
+    currentVideos = nextVideos;
+    currentView = 'queue';
+    currentPage = 1;
+    sourceTotal = nextVideos.length;
+    totalPages = 1;
+    remoteHasMore = false;
+
+    if (idSig === prevIdSig && sig === lastQueueSignature) {
+        // Update live auto-runner progress text in-place without rebuilding DOM
+        for (const v of nextVideos) {
+            const cardEl = document.querySelector(`[data-video-id="${CSS.escape(String(v.video_id))}"]`);
+            if (!cardEl) continue;
+            const badgeWrap = cardEl.querySelector('.compact-badges');
+            if (badgeWrap) badgeWrap.innerHTML = buildBadges(v);
+        }
+        return;
+    }
+
+    lastQueueSignature = sig;
+    if (hasManualActive && idSig === prevIdSig) {
+        for (const v of nextVideos) {
+            const cardEl = document.querySelector(`[data-video-id="${CSS.escape(String(v.video_id))}"]`);
+            if (!cardEl) continue;
+            const badgeWrap = cardEl.querySelector('.compact-badges');
+            if (badgeWrap) badgeWrap.innerHTML = buildBadges(v);
+        }
+        return;
+    }
+
+    renderVideos();
+    renderBatchBar();
+}
 
 
 function escapeHtml(
@@ -1647,6 +1822,27 @@ function buildBadges(
         );
     }
 
+    if (isQueueWorkspace && video.queue_status) {
+        if (video.queue_status === 'running') {
+            const pct = Number(video.queue_progress || 0);
+            const stageTxt = video.queue_stage ? ` · ${escapeHtml(video.queue_stage)}` : '';
+            badges.push(`<span class="badge work">${uiIcon('clock', 14)} Đang tự xử lý ${pct}%${stageTxt}</span>`);
+        } else if (video.queue_status === 'scheduled') {
+            badges.push(`<span class="badge series">${uiIcon('clock', 14)} Hẹn giờ ${escapeHtml(video.queue_schedule || '')}</span>`);
+        } else if (video.queue_status === 'failed') {
+            badges.push(`<span class="badge fail" title="${escapeHtml(video.queue_error || '')}">Lỗi hàng đợi</span>`);
+        } else if (video.queue_status === 'cancelled') {
+            badges.push('<span class="badge">Đã hủy</span>');
+        } else if (video.queue_status === 'manual_running') {
+            badges.push(`<span class="badge ok">${uiIcon('check', 14)} Đã tách khỏi hàng đợi · Đang chạy</span>`);
+        } else {
+            const modeTag = video.queue_mode === 'subtitle' ? 'Vietsub' : 'Voice + Sub';
+            badges.push(`<span class="badge work">${uiIcon('clock', 14)} Đang chờ · ${modeTag}</span>`);
+        }
+    } else if (!isQueueWorkspace && queuedVideoIds.has(String(video.video_id))) {
+        badges.push(`<span class="badge work">${uiIcon('clock', 14)} Trong hàng đợi</span>`);
+    }
+
     if (
         video.processing
     ) {
@@ -1939,6 +2135,36 @@ function buildCard(
                     Voice
                 </button>
 
+                ${isQueueWorkspace ? `
+                ${['scheduled', 'failed', 'cancelled'].includes(video.queue_status) ? `
+                <button
+                    class="queue-run-now-btn action-secondary"
+                    type="button"
+                    title="Đưa lên chạy tự động ngay"
+                >
+                    ${uiIcon('play', 14)}
+                    Chạy ngay
+                </button>` : ''}
+                ${video.queue_status !== 'running' && video.queue_status !== 'manual_running' ? `
+                <button
+                    class="queue-remove-btn action-secondary"
+                    type="button"
+                    title="Xóa video này khỏi hàng đợi"
+                >
+                    ${uiIcon('trash', 14)}
+                    Xóa hàng đợi
+                </button>` : ''}
+                ` : `
+                <button
+                    class="queue-add-btn action-secondary"
+                    type="button"
+                    title="${queuedVideoIds.has(String(video.video_id)) ? 'Đã nằm trong hàng đợi — bấm để mở trang Hàng đợi' : 'Đẩy video vào Hàng đợi xử lý'}"
+                >
+                    ${uiIcon('clock', 14)}
+                    ${queuedVideoIds.has(String(video.video_id)) ? '✓ Trong hàng đợi' : '+ Hàng đợi'}
+                </button>
+                `}
+
                 <button
                     class="process-details-btn"
                     type="button"
@@ -2097,6 +2323,59 @@ function buildCard(
     .onclick = () => {
         openProcessConfig(video, card, 'voiceover');
     };
+
+    const queueAddBtn = card.querySelector('.queue-add-btn');
+    if (queueAddBtn) {
+        queueAddBtn.onclick = async () => {
+            if (queuedVideoIds.has(String(video.video_id))) {
+                const navLink = window.document.getElementById('sidebarQueue');
+                if (navLink) navLink.click();
+                else window.location.assign('/queue');
+                return;
+            }
+            queueAddBtn.disabled = true;
+            const prevHtml = queueAddBtn.innerHTML;
+            queueAddBtn.textContent = 'Đang thêm…';
+            try {
+                await enqueueVideosFromSources([video], 'voiceover');
+                queueAddBtn.innerHTML = `${uiIcon('clock', 14)} ✓ Trong hàng đợi`;
+                queueAddBtn.title = 'Đã nằm trong hàng đợi — bấm để mở trang Hàng đợi';
+                const badgeWrap = card.querySelector('.compact-badges');
+                if (badgeWrap) badgeWrap.innerHTML = buildBadges(video);
+            } catch (err) {
+                alert(err?.message || 'Không thêm được video vào hàng đợi.');
+                queueAddBtn.innerHTML = prevHtml;
+            } finally {
+                queueAddBtn.disabled = false;
+            }
+        };
+    }
+
+    const queueRemoveBtn = card.querySelector('.queue-remove-btn');
+    if (queueRemoveBtn) {
+        queueRemoveBtn.onclick = async () => {
+            queueRemoveBtn.disabled = true;
+            try {
+                await controlQueueFromCard('remove', video.queue_item_id || null, video.video_id);
+            } catch (err) {
+                alert(err?.message || 'Không xóa được video khỏi hàng đợi.');
+                queueRemoveBtn.disabled = false;
+            }
+        };
+    }
+
+    const queueRunNowBtn = card.querySelector('.queue-run-now-btn');
+    if (queueRunNowBtn) {
+        queueRunNowBtn.onclick = async () => {
+            queueRunNowBtn.disabled = true;
+            try {
+                await controlQueueFromCard('run_now', video.queue_item_id || null, video.video_id);
+            } catch (err) {
+                alert(err?.message || 'Không kích hoạt chạy ngay được.');
+                queueRunNowBtn.disabled = false;
+            }
+        };
+    }
 
 
     card
@@ -2948,6 +3227,22 @@ async function performProcessVideo(
 
         video.active_channel =
             channel;
+
+        if (queuedVideoIds.delete(String(video.video_id)) || isQueueWorkspace) {
+            if (isQueueWorkspace) {
+                video.queue_status = 'manual_running';
+            }
+            const qBtn = card.querySelector('.queue-add-btn');
+            if (qBtn) {
+                qBtn.innerHTML = `${uiIcon('clock', 14)} + Hàng đợi`;
+                qBtn.title = 'Đẩy video vào Hàng đợi xử lý';
+            }
+            const rmBtn = card.querySelector('.queue-remove-btn');
+            if (rmBtn) rmBtn.remove();
+            const badgeWrap = card.querySelector('.compact-badges');
+            if (badgeWrap) badgeWrap.innerHTML = buildBadges(video);
+            dispatchQueueUpdated({ showToast: false, removedVideoId: video.video_id });
+        }
 
         saveUiState();
 
@@ -8148,6 +8443,28 @@ function ensureBatchBar() {
             Tải
         </button>
 
+        ${isQueueWorkspace ? `
+        <button
+            type="button"
+            class="secondary batch-action"
+            id="batchRemoveQueue"
+            title="Xóa các video đã chọn khỏi hàng đợi"
+        >
+            ${PROCESSING_STAR_BORDER}
+            Xóa khỏi hàng đợi
+        </button>
+        ` : `
+        <button
+            type="button"
+            class="secondary batch-action"
+            id="batchEnqueue"
+            title="Đẩy các video đã chọn vào trang Hàng đợi xử lý"
+        >
+            ${PROCESSING_STAR_BORDER}
+            + Đẩy vào hàng đợi
+        </button>
+        `}
+
         <select
             id="batchCollectionSelect"
             class="batch-collection-select"
@@ -8226,6 +8543,44 @@ function ensureBatchBar() {
 
         downloadSelectedVideos();
     };
+
+    const batchEnqueueBtn = document.getElementById('batchEnqueue');
+    if (batchEnqueueBtn) {
+        batchEnqueueBtn.onclick = async () => {
+            const picked = selectedVideos();
+            if (!picked.length) return;
+            batchEnqueueBtn.disabled = true;
+            try {
+                await enqueueVideosFromSources(picked, 'voiceover');
+                clearSelectedVideos();
+                renderVideos();
+            } catch (err) {
+                alert(err?.message || 'Không đẩy được các video đã chọn vào hàng đợi.');
+            } finally {
+                batchEnqueueBtn.disabled = false;
+            }
+        };
+    }
+
+    const batchRemoveQueueBtn = document.getElementById('batchRemoveQueue');
+    if (batchRemoveQueueBtn) {
+        batchRemoveQueueBtn.onclick = async () => {
+            const picked = selectedVideos();
+            if (!picked.length) return;
+            batchRemoveQueueBtn.disabled = true;
+            try {
+                for (const item of picked) {
+                    if (item.queue_status === 'running') continue;
+                    await controlQueueFromCard('remove', item.queue_item_id || null, item.video_id);
+                }
+                clearSelectedVideos();
+            } catch (err) {
+                alert(err?.message || 'Không xóa được các video đã chọn khỏi hàng đợi.');
+            } finally {
+                batchRemoveQueueBtn.disabled = false;
+            }
+        };
+    }
 
 
     document
@@ -13910,9 +14265,45 @@ document.addEventListener(
 
 async function initializeV13() {
 
+    if (isQueueWorkspace) {
+        ensureBatchBar();
+        await Promise.allSettled([
+            loadCollections(),
+            loadSeries(),
+        ]);
+        const [qRes, dlRes] = await Promise.allSettled([
+            window.reupEngineClient.json('/api/desktop/queue', { cache: 'no-store' }),
+            window.reupEngineClient.json('/api/library/downloads', { cache: 'no-store' }),
+        ]);
+        const dlIds = new Set(
+            (dlRes.status === 'fulfilled' ? (dlRes.value?.videos || []) : [])
+                .map((v) => String(v?.video_id || ''))
+                .filter(Boolean),
+        );
+        const initItems = qRes.status === 'fulfilled' ? (qRes.value?.items || []) : [];
+        hydrateQueueVideosFromItems(initItems, dlIds);
+        document.addEventListener('reupai:queue-hydrate', async (event) => {
+            const nextItems = Array.isArray(event?.detail?.items) ? event.detail.items : [];
+            hydrateQueueVideosFromItems(nextItems, null);
+        });
+        return;
+    }
+
     ensureManagerPanel();
     injectTrackedSourcesSidebarStyle();
     ensureTrackedSourcesNav();
+    void syncQueuedVideoIds();
+    window.addEventListener('reupai:queue-updated', () => {
+        void syncQueuedVideoIds();
+    });
+    const openQueueToolbarBtn = document.getElementById('sourcesOpenQueueBtn');
+    if (openQueueToolbarBtn) {
+        openQueueToolbarBtn.onclick = () => {
+            const navLink = window.document.getElementById('sidebarQueue');
+            if (navLink) navLink.click();
+            else window.location.assign('/queue');
+        };
+    }
 
     const state = (
         await readUiStateWithServerFallback()

@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEngine } from "./engine-provider";
+import { notifyQueueEnqueued } from "../lib/queue-events";
 
 function formatViews(n) {
   const num = Number(n || 0);
@@ -304,6 +306,12 @@ export function DiscoverPage() {
             url: v.url || "",
             title: v.title,
             channel: `${v.platform || source}_discover`,
+            cover_url: v.thumbnail || "",
+            cover_path: v.cover_path || "",
+            duration: Number(v.duration || 0),
+            play_count: Number(v.view_count || 0),
+            like_count: Number(v.like_count || 0),
+            platform: v.platform || source,
             mode: "voiceover",
             boost_level: 50,
             config: {
@@ -315,7 +323,14 @@ export function DiscoverPage() {
           })),
         }),
       });
-      setNotice(`Đã đẩy ${res.added || vids.length} video vào Hàng đợi hàng loạt!`);
+      const qCounts = res?.queue?.counts || {};
+      const totalQ = (qCounts.running || 0) + (qCounts.queued || 0) + (qCounts.scheduled || 0);
+      setNotice(`Đã đẩy ${res.added || vids.length} video vào Hàng đợi!`);
+      notifyQueueEnqueued({
+        added: res.added || vids.length,
+        totalQueued: totalQ,
+        title: vids.length === 1 ? vids[0].title : "",
+      });
       setSelectedIds(new Set());
     } catch (err) {
       setError(err?.message || "Không đẩy được vào hàng đợi.");
@@ -417,13 +432,25 @@ export function DiscoverPage() {
             url: e.url || "",
             title: e.title,
             channel: "bilibili_series",
+            cover_url: e.thumbnail || "",
+            cover_path: e.cover_path || "",
+            duration: Number(e.duration || 0),
+            play_count: Number(e.view_count || 0),
+            platform: e.platform || "bilibili",
             mode: "voiceover",
             boost_level: 50,
             config: { url: e.url || "", gpu_boost_level: 50, boost_gpu: true },
           })),
         }),
       });
+      const qCounts = res?.queue?.counts || {};
+      const totalQ = (qCounts.running || 0) + (qCounts.queued || 0) + (qCounts.scheduled || 0);
       setNotice(`Đã đẩy ${res.added || eps.length} tập trong Series vào Hàng đợi!`);
+      notifyQueueEnqueued({
+        added: res.added || eps.length,
+        totalQueued: totalQ,
+        message: `Đã đẩy ${res.added || eps.length} tập trong Series vào Hàng đợi`,
+      });
       setSeriesModal(null);
     } catch (err) {
       setError(err?.message || "Không đẩy được các tập Series vào hàng đợi.");
@@ -626,7 +653,16 @@ export function DiscoverPage() {
           </p>
         )}
         {error && <p role="alert" style={{ color: "#fda4af", marginTop: "8px", fontSize: "12.5px" }}>{error}</p>}
-        {notice && <p role="status" style={{ color: "#fca5a5", marginTop: "8px", fontSize: "12.5px" }}>{notice}</p>}
+        {notice && (
+          <p role="status" style={{ color: "#fca5a5", marginTop: "8px", fontSize: "12.5px", display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+            <span>{notice}</span>
+            {notice.includes("Hàng đợi") && (
+              <Link href="/queue" className="btn primary" style={{ fontSize: "11.5px", minHeight: "26px", padding: "2px 10px" }}>
+                Mở Hàng đợi →
+              </Link>
+            )}
+          </p>
+        )}
       </section>
 
       {/* Results Grid */}
