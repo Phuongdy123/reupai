@@ -1941,6 +1941,215 @@ def save_json(
 
 
 # =========================================================
+# AUTO CHARACTER / HÁN VIỆT GLOSSARY EXTRACTION
+# =========================================================
+
+def parse_glossary_lines(glossary: str | list | None) -> list[dict[str, str]]:
+    """Parse user or AI glossary into normalized [{source, target}] entries."""
+    entries: list[dict[str, str]] = []
+    seen: set[str] = set()
+    if not glossary:
+        return entries
+    if isinstance(glossary, list):
+        raw_items = glossary
+    else:
+        raw_items = [line.strip() for line in str(glossary).splitlines() if line.strip()]
+    for item in raw_items:
+        src = ""
+        tgt = ""
+        if isinstance(item, dict):
+            src = str(item.get("source") or "").strip()
+            tgt = str(item.get("target") or "").strip()
+        else:
+            line = str(item).strip()
+            if not line or line.startswith("#"):
+                continue
+            for sep in ("=>", "->", "=", ":", "＝"):
+                if sep in line:
+                    left, right = line.split(sep, 1)
+                    src = left.strip()
+                    tgt = right.strip()
+                    break
+        if not src or not tgt:
+            continue
+        key = src.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        entries.append({"source": src, "target": tgt})
+    return entries
+
+
+def merge_glossary_entries(
+    user_glossary: str | list | None,
+    auto_entries: list[dict[str, str]] | None,
+) -> str:
+    """Merge user-defined glossary with AI-detected entries (user entries win)."""
+    merged = parse_glossary_lines(user_glossary)
+    seen = {item["source"].casefold() for item in merged}
+    for item in auto_entries or []:
+        if not isinstance(item, dict):
+            continue
+        src = str(item.get("source") or "").strip()
+        tgt = str(item.get("target") or "").strip()
+        if not src or not tgt or src.casefold() in seen:
+            continue
+        seen.add(src.casefold())
+        merged.append({"source": src, "target": tgt})
+    return "\n".join(f"{item['source']} = {item['target']}" for item in merged)
+
+
+def _sample_dialogue_for_glossary(subtitles, max_lines: int = 120, max_chars: int = 5800) -> str:
+    """Sample beginning, middle, and end lines from subtitles so late-introduced characters are caught too."""
+    lines: list[str] = []
+    for sub in subtitles or []:
+        if isinstance(sub, dict):
+            txt = str(sub.get("text") or "").strip()
+        else:
+            txt = str(sub or "").strip()
+        if txt:
+            lines.append(txt)
+    if not lines:
+        return ""
+    if len(lines) <= max_lines:
+        chosen = lines
+    else:
+        head_n = max_lines // 2
+        mid_n = max_lines // 4
+        tail_n = max_lines - head_n - mid_n
+        mid_start = max(head_n, (len(lines) - mid_n) // 2)
+        chosen = lines[:head_n] + lines[mid_start : mid_start + mid_n] + lines[-tail_n:]
+    out: list[str] = []
+    total = 0
+    for idx, line in enumerate(chosen, 1):
+        piece = f"{idx}. {line}"
+        if total + len(piece) > max_chars and out:
+            break
+        out.append(piece)
+        total += len(piece) + 1
+    return "\n".join(out)
+
+
+def extract_auto_glossary(
+    subtitles,
+    *,
+    source_language: str | None = None,
+    target_language: str | None = None,
+    translation_model: str | None = None,
+    title: str = "",
+    existing_glossary: str | list | None = None,
+) -> list[dict[str, str]]:
+    """Use Gemini to auto-detect character names, titles, sects, and terms from dialogue
+    and automatically assign natural, consistent Hán Việt (or target language) names.
+    Never raises on network/offline failure — returns [] safely.
+    """
+    dialogue_sample = _sample_dialogue_for_glossary(subtitles)
+    clean_title = str(title or "").strip()
+    if not dialogue_sample and not clean_title:
+        return []
+    if _is_offline_mode():
+        return []
+    if not OAUTH_CREDENTIALS and client is None:
+        return []
+
+    effective_target = str(target_language or TARGET_LANGUAGE or "vi").strip().lower() or "vi"
+    target_name = TARGET_LANGUAGE_NAMES.get(effective_target, "tiếng Việt")
+    existing_entries = parse_glossary_lines(existing_glossary)
+    existing_block = (
+        "\nTỪ ĐIỂN NGƯỜI DÙNG ĐÃ NHẬP (giữ nguyên, không ghi đè):\n"
+        + "\n".join(f"{e['source']} = {e['target']}" for e in existing_entries)
+        if existing_entries
+        else ""
+    )
+
+    han_viet_rule = (
+        "- Với tiếng Việt: TỰ ĐỘNG đặt tên theo âm Hán Việt chuẩn, hay, đúng văn phong phim/truyện Trung (ví dụ: 萧炎 = Tiêu Viêm, 林凡 = Lâm Phàm, 顾总 = Cố Tổng, 沈小姐 = Thẩm Tiểu Thư, 斗气 = Đấu Khí, 筑基 = Trúc Cơ).\n"
+        "- Nếu Whisper phiên âm sai nhẹ hoặc ra âm đồng âm (vd tên nhân vật bị nhận sai chữ Hán), vẫn nhận diện tên gốc xuất hiện trong thoại và gán đúng 1 tên Hán Việt thống nhất.\n"
+        "- Nếu thoại không có tên riêng tiếng Trung mà chỉ có biệt danh/tên nước ngoài, giữ tên chuẩn hoặc đặt tên Hán Việt/Việt hóa phù hợp nhất quán."
+        if effective_target == "vi"
+        else f"- Translate or transliterate character names, titles, and series terms consistently into natural {target_name}."
+    )
+
+    prompt = f"""Bạn là chuyên gia biên tập phim & từ điển nhân vật (Series Glossary) sang {target_name}.
+
+NHIỆM VỤ:
+Đọc tiêu đề và lời thoại dưới đây, tự động nhận diện các:
+1. Tên nhân vật (họ tên, tên gọi tắt, biệt danh, danh xưng gắn tên như Tổng tài X, Sư phụ Y, Tiểu thư Z).
+2. Tên tông môn, gia tộc, công ty, địa danh, cảnh giới, chiêu thức, thuật ngữ riêng của series.
+
+QUY TẮC:
+{han_viet_rule}
+- Chỉ trích xuất tên riêng & thuật ngữ thật sự xuất hiện trong lời thoại hoặc tiêu đề (tối đa 35 mục quan trọng nhất).
+- KHÔNG đưa từ thông dụng bình thường (như 你好, 谢谢, 妈妈, 爸爸, 老板 nếu không gắn tên riêng).
+- Chỉ trả JSON hợp lệ, không Markdown, không giải thích.
+{existing_block}
+
+TIÊU ĐỀ VIDEO:
+{clean_title or "(Không có)"}
+
+MẪU LỜI THOẠI:
+{dialogue_sample or "(Chưa có lời thoại, hãy phân tích từ tiêu đề)"}
+
+OUTPUT JSON:
+{{
+  "entries": [
+    {{"source": "萧炎", "target": "Tiêu Viêm", "type": "character"}},
+    {{"source": "斗气", "target": "Đấu Khí", "type": "term"}}
+  ]
+}}
+""".strip()
+
+    selected_models = (
+        list(dict.fromkeys([translation_model, *GEMINI_MODELS]))
+        if translation_model
+        else list(GEMINI_MODELS)
+    )
+    for model_name in selected_models:
+        if not model_name or _is_model_exhausted(model_name):
+            continue
+        try:
+            response_text = (
+                _oauth_generate_content(model_name, prompt)
+                if OAUTH_CREDENTIALS
+                else client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        temperature=0.1,
+                        response_mime_type="application/json",
+                    ),
+                ).text
+            )
+            cleaned = (response_text or "").strip()
+            if cleaned.startswith("```"):
+                cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+                cleaned = re.sub(r"\s*```$", "", cleaned)
+            parsed = json.loads(cleaned)
+            raw_entries = parsed.get("entries") if isinstance(parsed, dict) else parsed
+            if not isinstance(raw_entries, list):
+                continue
+            results: list[dict[str, str]] = []
+            seen: set[str] = {e["source"].casefold() for e in existing_entries}
+            for item in raw_entries[:40]:
+                if not isinstance(item, dict):
+                    continue
+                src = str(item.get("source") or "").strip()
+                tgt = str(item.get("target") or "").strip()
+                entry_type = str(item.get("type") or "character").strip().lower()
+                if entry_type not in {"character", "term", "title", "place"}:
+                    entry_type = "character"
+                if not src or not tgt or src.casefold() in seen:
+                    continue
+                seen.add(src.casefold())
+                results.append({"source": src, "target": tgt, "type": entry_type})
+            return results
+        except Exception as exc:
+            print(f"[AUTO GLOSSARY] Model {model_name} bo qua: {exc}")
+            continue
+    return []
+
+
+# =========================================================
 # MAIN
 # =========================================================
 

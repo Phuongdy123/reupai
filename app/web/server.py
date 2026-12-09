@@ -550,6 +550,7 @@ class ProcessRequest(BaseModel):
     auto_brand_blur: bool = False
     blur_mode: Literal["blur", "delogo", "inpaint"] = "blur"
     glossary: Optional[Any] = None
+    auto_glossary: bool = True
     vocal_separation: bool = False
     trim_silence: bool = False
     multi_voice: bool = False
@@ -6322,6 +6323,117 @@ def api_stream(
                 "no-store, no-cache, must-revalidate",
         },
     )
+
+
+class AutoGlossaryExtractRequest(BaseModel):
+    video_id: Optional[str] = None
+    channel: Optional[str] = "default"
+    title: Optional[str] = ""
+    transcript_text: Optional[str] = None
+    source_language: Optional[str] = "auto"
+    target_language: Optional[str] = "vi"
+    translation_model: Optional[str] = None
+    existing_glossary: Optional[str] = ""
+
+
+@app.post("/api/glossary/auto-extract")
+def api_auto_extract_glossary(req: AutoGlossaryExtractRequest):
+    """Auto-detect character names & series terms from dialogue/title and assign Hán Việt names."""
+    from services import translator
+
+    subtitles: list[dict[str, Any]] = []
+    detected_source = "title"
+
+    if req.transcript_text and req.transcript_text.strip():
+        subtitles = [
+            {"text": line.strip()}
+            for line in req.transcript_text.splitlines()
+            if line.strip()
+        ]
+        detected_source = "transcript"
+    elif req.video_id:
+        try:
+            safe_vid = validate_video_id(req.video_id)
+            safe_ch = validate_channel(req.channel or "default")
+        except Exception:
+            safe_vid = ""
+            safe_ch = "default"
+
+        if safe_vid:
+            for srt_candidate in (
+                JOBS_ROOT / safe_ch / safe_vid / "chinese.srt",
+                JOBS_ROOT / safe_vid / "chinese.srt",
+            ):
+                if srt_candidate.is_file():
+                    try:
+                        subtitles = translator.read_srt(str(srt_candidate))
+                        if subtitles:
+                            detected_source = "transcript"
+                            break
+                    except Exception:
+                        pass
+
+            if not subtitles:
+                local_video = local_source_for_process(safe_ch, safe_vid)
+                if local_video and Path(local_video).is_file():
+                    import subprocess
+                    import tempfile
+                    tmp_wav = Path(tempfile.gettempdir()) / f"reup_glossary_{safe_vid}.wav"
+                    try:
+                        cmd = [
+                            "ffmpeg", "-y", "-i", str(local_video),
+                            "-t", "60", "-vn", "-ac", "1", "-ar", "16000",
+                            str(tmp_wav),
+                        ]
+                        res = subprocess.run(cmd, capture_output=True, timeout=45)
+                        if res.returncode == 0 and tmp_wav.is_file() and tmp_wav.stat().st_size > 1000:
+                            from services import transcriber
+                            lang_arg = None if (not req.source_language or req.source_language == "auto") else req.source_language
+                            segs = transcriber.transcribe(str(tmp_wav), language=lang_arg)
+                            if segs:
+                                subtitles = [
+                                    {"text": str(s.get("text") or "").strip()}
+                                    for s in segs
+                                    if isinstance(s, dict) and str(s.get("text") or "").strip()
+                                ]
+                                if subtitles:
+                                    detected_source = "audio_sample"
+                    except Exception as exc:
+                        print(f"[AUTO GLOSSARY] Quick audio sample skipped: {exc}")
+                    finally:
+                        try:
+                            if tmp_wav.is_file():
+                                tmp_wav.unlink()
+                        except OSError:
+                            pass
+
+    entries = translator.extract_auto_glossary(
+        subtitles,
+        source_language=req.source_language or "auto",
+        target_language=req.target_language or "vi",
+        translation_model=req.translation_model,
+        title=req.title or "",
+        existing_glossary=req.existing_glossary or "",
+    )
+    merged_text = translator.merge_glossary_entries(req.existing_glossary or "", entries)
+
+    if entries:
+        if detected_source == "transcript":
+            msg = f"Đã tự nhận diện {len(entries)} tên nhân vật / thuật ngữ Hán Việt từ lời thoại."
+        elif detected_source == "audio_sample":
+            msg = f"Đã nghe mẫu 60s đầu và nhận diện {len(entries)} tên Hán Việt. Khi chạy xử lý, AI sẽ quét toàn bộ tập."
+        else:
+            msg = f"Đã nhận diện {len(entries)} tên Hán Việt từ tiêu đề. Khi bấm Xử lý video, AI sẽ tự quét toàn bộ lời thoại."
+    else:
+        msg = "Chưa tìm thấy tên riêng mới trong mẫu hiện tại — khi bấm Xử lý video, AI vẫn sẽ tự quét toàn bộ lời thoại để đặt tên Hán Việt."
+
+    return {
+        "entries": entries,
+        "glossary_text": merged_text,
+        "count": len(entries),
+        "source": detected_source,
+        "message": msg,
+    }
 
 
 # =========================================================

@@ -786,10 +786,19 @@ export function createProcessConfigDialog({ document, uiIcon }) {
             Nội dung chữ CTA (5 giây cuối)
             <input id="processOutroCtaText" type="text" placeholder="Đăng ký kênh để xem tập tiếp theo!">
         </label>
-        <label style="grid-column:1 / -1;">
-            Từ điển nhân vật / thuật ngữ Series (tùy chọn, 1 dòng/từ)
-            <textarea id="processGlossary" rows="2" placeholder="Ví dụ:&#10;萧炎 = Tiêu Viêm&#10;斗气 = Đấu Khí" style="width:100%;margin-top:4px;resize:vertical;"></textarea>
+        <label class="process-check-option" style="grid-column:1 / -1;">
+            <input id="processAutoGlossary" type="checkbox" checked>
+            AI tự nhận diện nhân vật từ thoại &amp; đặt tên Hán Việt tự động
+            <small>Tự động quét lời thoại video để nhận diện tên nhân vật, tông môn, thuật ngữ và chuyển sang tên Hán Việt thống nhất xuyên suốt tập phim.</small>
         </label>
+        <div style="grid-column:1 / -1;display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <label for="processGlossary" style="margin:0;font-weight:600;">Từ điển nhân vật / thuật ngữ Series (tùy chọn, 1 dòng/từ)</label>
+                <button type="button" class="btn secondary" id="processAutoExtractGlossaryBtn" style="height:28px;min-height:28px;padding:0 10px;font-size:11.5px;display:inline-flex;align-items:center;gap:5px;">${uiIcon('sparkles', 13)} AI tự trích xuất Hán Việt</button>
+            </div>
+            <textarea id="processGlossary" rows="3" placeholder="Ví dụ:&#10;萧炎 = Tiêu Viêm&#10;斗气 = Đấu Khí&#10;(Để trống vẫn tự động nhận diện từ thoại khi bật AI ở trên)" style="width:100%;margin-top:0;resize:vertical;"></textarea>
+            <small id="processAutoGlossaryStatus" style="color:var(--text-muted, #9aa4b2);">Mẹo: Bấm "AI tự trích xuất Hán Việt" để xem &amp; chỉnh tên nhân vật trước, hoặc để AI tự nhận diện từ toàn bộ lời thoại lúc xử lý.</small>
+        </div>
     </div>
 </section>
                 <div class="process-output-review">

@@ -326,6 +326,7 @@ export function buildProcessPayloadFromSavedPreset(presetConfig, defaults = {}) 
         clean_video_scope: str('processCleanVideoScope', base.clean_video_scope || 'all') || 'all',
         clean_video_model: str('processCleanVideoModel', base.clean_video_model || 'lama') || 'lama',
         glossary: str('processGlossary', '').trim() || null,
+        auto_glossary: presetConfig.auto_glossary !== undefined ? Boolean(presetConfig.auto_glossary) : true,
         vocal_separation: Boolean(presetConfig.vocal_separation),
         trim_silence: Boolean(presetConfig.trim_silence),
         multi_voice: Boolean(presetConfig.multi_voice),

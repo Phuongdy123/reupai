@@ -266,6 +266,9 @@ test('Nâng cao (Advanced) tab maps every anti-reuse, audio, floating tag, CTA, 
     'processFloatingTagText',
     'processOutroCtaEnabled',
     'processOutroCtaText',
+    'processAutoGlossary',
+    'processAutoExtractGlossaryBtn',
+    'processAutoGlossaryStatus',
     'processGlossary',
   ]) {
     assert.match(html, new RegExp(`id="${id}"`), `Missing Nâng cao control #${id}`);
@@ -282,6 +285,7 @@ test('Nâng cao (Advanced) tab maps every anti-reuse, audio, floating tag, CTA, 
     processFloatingTagText: '  @KenhReviewPhim  ',
     outro_cta_enabled: true,
     processOutroCtaText: '  Đăng ký kênh ngay!  ',
+    auto_glossary: true,
     processGlossary: '  萧炎 = Tiêu Viêm\n斗气 = Đấu Khí  ',
   });
   assert.equal(fullAdvanced.anti_reuse, true);
@@ -297,6 +301,7 @@ test('Nâng cao (Advanced) tab maps every anti-reuse, audio, floating tag, CTA, 
   assert.equal(fullAdvanced.floating_tag_text, '@KenhReviewPhim');
   assert.equal(fullAdvanced.outro_cta_enabled, true);
   assert.equal(fullAdvanced.outro_cta_text, 'Đăng ký kênh ngay!');
+  assert.equal(fullAdvanced.auto_glossary, true);
   assert.equal(fullAdvanced.glossary, '萧炎 = Tiêu Viêm\n斗气 = Đấu Khí');
 
   const disabledAdvanced = buildProcessPayloadFromSavedPreset({
@@ -309,6 +314,7 @@ test('Nâng cao (Advanced) tab maps every anti-reuse, audio, floating tag, CTA, 
     processFloatingTagText: '   ',
     outro_cta_enabled: false,
     processOutroCtaText: '',
+    auto_glossary: false,
     processGlossary: '   ',
   });
   assert.equal(disabledAdvanced.anti_reuse, false);
@@ -321,5 +327,10 @@ test('Nâng cao (Advanced) tab maps every anti-reuse, audio, floating tag, CTA, 
   assert.equal(disabledAdvanced.floating_tag_text, null);
   assert.equal(disabledAdvanced.outro_cta_enabled, false);
   assert.equal(disabledAdvanced.outro_cta_text, null);
+  assert.equal(disabledAdvanced.auto_glossary, false);
   assert.equal(disabledAdvanced.glossary, null);
+
+  // Default auto_glossary is true when omitted
+  const defaultAuto = buildProcessPayloadFromSavedPreset({});
+  assert.equal(defaultAuto.auto_glossary, true);
 });

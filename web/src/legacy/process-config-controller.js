@@ -2697,6 +2697,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             if (dialog.querySelector('#processTrimSilence')) dialog.querySelector('#processTrimSilence').checked = false;
             if (dialog.querySelector('#processMultiVoice')) dialog.querySelector('#processMultiVoice').checked = false;
             if (dialog.querySelector('#processOutroCtaEnabled')) dialog.querySelector('#processOutroCtaEnabled').checked = false;
+            if (dialog.querySelector('#processAutoGlossary')) dialog.querySelector('#processAutoGlossary').checked = true;
             set('processSecondaryVoice', 'Nam Minh');
             set('processBgmMood', '');
             set('processFloatingTagText', '');
@@ -2736,6 +2737,51 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             dialog.dataset.presetApplying = '0';
         }
     };
+
+    // AI Auto Glossary: trích xuất nhân vật từ thoại/tiêu đề & tự đặt tên Hán Việt
+    const autoExtractGlossaryBtn = dialog.querySelector('#processAutoExtractGlossaryBtn');
+    const autoGlossaryStatus = dialog.querySelector('#processAutoGlossaryStatus');
+    const glossaryTextarea = dialog.querySelector('#processGlossary');
+    if (autoExtractGlossaryBtn && !autoExtractGlossaryBtn.dataset.bound) {
+        autoExtractGlossaryBtn.dataset.bound = '1';
+        autoExtractGlossaryBtn.addEventListener('click', async () => {
+            const origHtml = autoExtractGlossaryBtn.innerHTML;
+            autoExtractGlossaryBtn.disabled = true;
+            autoExtractGlossaryBtn.textContent = '⏳ Đang nhận diện thoại…';
+            if (autoGlossaryStatus) {
+                autoGlossaryStatus.textContent = 'AI đang phân tích thoại / tiêu đề video để trích xuất nhân vật & đặt tên Hán Việt…';
+            }
+            try {
+                const payload = {
+                    video_id: video.video_id || null,
+                    channel: resolvePreviewChannel(),
+                    title: video.title || video.video_id || '',
+                    source_language: dialog.querySelector('#processSourceLanguage')?.value || 'auto',
+                    target_language: dialog.querySelector('#processTargetLanguage')?.value || 'vi',
+                    translation_model: dialog.querySelector('#processTranslationModel')?.value || 'gemini-3.1-flash-lite',
+                    existing_glossary: glossaryTextarea?.value || '',
+                };
+                const res = await requestJson('/api/glossary/auto-extract', {
+                    method: 'POST',
+                    body: JSON.stringify(payload),
+                });
+                if (glossaryTextarea && typeof res?.glossary_text === 'string' && res.glossary_text.trim()) {
+                    glossaryTextarea.value = res.glossary_text;
+                    glossaryTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                if (autoGlossaryStatus) {
+                    autoGlossaryStatus.textContent = res?.message || 'Đã hoàn tất trích xuất từ điển Hán Việt.';
+                }
+            } catch (err) {
+                if (autoGlossaryStatus) {
+                    autoGlossaryStatus.textContent = `Không trích xuất được từ điển tự động: ${err?.message || 'Kiểm tra kết nối Local Engine / Gemini.'}`;
+                }
+            } finally {
+                autoExtractGlossaryBtn.disabled = false;
+                autoExtractGlossaryBtn.innerHTML = origHtml;
+            }
+        });
+    }
 
     // Preset & Auto-remember: tự lưu thao tác gần nhất và đồng bộ với Engine.
     const presetSelect = dialog.querySelector('#processPresetSelect');
@@ -2778,6 +2824,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             trim_silence: !!dialog.querySelector('#processTrimSilence')?.checked,
             multi_voice: !!dialog.querySelector('#processMultiVoice')?.checked,
             outro_cta_enabled: !!dialog.querySelector('#processOutroCtaEnabled')?.checked,
+            auto_glossary: dialog.querySelector('#processAutoGlossary')?.checked !== false,
             secondary_sub_blur: dialog.querySelector('#processSecondarySubBlur')?.checked !== false,
             ocr_use_gpu: !!dialog.querySelector('#processOcrUseGpu')?.checked,
             ocr_merge_similar: !!dialog.querySelector('#processOcrMergeSimilar')?.checked,
@@ -2875,6 +2922,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 } else if (id === 'outro_cta_enabled') {
                     const el = dialog.querySelector('#processOutroCtaEnabled');
                     if (el) el.checked = !!value;
+                } else if (id === 'auto_glossary') {
+                    const el = dialog.querySelector('#processAutoGlossary');
+                    if (el) el.checked = value !== false;
                 } else if (id === 'source_subtitle_mode') {
                     const el = dialog.querySelector('#processSourceNoSub');
                     if (el) el.checked = value === 'none';
@@ -4119,6 +4169,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             clean_video_model: value('processCleanVideoModel') || 'lama',
             blur_mode: value('processEraseMode') || 'blur',
             glossary: value('processGlossary')?.trim() || null,
+            auto_glossary: dialog.querySelector('#processAutoGlossary')?.checked !== false,
             source_subtitle_mode: dialog.querySelector('#processSourceNoSub')?.checked ? 'none' : 'auto',
             aspect_ratio: value('processAspectRatio') || null,
             blur_preset: value('processBlurPreset') || null,

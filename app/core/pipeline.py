@@ -1830,6 +1830,8 @@ def translate_srt(
     translation_model="gemini-3.1-flash-lite",
     target_language="vi",
     glossary=None,
+    auto_glossary=False,
+    video_title="",
     on_progress=None,
 
 ):
@@ -1950,6 +1952,34 @@ def translate_srt(
 
         if not subtitles:
             raise RuntimeError("Transcript phụ đề rỗng.")
+
+        if auto_glossary and hasattr(translator, "extract_auto_glossary"):
+            try:
+                print("\n[AUTO GLOSSARY] AI dang nhan dien ten nhan vat & dat ten Han Viet tu loi thoai...")
+                auto_entries = translator.extract_auto_glossary(
+                    subtitles,
+                    source_language=source_language,
+                    target_language=target_language,
+                    translation_model=translation_model,
+                    title=video_title,
+                    existing_glossary=translator.GLOSSARY_TEXT,
+                )
+                if auto_entries:
+                    merged_glossary = translator.merge_glossary_entries(
+                        translator.GLOSSARY_TEXT,
+                        auto_entries,
+                    )
+                    translator.GLOSSARY_TEXT = merged_glossary
+                    print(f"[AUTO GLOSSARY] Da nhan dien {len(auto_entries)} ten nhan vat / thuat ngu Han Viet.")
+                    try:
+                        vietnamese_srt.with_suffix(".glossary.txt").write_text(
+                            merged_glossary,
+                            encoding="utf-8",
+                        )
+                    except OSError:
+                        pass
+            except Exception as exc:
+                print(f"[AUTO GLOSSARY] Khong the tu nhan dien tu dien ({exc}), tiep tuc dich binh thuong.")
 
         if hasattr(translator, "get_file_hash"):
             source_hash = translator.get_file_hash(rel(chinese_srt))
@@ -4232,6 +4262,8 @@ def pipeline(
             translation_model=config.get("translation_model", "gemini-3.1-flash-lite"),
             target_language=target_language,
             glossary=config.get("glossary"),
+            auto_glossary=bool(config.get("auto_glossary", True)),
+            video_title=str(config.get("title") or ""),
             on_progress=lambda done, total: write_progress(
                 job_dir,
                 stage="translate",

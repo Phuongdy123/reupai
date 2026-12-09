@@ -187,6 +187,55 @@ class AdvancedAndPresetsTests(unittest.TestCase):
                 self.assertEqual(restored_last["presetName"], "Review Phim Pro")
                 self.assertTrue(restored_last["config"]["trim_silence"])
 
+    def test_auto_glossary_detects_dialogue_characters_and_han_viet_names(self):
+        from services import translator
+        from web.server import ProcessRequest
+
+        # ProcessRequest defaults auto_glossary to True and accepts explicit False
+        req_default = ProcessRequest(url="https://example.com/demo", video_id="demo_auto_gloss", channel="default")
+        self.assertTrue(req_default.auto_glossary)
+        req_off = ProcessRequest(url="https://example.com/demo", video_id="demo_auto_gloss_off", channel="default", auto_glossary=False)
+        self.assertFalse(req_off.auto_glossary)
+
+        # merge_glossary_entries keeps user overrides first and appends new AI Hán Việt entries
+        merged = translator.merge_glossary_entries(
+            "萧炎 = Tiêu Viêm (Tùy chỉnh)\n斗气 => Đấu Khí",
+            [
+                {"source": "萧炎", "target": "Tiêu Viêm", "type": "character"},
+                {"source": "顾总", "target": "Cố Tổng", "type": "character"},
+                {"source": "林凡", "target": "Lâm Phàm", "type": "character"},
+            ],
+        )
+        self.assertIn("萧炎 = Tiêu Viêm (Tùy chỉnh)", merged)
+        self.assertIn("斗气 = Đấu Khí", merged)
+        self.assertIn("顾总 = Cố Tổng", merged)
+        self.assertIn("林凡 = Lâm Phàm", merged)
+        self.assertEqual(merged.count("萧炎 ="), 1)
+
+        # extract_auto_glossary parses Gemini JSON response cleanly
+        fake_json = (
+            '{"entries": ['
+            '{"source": "林凡", "target": "Lâm Phàm", "type": "character"}, '
+            '{"source": "顾总", "target": "Cố Tổng", "type": "character"}, '
+            '{"source": "萧炎", "target": "Tiêu Viêm", "type": "character"}'
+            ']}'
+        )
+        with patch.object(translator, "_is_offline_mode", return_value=False), \
+             patch.object(translator, "OAUTH_CREDENTIALS", object()), \
+             patch.object(translator, "_oauth_generate_content", return_value=fake_json):
+            entries = translator.extract_auto_glossary(
+                [{"text": "林凡，你敢得罪顾总吗？"}, {"text": "萧炎师兄回来了！"}],
+                source_language="zh",
+                target_language="vi",
+                title="霸道顾总与林凡",
+                existing_glossary="萧炎 = Tiêu Viêm",
+            )
+        sources = [e["source"] for e in entries]
+        self.assertIn("林凡", sources)
+        self.assertIn("顾总", sources)
+        self.assertNotIn("萧炎", sources)  # already in existing_glossary
+        self.assertEqual(entries[0]["target"], "Lâm Phàm")
+
 
 if __name__ == "__main__":
     unittest.main()
