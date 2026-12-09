@@ -350,3 +350,186 @@
 @media (max-width: 780px) {
   .theme-xports .studio-steps-ribbon { grid-template-columns: 1fr; }
 }
+
+/* Studio Live Task Progress Box & Inline Card Progress (matches /sources) */
+.theme-xports .studio-card-progress-wrap {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px 2px 8px 2px;
+  border: 1px solid rgb(239 68 68 / 40%);
+  background: linear-gradient(135deg, rgb(220 38 38 / 12%), rgb(14 14 17 / 90%));
+}
+.theme-xports .studio-card-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #fecaca;
+}
+.theme-xports .studio-card-progress-head strong {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: #ffffff;
+}
+.theme-xports .studio-progress-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.theme-xports .studio-progress-pulse {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 999px;
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgb(239 68 68 / 22%);
+}
+.theme-xports .studio-card-progress-track,
+.theme-xports .studio-task-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 10%);
+  overflow: hidden;
+}
+.theme-xports .studio-card-progress-track > span,
+.theme-xports .studio-task-bar {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #dc2626 0%, #ef4444 65%, #f87171 100%);
+  transition: width 240ms ease;
+}
+.theme-xports .studio-card-progress-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.theme-xports .studio-card-progress-foot .btn {
+  min-height: 24px !important;
+  height: 24px !important;
+  padding: 0 9px !important;
+  font-size: 10.5px !important;
+}
+
+.studio-task-popup {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+}
+.studio-task-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 5, 7, 0.74);
+  backdrop-filter: blur(6px);
+}
+.studio-task-panel {
+  position: relative;
+  z-index: 1;
+  width: min(560px, 100%);
+  display: grid;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid rgb(239 68 68 / 52%);
+  border-radius: 12px 4px 12px 4px;
+  background: linear-gradient(145deg, rgb(220 38 38 / 10%), #111114 42%);
+  color: #f8fafc;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78), 0 0 0 1px rgb(239 68 68 / 18%);
+}
+.studio-task-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.studio-task-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #fca5a5;
+  margin-bottom: 4px;
+}
+.studio-task-header h3 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.35;
+}
+.studio-task-summary {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+}
+.studio-task-status {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fca5a5;
+  margin-bottom: 3px;
+}
+.studio-task-summary p {
+  margin: 0;
+  font-size: 12.5px;
+  color: #cbd5e1;
+}
+.studio-task-percent {
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+.studio-task-track { height: 10px; }
+.studio-task-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.studio-task-mini {
+  position: fixed;
+  right: 18px;
+  bottom: 34px;
+  z-index: 1040;
+  width: min(320px, calc(100vw - 32px));
+  display: grid;
+  gap: 6px;
+  padding: 11px 13px;
+  border: 1px solid rgb(239 68 68 / 55%);
+  border-radius: 10px 3px 10px 3px;
+  background: linear-gradient(145deg, rgb(220 38 38 / 14%), #101013 50%);
+  color: #f8fafc;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72);
+}
+.studio-task-mini-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #fca5a5;
+}
+.studio-task-mini-top strong {
+  font-size: 14px;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+.studio-task-mini-title {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

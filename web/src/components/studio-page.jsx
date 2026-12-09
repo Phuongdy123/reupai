@@ -436,12 +436,59 @@ export function StudioPage({ mode = "youtube" }) {
     setNotice(`Đã kích hoạt cấu hình Pro "${profile.name}".`);
   };
 
-  // Modals
+  // Modals & Live Task Progress Box (matches Nguồn video)
   const [preview, setPreview] = useState(null);
   const [editor, setEditor] = useState(null);
   const [publishing, setPublishing] = useState(null);
   const [mediaTool, setMediaTool] = useState(null);
+  const [taskPopup, setTaskPopup] = useState(null);
+  const listSectionRef = useRef(null);
   const pollRef = useRef(null);
+
+  const scrollToVideoList = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        listSectionRef.current?.scrollIntoView({
+          behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+          block: "start",
+        });
+      }, 60);
+    });
+  }, []);
+
+  const selectFitFilter = (nextFilter) => {
+    setFitFilter(nextFilter);
+    scrollToVideoList();
+  };
+
+  const openTaskProgressBox = (video, id, modeValue = processMode, jobSnapshot = null) => {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(jobSnapshot?.percent ?? jobSnapshot?.progress ?? 0))));
+    const st = String(jobSnapshot?.status || jobSnapshot?.state || "queued").toLowerCase();
+    setTaskPopup({
+      id,
+      video,
+      title: video?.title || jobSnapshot?.title || id,
+      mode: modeValue,
+      status: st,
+      stage: jobSnapshot?.stage || "queued",
+      percent: pct,
+      message: jobSnapshot?.message || jobSnapshot?.error_message || "Đang khởi tạo tác vụ xử lý…",
+      minimized: false,
+    });
+  };
+
+  const stopStudioJob = async (id, modeValue = processMode) => {
+    if (!client || !id) return;
+    try {
+      await client.json(`/api/jobs/${encodeURIComponent(id)}/stop?channel=default&mode=${encodeURIComponent(modeValue)}`, {
+        method: "POST",
+      });
+      setTaskPopup((prev) => (prev && prev.id === id ? { ...prev, status: "stopping", message: "Đang yêu cầu dừng xử lý…" } : prev));
+      setNotice("Đã gửi yêu cầu dừng xử lý video.");
+    } catch (err) {
+      setError(err?.message || "Không dừng được tiến trình xử lý.");
+    }
+  };
 
   const loadJobs = useCallback(async () => {
     try {
@@ -450,9 +497,43 @@ export function StudioPage({ mode = "youtube" }) {
         client.json("/api/library/outputs").catch(() => null),
         client.json("/api/desktop/queue").catch(() => null),
       ]);
+      const rawJobs = data?.jobs || data?.items || [];
+      const activeToPoll = rawJobs
+        .filter((j) => ACTIVE_JOBS.has(j?.state || j?.status))
+        .slice(0, 6);
+      const details = await Promise.all(
+        activeToPoll.map(async (j) => {
+          const jid = j?.video_id || j?.platform_video_id;
+          const jmode = j?.mode || "voiceover";
+          if (!jid) return null;
+          try {
+            const st = await client.json(`/api/jobs/${encodeURIComponent(jid)}?channel=default&mode=${encodeURIComponent(jmode)}`, { cache: "no-store" });
+            return { jid, st };
+          } catch {
+            return null;
+          }
+        })
+      );
+      const detailMap = {};
+      for (const item of details) {
+        if (item?.jid && item?.st) detailMap[item.jid] = item.st;
+      }
       const map = {};
-      for (const job of data?.jobs || data?.items || []) {
-        if (job?.video_id) map[job.video_id] = job;
+      for (const job of rawJobs) {
+        const jid = job?.video_id || job?.platform_video_id;
+        if (!jid) continue;
+        const live = detailMap[jid];
+        map[jid] = live
+          ? {
+            ...job,
+            video_id: jid,
+            status: live.status || job.status,
+            stage: live.stage || job.stage,
+            progress: live.percent ?? live.progress ?? job.progress,
+            percent: live.percent ?? job.progress,
+            message: live.message || job.error_message,
+          }
+          : { ...job, video_id: jid };
       }
       setJobsByVideo(map);
       if (outputData) setOutputs(outputData.outputs || []);
@@ -541,6 +622,49 @@ export function StudioPage({ mode = "youtube" }) {
   }, [loadInitial]);
 
   useEffect(() => {
+    if (!taskPopup || engineStatus !== "connected") return undefined;
+    const stLower = String(taskPopup.status || "").toLowerCase();
+    if (!["queued", "processing", "running", "stopping"].includes(stLower)) return undefined;
+    let active = true;
+    const pollOne = async () => {
+      try {
+        const st = await client.json(
+          `/api/jobs/${encodeURIComponent(taskPopup.id)}?channel=default&mode=${encodeURIComponent(taskPopup.mode)}`,
+          { cache: "no-store" }
+        );
+        if (!active || !st) return;
+        const nextStatus = String(st.status || "processing").toLowerCase();
+        const nextPct = nextStatus === "completed" || nextStatus === "done"
+          ? 100
+          : Math.max(0, Math.min(100, Math.round(Number(st.percent ?? st.progress ?? 0))));
+        const nextMsg = st.message || st.stage || JOB_LABELS[nextStatus] || "Đang xử lý video…";
+        setTaskPopup((prev) => (prev && prev.id === taskPopup.id
+          ? { ...prev, status: nextStatus, stage: st.stage || prev.stage, percent: nextPct, message: nextMsg }
+          : prev));
+        setJobsByVideo((prev) => ({
+          ...prev,
+          [taskPopup.id]: {
+            ...(prev[taskPopup.id] || {}),
+            video_id: taskPopup.id,
+            mode: taskPopup.mode,
+            status: nextStatus,
+            stage: st.stage,
+            progress: nextPct,
+            percent: nextPct,
+            message: nextMsg,
+          },
+        }));
+        if (["completed", "done", "failed", "error", "stopped"].includes(nextStatus)) {
+          void loadJobs();
+        }
+      } catch {}
+    };
+    void pollOne();
+    const timer = window.setInterval(pollOne, 1200);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [client, engineStatus, loadJobs, taskPopup?.id, taskPopup?.mode, taskPopup?.status]);
+
+  useEffect(() => {
     if (engineStatus !== "connected") return undefined;
     const hasActive = Object.values(jobsByVideo).some((job) => ACTIVE_JOBS.has(job?.state || job?.status));
     pollRef.current = window.setInterval(loadJobs, hasActive ? 2500 : 10000);
@@ -604,6 +728,7 @@ export function StudioPage({ mode = "youtube" }) {
       try {
         const res = await client.json("/api/library/videos?limit=500");
         setVideos(res?.videos || res?.items || []);
+        scrollToVideoList();
       } catch (err) {
         setError(err.message);
       } finally {
@@ -618,6 +743,7 @@ export function StudioPage({ mode = "youtube" }) {
     try {
       const list = await fetchSourceVideos(found.profile_url, false);
       setVideos(list);
+      scrollToVideoList();
     } catch (err) {
       const msg = err?.message || "Không thể đọc video từ nguồn đã chọn.";
       setError(cleanStudioError(msg));
@@ -640,6 +766,7 @@ export function StudioPage({ mode = "youtube" }) {
       const list = await fetchSourceVideos(url, refresh);
       setVideos(list);
       setNotice(`Đã quét ${list.length} video từ nguồn và tự động chấm điểm phù hợp cho ${isYoutube ? "YouTube Ngang" : "Shorts 9:16"}.`);
+      scrollToVideoList();
     } catch (err) {
       const msg = err?.message || "Không thể quét nguồn này.";
       setError(cleanStudioError(msg));
@@ -825,12 +952,16 @@ export function StudioPage({ mode = "youtube" }) {
     setSubmittingIds((prev) => ({ ...prev, [id]: true }));
     setError(null);
     setNotice(null);
+    openTaskProgressBox(video, id, processMode, { status: "queued", stage: "Đang khởi tạo", percent: 0, message: "Đang gửi yêu cầu xử lý tới Local Engine…" });
     try {
       await submitStudioProcess(video);
+      setTaskPopup((prev) => (prev && prev.id === id ? { ...prev, status: "processing", stage: "Đang bắt đầu", message: "Local Engine đã nhận việc, đang xử lý…" } : prev));
       setNotice(`Đã đưa "${video.title || id}" vào hàng đợi ${isYoutube ? "YouTube 16:9" : "Shorts 9:16"}.`);
       await loadJobs();
     } catch (err) {
-      setError(err.message || "Không thể bắt đầu xử lý video.");
+      const msg = err.message || "Không thể bắt đầu xử lý video.";
+      setError(msg);
+      setTaskPopup((prev) => (prev && prev.id === id ? { ...prev, status: "error", message: msg } : prev));
     } finally {
       setSubmittingIds((prev) => ({ ...prev, [id]: false }));
     }
@@ -891,6 +1022,9 @@ export function StudioPage({ mode = "youtube" }) {
         }
       }
       if (accepted.size) {
+        const firstId = [...accepted][0];
+        const firstVid = targets.find((v) => (v.video_id || v.platform_video_id) === firstId);
+        if (firstVid) openTaskProgressBox(firstVid, firstId, processMode, { status: "processing", percent: 0, message: `Đang chạy hàng loạt (${accepted.size} video)…` });
         setNotice(`Đã gửi ${accepted.size}/${targets.length} video đã chọn.`);
         setSelectedIds((current) => new Set([...current].filter((id) => !accepted.has(id))));
         await loadJobs();
@@ -1142,30 +1276,42 @@ export function StudioPage({ mode = "youtube" }) {
       {activeStudioJobs.length > 0 && (
         <div className="studio-live-strip" role="status">
           <span className="studio-preset-title"><Icon name="spark" size={14} />Đang render ({activeStudioJobs.length}):</span>
-          {activeStudioJobs.slice(0, 5).map((job) => (
-            <span className="studio-live-chip" key={job.video_id}>
-              <span>{job.title || job.video_id}</span>
-              <strong>{job.progress ? `${Math.round(job.progress)}%` : JOB_LABELS[job.state || job.status] || "Đang chạy"}</strong>
-            </span>
-          ))}
+          {activeStudioJobs.slice(0, 5).map((job) => {
+            const jid = job.video_id || job.platform_video_id;
+            const pct = Math.max(0, Math.min(100, Math.round(Number(job.percent ?? job.progress ?? 0))));
+            const matchedVid = videos.find((v) => (v.video_id || v.platform_video_id) === jid);
+            return (
+              <button
+                type="button"
+                className="studio-live-chip"
+                key={jid}
+                style={{ cursor: "pointer" }}
+                onClick={() => openTaskProgressBox(matchedVid || { video_id: jid, title: job.title || jid }, jid, job.mode || processMode, job)}
+                title="Bấm để mở hộp chi tiết phần trăm xử lý"
+              >
+                <span>{matchedVid?.title || job.title || jid}</span>
+                <strong>{pct}% · {JOB_LABELS[job.state || job.status] || "Đang chạy"}</strong>
+              </button>
+            );
+          })}
         </div>
       )}
 
-      <section className="panel studio-filter-panel">
+      <section ref={listSectionRef} className="panel studio-filter-panel">
         <div className="studio-filter-bar">
           <div className="studio-pills" role="group" aria-label="Bộ lọc chọn lọc">
             {isYoutube ? <>
-              <button type="button" className={`btn ${fitFilter === "youtube_fit" ? "primary" : "secondary"}`} onClick={() => setFitFilter("youtube_fit")}>Chuẩn YouTube (≥ 60s)</button>
-              <button type="button" className={`btn ${fitFilter === "long_3m" ? "primary" : "secondary"}`} onClick={() => setFitFilter("long_3m")}>Video dài (≥ 3p)</button>
-              <button type="button" className={`btn ${fitFilter === "series" ? "primary" : "secondary"}`} onClick={() => setFitFilter("series")}>Thuộc Series</button>
-              <button type="button" className={`btn ${fitFilter === "outputs" ? "primary" : "secondary"}`} onClick={() => setFitFilter("outputs")}>Tập đã xuất</button>
-              <button type="button" className={`btn ${fitFilter === "all" ? "primary" : "secondary"}`} onClick={() => setFitFilter("all")}>Tất cả</button>
+              <button type="button" className={`btn ${fitFilter === "youtube_fit" ? "primary" : "secondary"}`} onClick={() => selectFitFilter("youtube_fit")}>Chuẩn YouTube (≥ 60s)</button>
+              <button type="button" className={`btn ${fitFilter === "long_3m" ? "primary" : "secondary"}`} onClick={() => selectFitFilter("long_3m")}>Video dài (≥ 3p)</button>
+              <button type="button" className={`btn ${fitFilter === "series" ? "primary" : "secondary"}`} onClick={() => selectFitFilter("series")}>Thuộc Series</button>
+              <button type="button" className={`btn ${fitFilter === "outputs" ? "primary" : "secondary"}`} onClick={() => selectFitFilter("outputs")}>Tập đã xuất</button>
+              <button type="button" className={`btn ${fitFilter === "all" ? "primary" : "secondary"}`} onClick={() => selectFitFilter("all")}>Tất cả</button>
             </> : <>
-              <button type="button" className={`btn ${fitFilter === "shorts_fit" ? "primary" : "secondary"}`} onClick={() => setFitFilter("shorts_fit")}>Chuẩn Shorts (≤ 90s)</button>
-              <button type="button" className={`btn ${fitFilter === "quick_60" ? "primary" : "secondary"}`} onClick={() => setFitFilter("quick_60")}>Ngắn (≤ 60s)</button>
-              <button type="button" className={`btn ${fitFilter === "vertical_only" ? "primary" : "secondary"}`} onClick={() => setFitFilter("vertical_only")}>Dọc sẵn (9:16)</button>
-              <button type="button" className={`btn ${fitFilter === "outputs" ? "primary" : "secondary"}`} onClick={() => setFitFilter("outputs")}>Thành phẩm để cắt</button>
-              <button type="button" className={`btn ${fitFilter === "all" ? "primary" : "secondary"}`} onClick={() => setFitFilter("all")}>Tất cả</button>
+              <button type="button" className={`btn ${fitFilter === "shorts_fit" ? "primary" : "secondary"}`} onClick={() => selectFitFilter("shorts_fit")}>Chuẩn Shorts (≤ 90s)</button>
+              <button type="button" className={`btn ${fitFilter === "quick_60" ? "primary" : "secondary"}`} onClick={() => selectFitFilter("quick_60")}>Ngắn (≤ 60s)</button>
+              <button type="button" className={`btn ${fitFilter === "vertical_only" ? "primary" : "secondary"}`} onClick={() => selectFitFilter("vertical_only")}>Dọc sẵn (9:16)</button>
+              <button type="button" className={`btn ${fitFilter === "outputs" ? "primary" : "secondary"}`} onClick={() => selectFitFilter("outputs")}>Thành phẩm để cắt</button>
+              <button type="button" className={`btn ${fitFilter === "all" ? "primary" : "secondary"}`} onClick={() => selectFitFilter("all")}>Tất cả</button>
             </>}
           </div>
           <div className="studio-filter-right">
@@ -1316,11 +1462,29 @@ export function StudioPage({ mode = "youtube" }) {
                         )}
                       </div>
                     )}
-                    {isRunning && (
-                      <div className="studio-job-progress">
-                        <span>{JOB_LABELS[jobState] || (queued?.status === "running" ? "Đang xử lý" : "Trong hàng đợi")} {job?.progress ? `${Math.round(job.progress)}%` : ""}</span>
-                      </div>
-                    )}
+                    {isRunning && (() => {
+                      const pct = Math.max(2, Math.min(100, Math.round(Number(job?.percent ?? job?.progress ?? queued?.progress ?? 0))));
+                      const stageMsg = job?.message || job?.stage || JOB_LABELS[jobState] || (queued?.status === "running" ? "Đang xử lý" : "Trong hàng đợi");
+                      return (
+                        <div className="studio-card-progress-wrap">
+                          <div className="studio-card-progress-head">
+                            <span className="studio-progress-state"><i className="studio-progress-pulse" />{stageMsg}</span>
+                            <strong>{pct}%</strong>
+                          </div>
+                          <div className="studio-card-progress-track">
+                            <span style={{ width: `${pct}%` }} />
+                          </div>
+                          <div className="studio-card-progress-foot">
+                            <button type="button" className="btn secondary" onClick={() => openTaskProgressBox(video, id, job?.mode || processMode, job)}>
+                              Chi tiết
+                            </button>
+                            <button type="button" className="btn secondary" onClick={() => stopStudioJob(id, job?.mode || processMode)}>
+                              Dừng
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                     <div className="studio-card-actions">
                       <button
                         type="button"
@@ -1392,6 +1556,94 @@ export function StudioPage({ mode = "youtube" }) {
       {mediaTool?.type === "hook" && <HookStudioDialog client={client} item={mediaTool.item} initialTitle={mediaTool.title}
         connected={Boolean(youtube.connection?.connected)} onClose={() => setMediaTool(null)}
         onPublish={(item) => { setMediaTool(null); setPublishing(item); }} />}
+
+      {taskPopup && (() => {
+        const stLower = String(taskPopup.status || "").toLowerCase();
+        const isDone = stLower === "completed" || stLower === "done";
+        const isError = stLower === "failed" || stLower === "error";
+        const isStopped = stLower === "stopped";
+        const isActive = ["queued", "processing", "running", "stopping"].includes(stLower);
+        const pct = isDone ? 100 : Math.max(0, Math.min(100, Math.round(Number(taskPopup.percent || 0))));
+        const avail = outputsByVideo.get(taskPopup.id);
+        const doneOut = avail?.get(taskPopup.mode) || avail?.get("voiceover") || avail?.get("subtitle");
+
+        if (taskPopup.minimized) {
+          return (
+            <div className="studio-task-mini" role="status">
+              <div className="studio-task-mini-top">
+                <span className="studio-progress-state"><i className="studio-progress-pulse" />{isDone ? "Hoàn tất" : isError ? "Lỗi" : isStopped ? "Đã dừng" : "Đang xử lý"}</span>
+                <strong>{pct}%</strong>
+              </div>
+              <div className="studio-task-mini-title">{taskPopup.title}</div>
+              <div className="studio-card-progress-track"><span style={{ width: `${pct}%` }} /></div>
+              <div style={{ display: "flex", gap: "6px", justifyContent: "flex-end", marginTop: "4px" }}>
+                <button type="button" className="btn secondary" onClick={() => setTaskPopup((p) => p ? { ...p, minimized: false } : null)}>Mở rộng</button>
+                {isActive && <button type="button" className="btn secondary" onClick={() => stopStudioJob(taskPopup.id, taskPopup.mode)}>Dừng</button>}
+                {!isActive && <button type="button" className="btn secondary" onClick={() => setTaskPopup(null)}>Đóng</button>}
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <div className={`studio-task-popup ${isError ? "has-error" : ""} ${isDone ? "is-complete" : ""}`} role="dialog" aria-modal="true" aria-label="Tiến trình xử lý video">
+            <div className="studio-task-backdrop" onClick={() => { if (isActive) setTaskPopup((p) => p ? { ...p, minimized: true } : null); else setTaskPopup(null); }} />
+            <section className="studio-task-panel">
+              <header className="studio-task-header">
+                <div>
+                  <span className="studio-task-eyebrow">
+                    <span className="studio-progress-pulse" />
+                    TIẾN TRÌNH XỬ LÝ · {isYoutube ? "YOUTUBE 16:9" : "SHORTS 9:16"}
+                  </span>
+                  <h3>{taskPopup.title}</h3>
+                </div>
+                <button type="button" className="btn secondary" onClick={() => { if (isActive) setTaskPopup((p) => p ? { ...p, minimized: true } : null); else setTaskPopup(null); }}>
+                  {isActive ? "Thu gọn" : "×"}
+                </button>
+              </header>
+
+              <div className="studio-task-summary">
+                <div>
+                  <span className="studio-task-status">
+                    {isDone ? "✓ Hoàn tất" : isError ? "✕ Gặp sự cố" : isStopped ? "■ Đã dừng" : "Đang xử lý"}
+                  </span>
+                  <p>{taskPopup.message}</p>
+                </div>
+                <strong className="studio-task-percent">{pct}%</strong>
+              </div>
+
+              <div className="studio-task-track">
+                <div className="studio-task-bar" style={{ width: `${pct}%` }} />
+              </div>
+
+              <footer className="studio-task-footer">
+                <small className="muted">Tiến trình vẫn tiếp tục chạy nền khi bạn thu gọn hộp này.</small>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  {isDone && doneOut && (
+                    <button type="button" className="btn primary" onClick={() => { setTaskPopup(null); setPreview({ ...doneOut, title: taskPopup.title }); }}>
+                      <Icon name="eye" size={14} />
+                      Xem thành phẩm
+                    </button>
+                  )}
+                  {(isError || isStopped) && taskPopup.video && (
+                    <button type="button" className="btn primary" onClick={() => void startStudioProcess(taskPopup.video)}>
+                      Thử lại
+                    </button>
+                  )}
+                  {isActive && (
+                    <button type="button" className="btn secondary" onClick={() => stopStudioJob(taskPopup.id, taskPopup.mode)}>
+                      Dừng xử lý
+                    </button>
+                  )}
+                  <button type="button" className="btn secondary" onClick={() => { if (isActive) setTaskPopup((p) => p ? { ...p, minimized: true } : null); else setTaskPopup(null); }}>
+                    {isActive ? "Thu gọn xuống góc" : "Đóng"}
+                  </button>
+                </div>
+              </footer>
+            </section>
+          </div>
+        );
+      })()}
     </div>
   );
 }
