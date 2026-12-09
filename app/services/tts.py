@@ -1232,32 +1232,34 @@ def _fast_pcm_wav_to_44k_stereo(input_file: str, output_file: str) -> tuple[floa
 def fit_audio(
     input_file,
     output_file,
-    target_duration_seconds
+    target_duration_seconds,
+    max_slot_seconds=None,
 ):
-    # Toc do CO DINH.
-    # Khong tu tang toc de ep cau dai vao subtitle slot.
-    speed_ratio = BASE_TTS_SPEED
+    original_duration = get_audio_duration(input_file)
+    speed_ratio = float(BASE_TTS_SPEED)
+
+    # Gently speed up only when this cue would otherwise spill into the next subtitle cue
+    # so the previous sentence finishes cleanly before the next subtitle jumps (zero overlap).
+    if max_slot_seconds is not None and float(max_slot_seconds) >= 0.35 and original_duration > 0:
+        projected = original_duration / max(0.5, speed_ratio)
+        if projected > float(max_slot_seconds):
+            needed = original_duration / float(max_slot_seconds)
+            speed_ratio = min(1.45, max(speed_ratio, needed))
 
     if abs(speed_ratio - 1.0) <= 0.005:
         fast_result = _fast_pcm_wav_to_44k_stereo(str(input_file), str(output_file))
         if fast_result is not None:
-            original_duration, final_duration = fast_result
+            orig_d, final_duration = fast_result
             overflow_seconds = max(
                 0.0,
                 final_duration - max(float(target_duration_seconds), 0.0),
             )
             return {
-                "original_duration": original_duration,
+                "original_duration": orig_d,
                 "final_duration": final_duration,
                 "speed": speed_ratio,
                 "overflow_seconds": overflow_seconds,
             }
-
-    original_duration = (
-        get_audio_duration(
-            input_file
-        )
-    )
 
     atempo_filter = (
         build_atempo_filter(
@@ -1925,22 +1927,33 @@ def create_tts_clips(
             ]
             / 1000.0
         )
+        next_sub_start_ms = (
+            int(subtitles[index]["start_ms"])
+            if index < len(subtitles) and "start_ms" in subtitles[index]
+            else None
+        )
+        max_slot_seconds = (
+            max(0.35, (next_sub_start_ms - int(subtitle["start_ms"]) - 40) / 1000.0)
+            if next_sub_start_ms is not None and next_sub_start_ms > int(subtitle["start_ms"])
+            else None
+        )
 
         fit_info = fit_cache.get(subtitle_id)
         if fit_info is None and reuse_fitted and raw_existed and os.path.isfile(fitted_wav) and os.path.getsize(fitted_wav) > 44:
             try:
                 original_duration = get_audio_duration(raw_wav)
                 final_duration = get_audio_duration(fitted_wav)
-                fit_info = {
-                    "original_duration": original_duration,
-                    "final_duration": final_duration,
-                    "speed": BASE_TTS_SPEED,
-                    "overflow_seconds": max(0.0, final_duration - max(target_seconds, 0.0)),
-                }
+                if max_slot_seconds is None or final_duration <= max_slot_seconds + 0.05:
+                    fit_info = {
+                        "original_duration": original_duration,
+                        "final_duration": final_duration,
+                        "speed": BASE_TTS_SPEED,
+                        "overflow_seconds": max(0.0, final_duration - max(target_seconds, 0.0)),
+                    }
             except (OSError, subprocess.CalledProcessError, ValueError):
                 fit_info = None
         if fit_info is None:
-            fit_info = fit_audio(raw_wav, fitted_wav, target_seconds)
+            fit_info = fit_audio(raw_wav, fitted_wav, target_seconds, max_slot_seconds=max_slot_seconds)
 
         speed = fit_info["speed"]
         if should_log:
@@ -2090,7 +2103,8 @@ def build_voice_timeline(
     block_ms = window_ms * windows_per_block
     window_count = max(1, (duration_ms + window_ms - 1) // window_ms) if duration_ms else 1
     window_clips = [[] for _ in range(window_count)]
-    for item in manifest:
+    ordered_manifest = sorted(manifest, key=lambda x: int(x.get("start_ms") or 0))
+    for idx, item in enumerate(ordered_manifest):
         audio_path = str(item["audio_file"])
         start_ms = max(0, int(item["start_ms"]))
         duration_seconds = item.get("final_audio_duration")
@@ -2099,6 +2113,13 @@ def build_voice_timeline(
         clip_duration_ms = max(0, int(round(float(duration_seconds) * 1000)))
         if clip_duration_ms and start_ms < duration_ms:
             clip_end = min(duration_ms, start_ms + clip_duration_ms)
+            # Hard non-overlap guard: NEVER allow previous voice cue to step onto the next subtitle's voice
+            if idx + 1 < len(ordered_manifest):
+                next_start_ms = max(0, int(ordered_manifest[idx + 1].get("start_ms") or 0))
+                if next_start_ms > start_ms:
+                    clip_end = min(clip_end, max(start_ms + 80, next_start_ms - 30))
+            if clip_end <= start_ms:
+                continue
             for window_index in range(start_ms // window_ms, (clip_end - 1) // window_ms + 1):
                 if window_index < window_count:
                     window_clips[window_index].append((start_ms, clip_end, audio_path))
@@ -2175,13 +2196,23 @@ def build_voice_timeline(
                                 last_clip_cache["pcm"] = clip_pcm
                             if clip_pcm.shape[0] == 0:
                                 continue
+                            max_clip_frames = max(0, int(round((clip_end - clip_start) * 44.1)))
+                            usable_frames = min(clip_pcm.shape[0], max_clip_frames)
                             src_offset = max(0, int(round((window_start - clip_start) * 44.1)))
                             dst_offset = max(0, int(round((clip_start - window_start) * 44.1)))
-                            if src_offset >= clip_pcm.shape[0] or dst_offset >= win_frames:
+                            if src_offset >= usable_frames or dst_offset >= win_frames:
                                 continue
-                            copy_frames = min(clip_pcm.shape[0] - src_offset, win_frames - dst_offset)
+                            copy_frames = min(usable_frames - src_offset, win_frames - dst_offset)
                             if copy_frames > 0:
-                                mix[dst_offset:dst_offset + copy_frames] += clip_pcm[src_offset:src_offset + copy_frames]
+                                seg_pcm = clip_pcm[src_offset:src_offset + copy_frames]
+                                # Smooth 20ms fade-out if clip was clamped before the next subtitle cue
+                                if usable_frames < clip_pcm.shape[0] and (src_offset + copy_frames) >= usable_frames:
+                                    fade_n = min(copy_frames, 882)
+                                    if fade_n > 1:
+                                        seg_pcm = seg_pcm.copy()
+                                        ramp = np.linspace(1.0, 0.0, fade_n, dtype=np.float32)[:, None]
+                                        seg_pcm[-fade_n:] = (seg_pcm[-fade_n:].astype(np.float32) * ramp).astype(np.int32)
+                                mix[dst_offset:dst_offset + copy_frames] += seg_pcm
                         output.writeframes(np.clip(mix, -32768, 32767).astype("<i2").tobytes())
                     if on_progress is not None:
                         on_progress("timeline", window_end, duration_ms)

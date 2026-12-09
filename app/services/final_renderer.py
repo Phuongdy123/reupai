@@ -5843,9 +5843,14 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 
 
 
-    for item in subtitles:
+    for idx_sub, item in enumerate(subtitles):
         start_seconds = srt_time_to_seconds(item["start"])
         end_seconds = srt_time_to_seconds(item["end"])
+        # Strict non-overlap: previous subtitle must clear cleanly before next subtitle jumps
+        if idx_sub + 1 < len(subtitles):
+            next_start_sec = srt_time_to_seconds(subtitles[idx_sub + 1]["start"])
+            if next_start_sec > start_seconds:
+                end_seconds = min(end_seconds, max(start_seconds + 0.08, next_start_sec - 0.02))
         raw_text = item["text"]
         pages = paginate_subtitle_cue(
             raw_text,
