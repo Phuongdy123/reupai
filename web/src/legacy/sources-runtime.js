@@ -11860,6 +11860,21 @@ function trackedSourceCardHtml(
 
             </div>
 
+            <div class="tracked-channel-quick-bar" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.07);">
+                <button type="button" class="btn secondary tracked-channel-sync" style="flex:1;min-height:30px;padding:4px 8px;font-size:11.5px;" title="Đồng bộ video mới nhất từ kênh này">
+                    ↻ Quét mới
+                </button>
+                <button type="button" class="btn secondary tracked-channel-autopipe" style="flex:1;min-height:30px;padding:4px 8px;font-size:11.5px;border-color:rgba(239,68,68,0.4);color:#fecaca;" title="Mở Tự động hóa 1 Chạm với kênh này">
+                    ⚡ 1 Chạm
+                </button>
+                <button type="button" class="btn secondary tracked-channel-yt" style="min-height:30px;padding:4px 8px;font-size:11.5px;" title="Đẩy kênh này sang YouTube Studio">
+                    ▶ YouTube
+                </button>
+                <button type="button" class="btn secondary tracked-channel-shorts" style="min-height:30px;padding:4px 8px;font-size:11.5px;" title="Đẩy kênh này sang Shorts Studio">
+                    📱 Shorts
+                </button>
+            </div>
+
         </article>
     `;
 }
@@ -11990,14 +12005,24 @@ function renderTrackedSourcesView() {
         <div>
             <h2>Nguồn theo dõi</h2>
             <p>
-                Quản lý nguồn, xem series và đổi tên ngay tại đây.
+                Quản lý kênh, quét video mới, xem series hoặc đẩy thẳng sang Studio 1 chạm.
             </p>
         </div>
 
-        <div class="tracked-view-tools">
+        <div class="tracked-view-tools" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <input
+                type="search"
+                class="tracked-search-input"
+                placeholder="Tìm kênh theo tên / nền tảng…"
+                aria-label="Tìm kênh theo dõi"
+                style="min-height:34px;padding:0 10px;border-radius:8px 2px 8px 2px;border:1px solid rgba(255,255,255,0.14);background:#0d0d10;color:#f8fafc;font-size:12px;min-width:190px;"
+            />
             <span class="tracked-view-count">
                 ${savedSources.length} kênh
             </span>
+            <button type="button" class="btn secondary tracked-sync-all" style="min-height:34px;font-size:12px;">
+                ↻ Đồng bộ tất cả
+            </button>
             <button type="button" class="btn primary tracked-add-source">
                 + Thêm nguồn theo dõi
             </button>
@@ -12007,6 +12032,35 @@ function renderTrackedSourcesView() {
     header
         .querySelector('.tracked-add-source')
         .addEventListener('click', startNewTrackedSource);
+
+    const syncAllBtn = header.querySelector('.tracked-sync-all');
+    if (syncAllBtn) {
+        syncAllBtn.addEventListener('click', async () => {
+            if (!savedSources.length) return;
+            syncAllBtn.disabled = true;
+            const origText = syncAllBtn.textContent;
+            let ok = 0;
+            for (let i = 0; i < savedSources.length; i += 1) {
+                const src = savedSources[i];
+                syncAllBtn.textContent = `↻ Đang quét ${i + 1}/${savedSources.length}…`;
+                try {
+                    if (src.profile_url) {
+                        await apiJson('/api/videos', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ url: src.profile_url, limit: 20, refresh: true }),
+                        });
+                        ok += 1;
+                    }
+                } catch {}
+            }
+            await loadSavedSources();
+            syncAllBtn.disabled = false;
+            syncAllBtn.textContent = origText;
+            updateSourceInfo(`Đã đồng bộ xong ${ok}/${savedSources.length} kênh theo dõi.`);
+            renderTrackedSourcesView();
+        });
+    }
 
     root.appendChild(
         header
@@ -12165,6 +12219,59 @@ function renderTrackedSourcesView() {
             }
         );
 
+        const syncOneBtn = card.querySelector('.tracked-channel-sync');
+        if (syncOneBtn) {
+            syncOneBtn.addEventListener('click', async () => {
+                if (!source.profile_url) return;
+                syncOneBtn.disabled = true;
+                const prev = syncOneBtn.textContent;
+                syncOneBtn.textContent = '⏳ Đang quét…';
+                try {
+                    await apiJson('/api/videos', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ url: source.profile_url, limit: 20, refresh: true }),
+                    });
+                    await loadSavedSources();
+                    renderTrackedSourcesView();
+                } catch (err) {
+                    alert(err?.message || 'Không quét được kênh này.');
+                } finally {
+                    syncOneBtn.disabled = false;
+                    syncOneBtn.textContent = prev;
+                }
+            });
+        }
+
+        const autoPipeBtn = card.querySelector('.tracked-channel-autopipe');
+        if (autoPipeBtn) {
+            autoPipeBtn.addEventListener('click', () => {
+                window.location.href = '/studio/auto-pipeline';
+            });
+        }
+
+        const ytBtn = card.querySelector('.tracked-channel-yt');
+        if (ytBtn) {
+            ytBtn.addEventListener('click', () => {
+                try {
+                    window.sessionStorage.setItem('reupai:studio-seed', JSON.stringify({ url: source.profile_url || '', sourceId: source.id }));
+                } catch {}
+                window.location.href = '/studio/youtube';
+            });
+        }
+
+        const shortsBtn = card.querySelector('.tracked-channel-shorts');
+        if (shortsBtn) {
+            shortsBtn.addEventListener('click', () => {
+                try {
+                    window.sessionStorage.setItem('reupai:studio-seed', JSON.stringify({ url: source.profile_url || '', sourceId: source.id }));
+                } catch {}
+                window.location.href = '/studio/shorts';
+            });
+        }
+
+        card.dataset.searchText = `${source.name || ''} ${source.platform || ''} ${source.profile_url || ''}`.toLowerCase();
+
         grid.appendChild(
             card
         );
@@ -12173,6 +12280,17 @@ function renderTrackedSourcesView() {
     root.appendChild(
         grid
     );
+
+    const searchInput = header.querySelector('.tracked-search-input');
+    if (searchInput) {
+        searchInput.addEventListener('input', () => {
+            const q = searchInput.value.trim().toLowerCase();
+            grid.querySelectorAll('.tracked-channel-card').forEach((el) => {
+                const hay = el.dataset.searchText || el.textContent.toLowerCase();
+                el.style.display = !q || hay.includes(q) ? '' : 'none';
+            });
+        });
+    }
 
     setTrackedSidebarActive(
         true
