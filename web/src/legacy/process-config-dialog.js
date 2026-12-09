@@ -32,20 +32,20 @@ export function createProcessConfigDialog({ document, uiIcon }) {
 
             <div class="process-onboarding-guide" id="processTourGuide" hidden>
                 <div class="process-tour-head">
-                    <div>
-                        <strong>Hướng dẫn thiết lập video cho phiên mới</strong>
-                        <span>Các nút viền đỏ là chỗ cần chỉnh. Nhấn từng bước để chỉ đúng vị trí hoặc để AI tự cài tối ưu.</span>
+                    <div class="process-tour-title-row">
+                        <strong>Hướng dẫn nhanh</strong>
+                        <span>Nhấn từng bước để chỉ đúng nút hoặc cho AI cài sẵn.</span>
                     </div>
                     <div class="process-tour-actions">
-                        <button type="button" class="btn primary process-tour-auto-btn" id="processTourAutoBtn">⚡ Để AI tự điều chỉnh</button>
-                        <button type="button" class="btn secondary process-tour-done-btn" id="processTourDoneBtn">Đã hiểu · Tắt gợi ý</button>
+                        <button type="button" class="btn primary process-tour-auto-btn" id="processTourAutoBtn">⚡ AI tự chỉnh</button>
+                        <button type="button" class="btn secondary process-tour-done-btn" id="processTourDoneBtn">✕ Ẩn</button>
                     </div>
                 </div>
                 <div class="process-tour-steps">
-                    <button type="button" class="process-tour-step" data-tour-target="#processDownloadSource"><b>Bước 1 · Tải video xem trước</b><span>Bấm <em>Tải video để xem trước</em> để xem khung hình gốc (hoặc bỏ qua để hệ thống tự tải).</span></button>
-                    <button type="button" class="process-tour-step" data-tour-target="#processAutoBlurPreview,#toggleProcessPicker,#processAutoBrandBlur" data-tour-tab="video"><b>Bước 2 · Làm mờ vùng sub / logo</b><span>Bấm <em>AI dò vùng mờ</em>, <em>Kéo chọn vùng</em>, hoặc bật <em>Tự động làm mờ watermark</em>.</span></button>
-                    <button type="button" class="process-tour-step" data-tour-target="#processSummaryVoice,#processSummaryVoicePreviewBtn,#processInspectorTabAudio" data-tour-tab="audio"><b>Bước 3 · Chọn giọng &amp; Âm lượng</b><span>Chọn giọng AI + <em>Nghe thử</em> hoặc mở tab <em>Âm thanh</em> chỉnh âm lượng &amp; nhạc nền.</span></button>
-                    <button type="button" class="process-tour-step" data-tour-target="#processFlowWizardBtn,#processFlowQuickBtn,#runProcessConfig"><b>Bước 4 · Chọn luồng &amp; Bắt đầu</b><span>Chọn <em>Từng bước (5 bước)</em> hoặc <em>Xử lý nhanh</em> rồi bấm <em>Bắt đầu xử lý</em>.</span></button>
+                    <button type="button" class="process-tour-step" data-tour-target="#processDownloadSource"><b>1. Xem trước</b><span>Bấm <em>Tải video xem trước</em></span></button>
+                    <button type="button" class="process-tour-step" data-tour-target="#processAutoBlurPreview,#toggleProcessPicker,#processAutoBrandBlur" data-tour-tab="video"><b>2. Xóa chữ / Logo</b><span><em>AI dò vùng mờ</em> hoặc kéo chọn</span></button>
+                    <button type="button" class="process-tour-step" data-tour-target="#processSummaryVoice,#processSummaryVoicePreviewBtn,#processInspectorTabAudio" data-tour-tab="audio"><b>3. Giọng &amp; Âm</b><span>Chọn giọng + nghe thử / nhạc nền</span></button>
+                    <button type="button" class="process-tour-step" data-tour-target="#processFlowWizardBtn,#processFlowQuickBtn,#runProcessConfig"><b>4. Chạy xử lý</b><span>Kiểm tra rồi bấm <em>Bắt đầu xử lý</em></span></button>
                 </div>
             </div>
 
