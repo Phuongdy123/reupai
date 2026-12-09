@@ -443,6 +443,24 @@ class AdvancedAndPresetsTests(unittest.TestCase):
         self.assertEqual(req.translation_model, "gemini-3.1-pro-preview")
         self.assertEqual(req.translation_tone, "drama")
 
+        # Exercise translate_all loop directly (ensures upcoming context slicing has no NameError)
+        orig_translate_batch = translator.translate_batch
+        orig_save_ckpt = translator.save_checkpoint
+        orig_load_ckpt = translator.load_checkpoint
+        orig_save_roles = translator._save_speaker_roles
+        try:
+            translator.load_checkpoint = lambda *a, **kw: []
+            translator.save_checkpoint = lambda *a, **kw: None
+            translator._save_speaker_roles = lambda *a, **kw: None
+            translator.translate_batch = lambda b, *a, **kw: [{"id": x["id"], "text": f"VI:{x['text']}"} for x in b]
+            out_all = translator.translate_all([{"id": 1, "start": "00:00:00,000", "end": "00:00:01,000", "text": "你好"}], source_hash="testhash")
+            self.assertEqual(out_all[0]["translated_text"], "VI:你好")
+        finally:
+            translator.translate_batch = orig_translate_batch
+            translator.save_checkpoint = orig_save_ckpt
+            translator.load_checkpoint = orig_load_ckpt
+            translator._save_speaker_roles = orig_save_roles
+
 
 if __name__ == "__main__":
     unittest.main()

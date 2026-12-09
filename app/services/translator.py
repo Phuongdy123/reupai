@@ -1849,7 +1849,7 @@ def translate_all(
             for item in previous
         )
 
-        upcoming = subtitles[i + BATCH_SIZE : i + BATCH_SIZE + 4]
+        upcoming = remaining[start_index + effective_batch_size : start_index + effective_batch_size + 4]
         next_ctx = "\n".join(f"{u['id']}: {u['text']}" for u in upcoming)
 
         try:
