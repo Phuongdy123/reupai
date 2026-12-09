@@ -18,6 +18,14 @@ export function AutoPipelinePage() {
   const connected = status === "connected";
 
   const [tab, setTab] = useState("pipeline");
+  useEffect(() => {
+    const openVoiceTab = () => {
+      if (window.location.hash === "#voice") setTab("voice");
+    };
+    openVoiceTab();
+    window.addEventListener("hashchange", openVoiceTab);
+    return () => window.removeEventListener("hashchange", openVoiceTab);
+  }, []);
   const [savedSources, setSavedSources] = useState([]);
   const [savedSeries, setSavedSeries] = useState([]);
   const [targetKind, setTargetKind] = useState("source");

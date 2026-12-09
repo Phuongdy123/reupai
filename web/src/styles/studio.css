@@ -1,4 +1,42 @@
 .theme-xports .studio-shell { display: grid; gap: 16px; }
+.theme-xports .studio-tool-dialog {
+  width: min(760px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 16px;
+  overflow-y: auto;
+  border: 1px solid var(--ds-border);
+  border-radius: 11px 3px 11px 3px;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+}
+.theme-xports .studio-tool-dialog[open] { display: grid; gap: 12px; }
+.theme-xports .studio-tool-dialog::backdrop { background: rgb(0 0 0 / 70%); }
+.theme-xports .studio-tool-head,
+.theme-xports .studio-tool-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.theme-xports .studio-tool-head { justify-content: space-between; }
+.theme-xports .studio-tool-head h2,
+.theme-xports .studio-tool-dialog p { margin: 0; }
+.theme-xports .studio-tool-fields label { flex: 1 1 200px; display: grid; gap: 4px; }
+.theme-xports .studio-tool-fields textarea { width: 100%; }
+.theme-xports .studio-tool-list { display: grid; gap: 8px; margin: 0; padding-left: 26px; }
+.theme-xports .studio-tool-list li {
+  padding: 8px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: 7px 2px 7px 2px;
+  overflow-wrap: anywhere;
+}
+.theme-xports .studio-tool-list li small { display: block; margin-top: 4px; }
+.theme-xports .studio-tool-list li label { display: flex; gap: 8px; align-items: center; }
+.theme-xports .studio-tool-list .library-actions { margin-top: 4px; }
+.theme-xports .studio-tool-video,
+.theme-xports .studio-tool-image {
+  width: 100%;
+  max-height: 46dvh;
+  background: var(--ds-surface-sunken);
+  border-radius: 10px 3px 10px 3px;
+  object-fit: contain;
+}
+.theme-xports .studio-preset-bar audio { max-width: 100%; height: 32px; }
 .theme-xports .studio-hero {
   position: relative;
   overflow: hidden;

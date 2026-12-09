@@ -11,12 +11,12 @@ export function YoutubePublishDialog({ client, item, connection, platformTabs, o
   const dialog = useRef(null);
   const live = useRef(false);
   const requestId = useRef(null);
-  const [title, setTitle] = useState((item.title || item.video_id).slice(0, 100));
+  const [title, setTitle] = useState((item.studioTitle || item.title || item.video_id).slice(0, 100));
   const [description, setDescription] = useState("");
-  const [tags, setTags] = useState("");
+  const [tags, setTags] = useState((item.studioTags || []).join(", "));
   const [instructions, setInstructions] = useState("");
   const [images, setImages] = useState([]);
-  const [thumbnail, setThumbnail] = useState("");
+  const [thumbnail, setThumbnail] = useState(item.studioThumbnail || "");
   const [designerSource, setDesignerSource] = useState("");
   const [referenceMode, setReferenceMode] = useState(false);
   const closeDesigner = () => { setDesignerSource(""); setReferenceMode(false); };
