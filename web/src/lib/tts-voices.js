@@ -1,16 +1,30 @@
+export const VOICE_PACKS_STORAGE_KEY = "reupai:installed-voice-packs";
+export const BUILTIN_VOICE_PACK_LANGS = ["vi", "en", "zh", "ja", "ko", "th"];
+
 export const TARGET_LANGUAGE_OPTIONS = [
-  { value: "vi", label: "Tiếng Việt (Mặc định)" },
-  { value: "en", label: "Tiếng Anh · English" },
-  { value: "zh", label: "Tiếng Trung · 中文" },
-  { value: "ja", label: "Tiếng Nhật · 日本語" },
-  { value: "ko", label: "Tiếng Hàn · 한국어" },
-  { value: "th", label: "Tiếng Thái · ไทย" },
-  { value: "id", label: "Tiếng Indonesia" },
-  { value: "fr", label: "Tiếng Pháp · Français" },
-  { value: "es", label: "Tiếng Tây Ban Nha · Español" },
-  { value: "de", label: "Tiếng Đức · Deutsch" },
-  { value: "pt", label: "Tiếng Bồ Đào Nha · Português" },
-  { value: "ru", label: "Tiếng Nga · Русский" },
+  { value: "vi", code: "VN", label: "Tiếng Việt (Mặc định)", region: "core", builtin: true },
+  { value: "en", code: "EN", label: "Tiếng Anh · English", region: "core", builtin: true },
+  { value: "zh", code: "ZH", label: "Tiếng Trung · 中文", region: "asia", builtin: true },
+  { value: "ja", code: "JA", label: "Tiếng Nhật · 日本語", region: "asia", builtin: true },
+  { value: "ko", code: "KO", label: "Tiếng Hàn · 한국어", region: "asia", builtin: true },
+  { value: "th", code: "TH", label: "Tiếng Thái · ไทย", region: "asia", builtin: true },
+  { value: "id", code: "ID", label: "Tiếng Indonesia", region: "asia", builtin: false },
+  { value: "ms", code: "MS", label: "Tiếng Malaysia · Melayu", region: "asia", builtin: false },
+  { value: "fil", code: "PH", label: "Tiếng Philippines · Filipino", region: "asia", builtin: false },
+  { value: "hi", code: "HI", label: "Tiếng Hindi · हिन्दी", region: "asia", builtin: false },
+  { value: "km", code: "KM", label: "Tiếng Campuchia · ខ្មែរ", region: "asia", builtin: false },
+  { value: "my", code: "MY", label: "Tiếng Myanmar · မြန်မာ", region: "asia", builtin: false },
+  { value: "lo", code: "LO", label: "Tiếng Lào · ລາວ", region: "asia", builtin: false },
+  { value: "fr", code: "FR", label: "Tiếng Pháp · Français", region: "global", builtin: false },
+  { value: "es", code: "ES", label: "Tiếng Tây Ban Nha · Español", region: "global", builtin: false },
+  { value: "de", code: "DE", label: "Tiếng Đức · Deutsch", region: "global", builtin: false },
+  { value: "pt", code: "PT", label: "Tiếng Bồ Đào Nha · Português", region: "global", builtin: false },
+  { value: "ru", code: "RU", label: "Tiếng Nga · Русский", region: "global", builtin: false },
+  { value: "it", code: "IT", label: "Tiếng Ý · Italiano", region: "global", builtin: false },
+  { value: "tr", code: "TR", label: "Tiếng Thổ Nhĩ Kỳ · Türkçe", region: "global", builtin: false },
+  { value: "ar", code: "AR", label: "Tiếng Ả Rập · العربية", region: "global", builtin: false },
+  { value: "pl", code: "PL", label: "Tiếng Ba Lan · Polski", region: "global", builtin: false },
+  { value: "nl", code: "NL", label: "Tiếng Hà Lan · Nederlands", region: "global", builtin: false },
 ];
 
 export const VIETNAMESE_TTS_VOICES = [
@@ -57,17 +71,48 @@ export const ENGLISH_TTS_VOICES = [
 export const MULTILANG_TTS_VOICES = [
   { value: "zh-CN-XiaoxiaoNeural", lang: "zh", label: "⭐ Xiaoxiao (中文) — Nữ · Tự nhiên" },
   { value: "zh-CN-YunxiNeural", lang: "zh", label: "Yunxi (中文) — Nam · Tự nhiên" },
+  { value: "zh-CN-XiaoyiNeural", lang: "zh", label: "Xiaoyi (中文) — Nữ · Kể chuyện" },
+  { value: "zh-CN-YunjianNeural", lang: "zh", label: "Yunjian (中文) — Nam · Review phim" },
   { value: "ja-JP-NanamiNeural", lang: "ja", label: "⭐ Nanami (日本語) — Nữ · Tự nhiên" },
   { value: "ja-JP-KeitaNeural", lang: "ja", label: "Keita (日本語) — Nam · Tự nhiên" },
   { value: "ko-KR-SunHiNeural", lang: "ko", label: "⭐ SunHi (한국어) — Nữ · Tự nhiên" },
   { value: "ko-KR-InJoonNeural", lang: "ko", label: "InJoon (한국어) — Nam · Tự nhiên" },
   { value: "th-TH-PremwadeeNeural", lang: "th", label: "⭐ Premwadee (ไทย) — Nữ · Tự nhiên" },
+  { value: "th-TH-NiwatNeural", lang: "th", label: "Niwat (ไทย) — Nam · Tự nhiên" },
   { value: "id-ID-GadisNeural", lang: "id", label: "⭐ Gadis (Indonesia) — Nữ · Tự nhiên" },
+  { value: "id-ID-ArdiNeural", lang: "id", label: "Ardi (Indonesia) — Nam · Tự nhiên" },
+  { value: "ms-MY-YasminNeural", lang: "ms", label: "⭐ Yasmin (Melayu) — Nữ · Tự nhiên" },
+  { value: "ms-MY-OsmanNeural", lang: "ms", label: "Osman (Melayu) — Nam · Tự nhiên" },
+  { value: "fil-PH-BlessicaNeural", lang: "fil", label: "⭐ Blessica (Filipino) — Nữ · Tự nhiên" },
+  { value: "fil-PH-AngeloNeural", lang: "fil", label: "Angelo (Filipino) — Nam · Tự nhiên" },
+  { value: "hi-IN-SwaraNeural", lang: "hi", label: "⭐ Swara (हिन्दी) — Nữ · Tự nhiên" },
+  { value: "hi-IN-MadhurNeural", lang: "hi", label: "Madhur (हिन्दी) — Nam · Tự nhiên" },
+  { value: "km-KH-SreymomNeural", lang: "km", label: "⭐ Sreymom (ខ្មែរ) — Nữ · Tự nhiên" },
+  { value: "km-KH-PisethNeural", lang: "km", label: "Piseth (ខ្មែរ) — Nam · Tự nhiên" },
+  { value: "my-MM-NilarNeural", lang: "my", label: "⭐ Nilar (မြန်မာ) — Nữ · Tự nhiên" },
+  { value: "my-MM-ThihaNeural", lang: "my", label: "Thiha (မြန်မာ) — Nam · Tự nhiên" },
+  { value: "lo-LA-KeomanyNeural", lang: "lo", label: "⭐ Keomany (ລາວ) — Nữ · Tự nhiên" },
+  { value: "lo-LA-ChanthavongNeural", lang: "lo", label: "Chanthavong (ລາວ) — Nam · Tự nhiên" },
   { value: "fr-FR-DeniseNeural", lang: "fr", label: "⭐ Denise (Français) — Nữ · Tự nhiên" },
+  { value: "fr-FR-HenriNeural", lang: "fr", label: "Henri (Français) — Nam · Tự nhiên" },
   { value: "es-ES-ElviraNeural", lang: "es", label: "⭐ Elvira (Español) — Nữ · Tự nhiên" },
+  { value: "es-ES-AlvaroNeural", lang: "es", label: "Alvaro (Español) — Nam · Tự nhiên" },
   { value: "de-DE-KatjaNeural", lang: "de", label: "⭐ Katja (Deutsch) — Nữ · Tự nhiên" },
+  { value: "de-DE-ConradNeural", lang: "de", label: "Conrad (Deutsch) — Nam · Tự nhiên" },
   { value: "pt-BR-FranciscaNeural", lang: "pt", label: "⭐ Francisca (Português) — Nữ · Tự nhiên" },
+  { value: "pt-BR-AntonioNeural", lang: "pt", label: "Antonio (Português) — Nam · Tự nhiên" },
   { value: "ru-RU-SvetlanaNeural", lang: "ru", label: "⭐ Svetlana (Русский) — Nữ · Tự nhiên" },
+  { value: "ru-RU-DmitryNeural", lang: "ru", label: "Dmitry (Русский) — Nam · Tự nhiên" },
+  { value: "it-IT-ElsaNeural", lang: "it", label: "⭐ Elsa (Italiano) — Nữ · Tự nhiên" },
+  { value: "it-IT-DiegoNeural", lang: "it", label: "Diego (Italiano) — Nam · Tự nhiên" },
+  { value: "tr-TR-EmelNeural", lang: "tr", label: "⭐ Emel (Türkçe) — Nữ · Tự nhiên" },
+  { value: "tr-TR-AhmetNeural", lang: "tr", label: "Ahmet (Türkçe) — Nam · Tự nhiên" },
+  { value: "ar-SA-ZariyahNeural", lang: "ar", label: "⭐ Zariyah (العربية) — Nữ · Tự nhiên" },
+  { value: "ar-SA-HamedNeural", lang: "ar", label: "Hamed (العربية) — Nam · Tự nhiên" },
+  { value: "pl-PL-ZofiaNeural", lang: "pl", label: "⭐ Zofia (Polski) — Nữ · Tự nhiên" },
+  { value: "pl-PL-MarekNeural", lang: "pl", label: "Marek (Polski) — Nam · Tự nhiên" },
+  { value: "nl-NL-ColetteNeural", lang: "nl", label: "⭐ Colette (Nederlands) — Nữ · Tự nhiên" },
+  { value: "nl-NL-MaartenNeural", lang: "nl", label: "Maarten (Nederlands) — Nam · Tự nhiên" },
 ];
 
 export const ALL_TTS_VOICES = [
@@ -99,6 +144,48 @@ export function renderVoiceOptionsHtml(targetLang = "vi") {
     .join("\n");
 }
 
+export function readInstalledVoicePacks(storage = typeof window !== "undefined" ? window.localStorage : null) {
+  const installed = new Set(BUILTIN_VOICE_PACK_LANGS);
+  if (storage) {
+    try {
+      const raw = storage.getItem(VOICE_PACKS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          const code = String(item || "").trim().toLowerCase();
+          if (TARGET_LANGUAGE_OPTIONS.some((opt) => opt.value === code)) installed.add(code);
+        }
+      }
+    } catch {}
+  }
+  return Array.from(installed);
+}
+
+export function installVoicePackLocal(storage = typeof window !== "undefined" ? window.localStorage : null, langCode = "vi") {
+  const code = String(langCode || "").trim().toLowerCase();
+  const current = new Set(readInstalledVoicePacks(storage));
+  if (TARGET_LANGUAGE_OPTIONS.some((opt) => opt.value === code)) {
+    current.add(code);
+  }
+  const list = Array.from(current);
+  if (storage) {
+    try {
+      storage.setItem(VOICE_PACKS_STORAGE_KEY, JSON.stringify(list));
+    } catch {}
+  }
+  return list;
+}
+
+export function renderInstalledTargetLanguageOptionsHtml(installedLangs = null, selectedLang = "vi") {
+  const allowed = new Set(Array.isArray(installedLangs) && installedLangs.length ? installedLangs : readInstalledVoicePacks());
+  const current = String(selectedLang || "vi").trim().toLowerCase();
+  if (current) allowed.add(current);
+  return TARGET_LANGUAGE_OPTIONS
+    .filter((opt) => allowed.has(opt.value))
+    .map((opt) => `<option value="${opt.value}"${opt.value === current ? " selected" : ""}>${opt.label}</option>`)
+    .join("\n");
+}
+
 export const DEFAULT_PREVIEW_TEXT = "1 2 3, xin chào! Tôi là bình luận viên AI của bạn.";
 const PREVIEW_TEXT_BY_LANG = {
   vi: DEFAULT_PREVIEW_TEXT,
@@ -108,11 +195,22 @@ const PREVIEW_TEXT_BY_LANG = {
   ko: "안녕하세요, AI 내레이터입니다.",
   th: "สวัสดี ฉันคือผู้บรรยาย AI ของคุณ",
   id: "Halo, saya narator suara AI Anda.",
+  ms: "Hai, saya pencerita suara AI anda.",
+  fil: "Kumusta, ako ang iyong AI voice narrator.",
+  hi: "नमस्ते, मैं आपका AI वॉयस नैरेटर हूँ।",
+  km: "សួស្តី ខ្ញុំជាអ្នកអត្ថាធិប្បាយសំឡេង AI របស់អ្នក។",
+  my: "မင်္ဂလာပါ၊ ကျွန်တော်က သင့်ရဲ့ AI အသံသရုပ်ဆောင်ပါ။",
+  lo: "ສະບາຍດີ, ຂ້ອຍແມ່ນຜູ້ບັນຍາຍສຽງ AI ຂອງທ່ານ.",
   fr: "Bonjour, je suis votre narrateur vocal IA.",
   es: "Hola, soy tu narrador de voz con IA.",
   de: "Hallo, ich bin dein KI-Sprecher.",
   pt: "Olá, eu sou o seu narrador de voz por IA.",
   ru: "Привет, я ваш голосовой ИИ-диктор.",
+  it: "Ciao, sono il tuo narratore vocale IA.",
+  tr: "Merhaba, ben yapay zeka seslendirmeninizim.",
+  ar: "مرحبًا، أنا الراوي الصوتي بالذكاء الاصطناعي.",
+  pl: "Cześć, jestem twoim lektorem głosowym AI.",
+  nl: "Hallo, ik ben jouw AI-stemverteller.",
 };
 
 let _activePreviewAudio = null;

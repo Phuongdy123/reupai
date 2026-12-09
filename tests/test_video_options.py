@@ -178,6 +178,18 @@ class VideoOptionsTests(unittest.TestCase):
             self.assertIn("boxblur=", flt_blur)
             self.assertIn("wm_out_1", flt_blur)
 
+    def test_expanded_multilingual_voice_packs_and_target_languages(self):
+        from services import translator, tts
+        from web.server import ProcessRequest
+
+        for code in ("vi", "en", "zh", "ja", "ko", "th", "id", "ms", "fil", "hi", "km", "my", "lo", "fr", "es", "de", "pt", "ru", "it", "tr", "ar", "pl", "nl"):
+            self.assertIn(code, tts.DEFAULT_VOICE_BY_LANGUAGE)
+            self.assertIn(code, translator.TARGET_LANGUAGE_NAMES)
+            req = ProcessRequest(video_id="BV1i1dZBAEdE", url="https://www.bilibili.com/video/BV1i1dZBAEdE/", target_language=code)
+            self.assertEqual(req.target_language, code)
+            if code != "vi":
+                self.assertIn(tts.DEFAULT_VOICE_BY_LANGUAGE[code], tts.EDGE_VOICE_PROFILES)
+
 
 if __name__ == "__main__":
     unittest.main()

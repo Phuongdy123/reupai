@@ -1420,6 +1420,86 @@ def preview_tts_voice(payload: dict[str, Any], _: bool = Depends(require_token))
     return Response(content=out_wav.read_bytes(), media_type="audio/wav")
 
 
+_BUILTIN_VOICE_PACKS = ["vi", "en", "zh", "ja", "ko", "th"]
+
+
+def _voice_packs_state_path() -> Path:
+    return get_config_dir() / "voice_packs.json"
+
+
+def _read_installed_voice_packs() -> list[str]:
+    from services import tts
+
+    installed = list(_BUILTIN_VOICE_PACKS)
+    path = _voice_packs_state_path()
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                for code in data:
+                    norm = str(code or "").strip().lower()
+                    if norm in tts.DEFAULT_VOICE_BY_LANGUAGE and norm not in installed:
+                        installed.append(norm)
+        except Exception:
+            pass
+    return installed
+
+
+@app.get("/api/tts/language-packs")
+def list_tts_language_packs(_: bool = Depends(require_token)):
+    from services import tts
+
+    installed = _read_installed_voice_packs()
+    return {
+        "installed": installed,
+        "available": list(tts.DEFAULT_VOICE_BY_LANGUAGE.keys()),
+    }
+
+
+@app.post("/api/tts/language-packs/install")
+def install_tts_language_pack(payload: dict[str, Any], _: bool = Depends(require_token)):
+    from services import tts
+
+    lang = str(payload.get("language") or payload.get("lang") or "").strip().lower()
+    if lang not in tts.DEFAULT_VOICE_BY_LANGUAGE:
+        raise HTTPException(status_code=400, detail=f"Ngôn ngữ không được hỗ trợ: {lang}")
+
+    installed = _read_installed_voice_packs()
+    if lang not in installed:
+        installed.append(lang)
+        path = _voice_packs_state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(installed, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    default_voice = tts.default_voice_for_language(lang)
+    warmed = False
+    try:
+        preview_dir = get_config_dir() / "voice_previews"
+        preview_dir.mkdir(parents=True, exist_ok=True)
+        sample_wav = preview_dir / f"pack_{lang}.wav"
+        if not sample_wav.is_file() or sample_wav.stat().st_size == 0:
+            with _TTS_PREVIEW_LOCK:
+                prev = tts.VOICE
+                try:
+                    tts.set_voice(default_voice)
+                    tts.generate_tts(str(payload.get("sample_text") or "1 2 3"), str(sample_wav))
+                    warmed = sample_wav.is_file() and sample_wav.stat().st_size > 0
+                finally:
+                    tts.set_voice(prev)
+        else:
+            warmed = True
+    except Exception:
+        warmed = False
+
+    return {
+        "ok": True,
+        "language": lang,
+        "default_voice": default_voice,
+        "warmed": warmed,
+        "installed": installed,
+    }
+
+
 @app.post("/api/bgm/preview")
 def preview_bgm_mood(payload: dict[str, Any], _: bool = Depends(require_token)):
     from services.bgm_library import get_or_generate_bgm_preset

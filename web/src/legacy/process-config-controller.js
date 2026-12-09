@@ -1,7 +1,17 @@
 // Loaded only when the user opens video processing settings.
 import { bindProcessInspectorTabs } from './process-inspector-tabs.js';
 import { bindProcessOutputSummary } from './process-output-summary.js';
-import { defaultVoiceForLanguage, isVoiceCompatibleWithLanguage, playVoicePreview, renderVoiceOptionsHtml } from '../lib/tts-voices.js';
+import {
+    TARGET_LANGUAGE_OPTIONS,
+    defaultVoiceForLanguage,
+    installVoicePackLocal,
+    isVoiceCompatibleWithLanguage,
+    playVoicePreview,
+    readInstalledVoicePacks,
+    renderInstalledTargetLanguageOptionsHtml,
+    renderVoiceOptionsHtml,
+    voicesForTargetLanguage,
+} from '../lib/tts-voices.js';
 import { getSubtitlePreviewData, sampleLinesForLanguage } from '../lib/subtitle-style-previews.js';
 import {
     analyzeVideoCopyrightRisk,
@@ -681,10 +691,36 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     set('processTtsSpeed', defaults.tts_speed ?? 1.00);
     set('processVoice', defaults.voice || 'Trúc Ly');
     const targetLangSelect = dialog.querySelector('#processTargetLanguage');
+    const summaryTargetLangSelect = dialog.querySelector('#processSummaryTargetLang');
     const voiceSelect = dialog.querySelector('#processVoice');
     const summaryVoiceSelect = dialog.querySelector('#processSummaryVoice');
+    const voicePackDrawer = dialog.querySelector('#processVoicePackDrawer');
+    const voicePackGrid = dialog.querySelector('#processVoicePackGrid');
+    const voicePackSearch = dialog.querySelector('#processVoicePackSearch');
+    const voicePackStatus = dialog.querySelector('#processVoicePackStatus');
+    const openVoicePacksBtn = dialog.querySelector('#processOpenVoicePacksBtn');
+    const audioOpenVoicePacksBtn = dialog.querySelector('#processAudioOpenVoicePacksBtn');
+    const closeVoicePacksBtn = dialog.querySelector('#processCloseVoicePacksBtn');
+    let installedVoicePacks = readInstalledVoicePacks();
+    let installingVoicePack = null;
+
+    const syncInstalledLanguageDropdowns = (selectedLang = targetLangSelect?.value || 'vi') => {
+        const current = String(selectedLang || 'vi').trim().toLowerCase() || 'vi';
+        if (summaryTargetLangSelect) {
+            summaryTargetLangSelect.innerHTML = renderInstalledTargetLanguageOptionsHtml(installedVoicePacks, current);
+            summaryTargetLangSelect.value = current;
+        }
+        if (targetLangSelect && targetLangSelect.value !== current) {
+            targetLangSelect.value = current;
+        }
+    };
+
     const syncTargetLanguageVoices = (targetLang = 'vi', { preferredVoice = null } = {}) => {
         const lang = String(targetLang || 'vi').trim().toLowerCase() || 'vi';
+        if (!installedVoicePacks.includes(lang)) {
+            installedVoicePacks = installVoicePackLocal(undefined, lang);
+        }
+        syncInstalledLanguageDropdowns(lang);
         const optionsHtml = renderVoiceOptionsHtml(lang);
         const currentVoice = preferredVoice ?? voiceSelect?.value ?? '';
         const nextVoice = isVoiceCompatibleWithLanguage(currentVoice, lang)
@@ -700,10 +736,99 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         }
         dialog._renderSubtitleStylePreview?.();
         outputSummary.refresh();
+        renderVoicePackGrid();
     };
+
+    const renderVoicePackGrid = () => {
+        if (!voicePackGrid) return;
+        const q = String(voicePackSearch?.value || '').trim().toLowerCase();
+        const activeLang = String(targetLangSelect?.value || 'vi').trim().toLowerCase() || 'vi';
+        const filtered = TARGET_LANGUAGE_OPTIONS.filter((opt) => (
+            !q
+            || opt.label.toLowerCase().includes(q)
+            || opt.value.toLowerCase().includes(q)
+            || String(opt.code || '').toLowerCase().includes(q)
+        ));
+        voicePackGrid.innerHTML = filtered.map((opt) => {
+            const installed = installedVoicePacks.includes(opt.value);
+            const active = opt.value === activeLang;
+            const busy = installingVoicePack === opt.value;
+            const count = voicesForTargetLanguage(opt.value).length;
+            const btnClass = active ? 'btn secondary is-active' : (installed ? 'btn secondary' : 'btn primary');
+            const btnText = busy ? 'Đang tải…' : (active ? '✓ Đang dùng' : (installed ? 'Dùng ngay' : '↓ Tải bộ'));
+            return `<div class="process-voice-pack-card${installed ? ' is-installed' : ''}${active ? ' is-active' : ''}">
+                <div class="process-voice-pack-meta">
+                    <span class="process-voice-pack-code">${opt.code || opt.value.toUpperCase()}</span>
+                    <div><strong>${opt.label}</strong><small>${count} giọng AI · ${installed ? (opt.builtin ? 'Có sẵn' : 'Đã tải') : 'Chưa tải'}</small></div>
+                </div>
+                <button type="button" class="${btnClass} process-voice-pack-btn" data-pack-lang="${opt.value}" ${busy ? 'disabled' : ''}>${btnText}</button>
+            </div>`;
+        }).join('');
+        voicePackGrid.querySelectorAll('button[data-pack-lang]').forEach((btn) => {
+            btn.onclick = async () => {
+                const lang = btn.dataset.packLang;
+                if (!lang) return;
+                if (installedVoicePacks.includes(lang)) {
+                    if (targetLangSelect) targetLangSelect.value = lang;
+                    syncTargetLanguageVoices(lang);
+                    if (voicePackStatus) voicePackStatus.textContent = `Đã chuyển sang bộ giọng ${TARGET_LANGUAGE_OPTIONS.find((o) => o.value === lang)?.label || lang}.`;
+                    dialog._scheduleSaveLastConfig?.();
+                    return;
+                }
+                installingVoicePack = lang;
+                if (voicePackStatus) voicePackStatus.textContent = `Đang tải & kích hoạt bộ ngôn ngữ ${TARGET_LANGUAGE_OPTIONS.find((o) => o.value === lang)?.label || lang}…`;
+                renderVoicePackGrid();
+                try {
+                    const res = await requestJson('/api/tts/language-packs/install', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ language: lang }),
+                    });
+                    if (Array.isArray(res?.installed)) {
+                        res.installed.forEach((c) => { installedVoicePacks = installVoicePackLocal(undefined, c); });
+                    }
+                } catch {
+                    // Graceful local activation when Local Engine hasn't restarted to the latest pack endpoint yet
+                } finally {
+                    installedVoicePacks = installVoicePackLocal(undefined, lang);
+                    installingVoicePack = null;
+                    if (targetLangSelect) targetLangSelect.value = lang;
+                    syncTargetLanguageVoices(lang);
+                    if (voicePackStatus) voicePackStatus.textContent = `Đã tải xong bộ ngôn ngữ ${TARGET_LANGUAGE_OPTIONS.find((o) => o.value === lang)?.label || lang}. Bấm Nghe thử để kiểm tra giọng đọc!`;
+                    dialog._scheduleSaveLastConfig?.();
+                }
+            };
+        });
+    };
+
+    const toggleVoicePackDrawer = (forceOpen = null) => {
+        if (!voicePackDrawer) return;
+        const nextOpen = forceOpen === null ? voicePackDrawer.hidden : Boolean(forceOpen);
+        voicePackDrawer.hidden = !nextOpen;
+        if (nextOpen) {
+            renderVoicePackGrid();
+            voicePackDrawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+    };
+    if (openVoicePacksBtn) openVoicePacksBtn.onclick = () => toggleVoicePackDrawer();
+    if (audioOpenVoicePacksBtn) audioOpenVoicePacksBtn.onclick = () => toggleVoicePackDrawer(true);
+    if (closeVoicePacksBtn) closeVoicePacksBtn.onclick = () => toggleVoicePackDrawer(false);
+    voicePackSearch?.addEventListener('input', () => renderVoicePackGrid(), { signal });
+    requestJson('/api/tts/language-packs').then((res) => {
+        if (!isCurrent() || !Array.isArray(res?.installed)) return;
+        res.installed.forEach((c) => { installedVoicePacks = installVoicePackLocal(undefined, c); });
+        syncInstalledLanguageDropdowns(targetLangSelect?.value || 'vi');
+        renderVoicePackGrid();
+    }).catch(() => {});
+
     syncTargetLanguageVoices(targetLangSelect?.value || 'vi', { preferredVoice: defaults.voice || 'Trúc Ly' });
     targetLangSelect?.addEventListener('change', () => {
         syncTargetLanguageVoices(targetLangSelect.value);
+    }, { signal });
+    summaryTargetLangSelect?.addEventListener('change', () => {
+        if (targetLangSelect) targetLangSelect.value = summaryTargetLangSelect.value;
+        syncTargetLanguageVoices(summaryTargetLangSelect.value);
+        dialog._scheduleSaveLastConfig?.();
     }, { signal });
     if (summaryVoiceSelect && voiceSelect) {
         summaryVoiceSelect.value = voiceSelect.value || 'Trúc Ly';

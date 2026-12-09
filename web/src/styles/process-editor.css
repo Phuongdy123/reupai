@@ -851,3 +851,129 @@ body.theme-xports #processConfigDialog #runProcessConfig:hover:not(:disabled) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Multilingual Dubbing Voice Packs Drawer */
+body.theme-xports #processConfigDialog .process-voice-pack-trigger {
+  border-color: rgb(239 68 68 / 45%) !important;
+  background: rgb(220 38 38 / 12%) !important;
+  color: #fecaca !important;
+}
+body.theme-xports #processConfigDialog .process-voice-pack-trigger:hover {
+  border-color: #ef4444 !important;
+  background: rgb(220 38 38 / 22%) !important;
+  color: #ffffff !important;
+}
+body.theme-xports #processConfigDialog .process-voice-pack-drawer {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border: 1px solid rgb(239 68 68 / 38%);
+  border-radius: 10px 3px 10px 3px;
+  background: linear-gradient(180deg, rgb(28 14 18 / 92%), rgb(14 14 18 / 96%));
+  display: grid;
+  gap: 9px;
+}
+body.theme-xports #processConfigDialog .process-voice-pack-drawer[hidden] {
+  display: none !important;
+}
+body.theme-xports #processConfigDialog .process-voice-pack-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+body.theme-xports #processConfigDialog .process-voice-pack-head strong {
+  display: block;
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 700;
+}
+body.theme-xports #processConfigDialog .process-voice-pack-head small {
+  display: block;
+  margin-top: 2px;
+  color: #94a3b8;
+  font-size: 10.5px;
+}
+body.theme-xports #processConfigDialog .process-voice-pack-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+body.theme-xports #processConfigDialog #processVoicePackSearch {
+  width: 175px;
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+body.theme-xports #processConfigDialog #processCloseVoicePacksBtn {
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+body.theme-xports #processConfigDialog .process-voice-pack-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 215px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+body.theme-xports #processConfigDialog .process-voice-pack-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 8px 2px 8px 2px;
+  background: rgb(255 255 255 / 3%);
+}
+body.theme-xports #processConfigDialog .process-voice-pack-card.is-active {
+  border-color: rgb(239 68 68 / 65%);
+  background: rgb(220 38 38 / 14%);
+}
+body.theme-xports #processConfigDialog .process-voice-pack-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+body.theme-xports #processConfigDialog .process-voice-pack-code {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 24px;
+  flex: none;
+  border-radius: 5px 2px 5px 2px;
+  border: 1px solid rgb(239 68 68 / 38%);
+  background: rgb(220 38 38 / 15%);
+  color: #fca5a5;
+  font-size: 9.5px;
+  font-weight: 800;
+}
+body.theme-xports #processConfigDialog .process-voice-pack-meta strong {
+  display: block;
+  color: #f1f5f9;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body.theme-xports #processConfigDialog .process-voice-pack-meta small {
+  display: block;
+  color: #94a3b8;
+  font-size: 9.5px;
+}
+body.theme-xports #processConfigDialog .process-voice-pack-btn {
+  flex: none;
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  body.theme-xports #processConfigDialog .process-voice-pack-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -21,11 +21,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  BUILTIN_VOICE_PACK_LANGS,
   TARGET_LANGUAGE_OPTIONS,
   VIETNAMESE_TTS_VOICES,
   defaultVoiceForLanguage,
+  installVoicePackLocal,
   isVoiceCompatibleWithLanguage,
+  readInstalledVoicePacks,
+  renderInstalledTargetLanguageOptionsHtml,
   renderVoiceOptionsHtml,
+  voicesForTargetLanguage,
 } from '../src/lib/tts-voices.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -62,4 +67,26 @@ test('every Vietnamese TTS voice slug has a non-empty static preview MP3 in publ
     assert.ok(fs.existsSync(mp3Path), `Missing static preview MP3: ${mp3Path}`);
     assert.ok(fs.statSync(mp3Path).size > 1024, `Empty static preview MP3: ${mp3Path}`);
   }
+});
+
+test('all 23 multilingual dubbing language packs provide at least 2 voices and install persistently', () => {
+  assert.ok(TARGET_LANGUAGE_OPTIONS.length >= 23);
+  for (const opt of TARGET_LANGUAGE_OPTIONS) {
+    const voices = voicesForTargetLanguage(opt.value);
+    assert.ok(voices.length >= 2, `Expected at least 2 voices for ${opt.value}, got ${voices.length}`);
+  }
+  const map = new Map();
+  const storage = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+  };
+  const initial = readInstalledVoicePacks(storage);
+  for (const code of BUILTIN_VOICE_PACK_LANGS) {
+    assert.ok(initial.includes(code));
+  }
+  const afterInstall = installVoicePackLocal(storage, 'hi');
+  assert.ok(afterInstall.includes('hi'));
+  assert.ok(readInstalledVoicePacks(storage).includes('hi'));
+  const html = renderInstalledTargetLanguageOptionsHtml(afterInstall, 'hi');
+  assert.ok(html.includes('value="hi" selected'));
 });

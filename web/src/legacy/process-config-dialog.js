@@ -1,5 +1,5 @@
 // Loaded only when the user opens video processing settings.
-import { TARGET_LANGUAGE_OPTIONS, renderVoiceOptionsHtml } from '../lib/tts-voices';
+import { TARGET_LANGUAGE_OPTIONS, renderInstalledTargetLanguageOptionsHtml, renderVoiceOptionsHtml } from '../lib/tts-voices';
 import { copyrightIconSvg } from '../lib/copyright-checker';
 
 function renderTargetLanguageOptionsHtml() {
@@ -648,7 +648,10 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     <select id="processVoice">
                         ${renderVoiceOptionsHtml()}
                     </select>
-                    <button type="button" class="btn secondary" id="processVoicePreviewBtn" style="margin-top:6px;display:inline-flex;align-items:center;gap:6px;">${uiIcon('voice', 14)} Nghe thử</button>
+                    <div style="margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <button type="button" class="btn secondary" id="processVoicePreviewBtn" style="display:inline-flex;align-items:center;gap:6px;">${uiIcon('voice', 14)} Nghe thử</button>
+                        <button type="button" class="btn secondary process-voice-pack-trigger" id="processAudioOpenVoicePacksBtn" style="display:inline-flex;align-items:center;gap:5px;">${uiIcon('download', 13)} Tải bộ ngôn ngữ</button>
+                    </div>
                 </label>
                 </div>
                 <div class="process-subsection-title">Nhạc nền</div>
@@ -774,8 +777,21 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     <dl>
                         <div><dt>${uiIcon('video', 13)} Khung hình</dt><dd data-output-summary="frame">Giữ tỷ lệ gốc</dd></div>
                         <div><dt>${uiIcon('captions', 13)} Lời thoại</dt><dd data-output-summary="language">Tự nhận diện → Tiếng Việt</dd></div>
-                        <div data-output-summary-row="voice"><dt>${uiIcon('voice', 13)} Giọng đọc</dt><dd style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;"><span data-output-summary="voice" hidden>Trúc Ly</span><select id="processSummaryVoice" aria-label="Chọn giọng đọc nhanh" style="max-width:210px;height:28px;font-size:11.5px;padding:0 8px;">${renderVoiceOptionsHtml()}</select><button type="button" class="btn secondary" id="processSummaryVoicePreviewBtn" style="height:28px;min-height:28px;padding:0 10px;font-size:11.5px;display:inline-flex;align-items:center;gap:5px;">${uiIcon('voice', 13)} Nghe thử</button></dd></div>
+                        <div data-output-summary-row="voice"><dt>${uiIcon('voice', 13)} Giọng đọc</dt><dd style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;"><select id="processSummaryTargetLang" aria-label="Chọn ngôn ngữ lồng tiếng" style="max-width:142px;height:28px;font-size:11px;padding:0 7px;">${renderInstalledTargetLanguageOptionsHtml()}</select><span data-output-summary="voice" hidden>Trúc Ly</span><select id="processSummaryVoice" aria-label="Chọn giọng đọc nhanh" style="max-width:190px;height:28px;font-size:11.5px;padding:0 8px;">${renderVoiceOptionsHtml()}</select><button type="button" class="btn secondary" id="processSummaryVoicePreviewBtn" style="height:28px;min-height:28px;padding:0 9px;font-size:11px;display:inline-flex;align-items:center;gap:5px;">${uiIcon('voice', 13)} Nghe thử</button><button type="button" class="btn secondary process-voice-pack-trigger" id="processOpenVoicePacksBtn" title="Tải thêm bộ ngôn ngữ lồng tiếng AI (23 ngôn ngữ)" style="height:28px;min-height:28px;padding:0 9px;font-size:11px;display:inline-flex;align-items:center;gap:5px;">${uiIcon('download', 12)} Tải bộ ngôn ngữ</button></dd></div>
                     </dl>
+                    <div class="process-voice-pack-drawer" id="processVoicePackDrawer" hidden>
+                        <div class="process-voice-pack-head">
+                            <div>
+                                <strong>Bộ ngôn ngữ lồng tiếng AI (${TARGET_LANGUAGE_OPTIONS.length} ngôn ngữ)</strong>
+                                <small id="processVoicePackStatus">Chọn tải thêm bộ ngôn ngữ để mở khóa giọng đọc Nam/Nữ tự nhiên.</small>
+                            </div>
+                            <div class="process-voice-pack-head-tools">
+                                <input type="search" id="processVoicePackSearch" placeholder="Tìm: Thái, Nhật, Hàn, Pháp, Hindi…" aria-label="Tìm bộ ngôn ngữ lồng tiếng">
+                                <button type="button" class="btn secondary" id="processCloseVoicePacksBtn">✕ Đóng</button>
+                            </div>
+                        </div>
+                        <div class="process-voice-pack-grid" id="processVoicePackGrid"></div>
+                    </div>
                     <div class="process-output-tags">
                         <span title="Phong cách phụ đề" data-output-summary="style">Minimal Clean</span>
                         <span title="Thời lượng xử lý" data-output-summary="duration">Toàn bộ video</span>

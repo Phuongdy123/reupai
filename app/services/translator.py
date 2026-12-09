@@ -616,11 +616,22 @@ TARGET_LANGUAGE_NAMES = {
     "ko": "tiếng Hàn (한국어)",
     "th": "tiếng Thái",
     "id": "tiếng Indonesia",
+    "ms": "tiếng Malaysia (Bahasa Melayu)",
+    "fil": "tiếng Philippines (Filipino)",
+    "hi": "tiếng Hindi (हिन्दी)",
+    "km": "tiếng Campuchia (Khmer)",
+    "my": "tiếng Myanmar (Burmese)",
+    "lo": "tiếng Lào (Lao)",
     "fr": "tiếng Pháp",
     "es": "tiếng Tây Ban Nha",
     "de": "tiếng Đức",
     "ru": "tiếng Nga",
     "pt": "tiếng Bồ Đào Nha",
+    "it": "tiếng Ý (Italiano)",
+    "tr": "tiếng Thổ Nhĩ Kỳ (Türkçe)",
+    "ar": "tiếng Ả Rập (العربية)",
+    "pl": "tiếng Ba Lan (Polski)",
+    "nl": "tiếng Hà Lan (Nederlands)",
 }
 
 
@@ -895,6 +906,12 @@ NLLB_TARGET_LANG_MAP = {
     **NLLB_SOURCE_LANG_MAP,
     "vi": "vie_Latn",
     "pt": "por_Latn",
+    "fil": "tgl_Latn",
+    "km": "khm_Khmr",
+    "my": "mya_Mymr",
+    "lo": "lao_Laoo",
+    "pl": "pol_Latn",
+    "nl": "nld_Latn",
 }
 
 
