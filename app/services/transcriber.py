@@ -4,6 +4,7 @@ import gc
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -571,11 +572,11 @@ def _prepare_speech_clarity_audio(audio_path: str) -> tuple[str, Path | None]:
     src = Path(audio_path)
     if not src.is_file() or os.getenv("REUP_WHISPER_PREFILTER", "1").strip().lower() in {"0", "false", "no", "off"}:
         return audio_path, None
-    try:
-        from runtime_paths import resolve_ffmpeg_executable
-        ffmpeg_bin = resolve_ffmpeg_executable()
-    except Exception:
-        ffmpeg_bin = "ffmpeg"
+    ffmpeg_bin = shutil.which("ffmpeg") or "ffmpeg"
+    if getattr(sys, "frozen", False):
+        bundled_ffmpeg = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "bin" / "ffmpeg.exe"
+        if bundled_ffmpeg.is_file():
+            ffmpeg_bin = str(bundled_ffmpeg)
     tmp_path: Path | None = None
     try:
         fd, raw_name = tempfile.mkstemp(prefix="reup_speech_", suffix=".wav")
