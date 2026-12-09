@@ -382,6 +382,27 @@ class AdvancedAndPresetsTests(unittest.TestCase):
             self.assertIn("Xin chào thế giới", txt_content)
             self.assertNotIn("-->", txt_content)
 
+        # Verify api_result upgrades monolingual/missing final_sub.srt to bilingual when chinese.srt exists
+        import web.server as srv
+        orig_job_dir_for = srv.job_dir_for
+        with tempfile.TemporaryDirectory() as tmp2:
+            jdir = Path(tmp2)
+            (jdir / "chinese.srt").write_text("1\n00:00:01,000 --> 00:00:03,000\n禁止你!\n", encoding="utf-8")
+            (jdir / "vietnamese.srt").write_text("1\n00:00:01,000 --> 00:00:03,000\nCấm ông đấy!\n", encoding="utf-8")
+            (jdir / "final_sub.srt").write_text("1\n00:00:01,000 --> 00:00:03,000\nCấm ông đấy!\n", encoding="utf-8")
+            srv.job_dir_for = lambda ch, vid: jdir
+            try:
+                resp_srt = srv.api_result("vid1", channel="default", mode="subtitle", output_format="srt")
+                resp_txt = srv.api_result("vid1", channel="default", mode="subtitle", output_format="txt")
+                srt_body = Path(resp_srt.path).read_text(encoding="utf-8-sig")
+                txt_body = Path(resp_txt.path).read_text(encoding="utf-8-sig")
+                self.assertIn("禁止你!", srt_body)
+                self.assertIn("Cấm ông đấy!", srt_body)
+                self.assertIn("禁止你!", txt_body)
+                self.assertIn("Cấm ông đấy!", txt_body)
+            finally:
+                srv.job_dir_for = orig_job_dir_for
+
         box = _resolve_ocr_pixel_box({"x": 0.1, "y": 0.75, "width": 0.8, "height": 0.15}, 1280, 720)
         self.assertIsNotNone(box)
         self.assertEqual(len(box), 4)

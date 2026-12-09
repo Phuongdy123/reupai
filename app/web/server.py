@@ -6217,33 +6217,41 @@ def api_result(
 
     if output_format not in {"video", "srt", "txt"}:
         raise HTTPException(status_code=400, detail="Định dạng kết quả không hợp lệ.")
-    if output_format == "srt":
-        result_file = job_dir_for(channel, video_id) / "final_sub.srt"
-        if not file_ok(result_file):
-            result_file = job_dir_for(channel, video_id) / "vietnamese.srt"
-            if not file_ok(result_file):
-                result_file = None
-    elif output_format == "txt":
+    if output_format in {"srt", "txt"}:
         jdir = job_dir_for(channel, video_id)
+        srt_file = jdir / "final_sub.srt"
         txt_file = jdir / "final_sub.txt"
-        if not file_ok(txt_file):
-            # Build plain text on the fly from bilingual / Vietnamese SRT if needed
-            from services.subtitle_export import _parse_srt_blocks
-            vi_p = jdir / "vietnamese.srt"
-            zh_p = jdir / "chinese.srt"
-            srt_p = jdir / "final_sub.srt"
-            blocks = []
-            if file_ok(srt_p):
-                blocks = _parse_srt_blocks(srt_p.read_text(encoding="utf-8-sig"))
-            elif file_ok(vi_p):
-                vi_b = _parse_srt_blocks(vi_p.read_text(encoding="utf-8-sig"))
-                zh_b = _parse_srt_blocks(zh_p.read_text(encoding="utf-8-sig")) if file_ok(zh_p) else []
-                for idx, b in enumerate(vi_b):
-                    orig = zh_b[idx]["text"] if idx < len(zh_b) else ""
-                    blocks.append({"text": f"{orig}\n{b['text']}" if orig and orig != b["text"] else b["text"]})
-            if blocks:
-                txt_file.write_text("\r\n\r\n".join(b["text"].replace("\n", "\r\n") for b in blocks).rstrip() + "\r\n", encoding="utf-8-sig")
-        result_file = txt_file if file_ok(txt_file) else None
+        vi_p = jdir / "vietnamese.srt"
+        zh_p = jdir / "chinese.srt"
+        job_meta = read_json_file(jdir / "job.json") or {}
+        srt_mode = str(job_meta.get("srt_language_mode") or "bilingual").strip().lower()
+        needs_export = (not file_ok(srt_file)) or (not file_ok(txt_file))
+        if not needs_export and srt_mode == "bilingual" and file_ok(zh_p) and file_ok(vi_p):
+            try:
+                from services.subtitle_export import _parse_srt_blocks
+                zh_blocks = _parse_srt_blocks(zh_p.read_text(encoding="utf-8-sig"))
+                cur_blocks = _parse_srt_blocks(srt_file.read_text(encoding="utf-8-sig"))
+                if zh_blocks and cur_blocks and zh_blocks[0]["text"] not in cur_blocks[0]["text"]:
+                    needs_export = True
+            except Exception:
+                needs_export = True
+        if needs_export and (file_ok(vi_p) or file_ok(zh_p)):
+            try:
+                from services.subtitle_export import export_subtitle_file
+                src_p = vi_p if file_ok(vi_p) else zh_p
+                export_subtitle_file(
+                    src_p,
+                    jdir,
+                    bilingual_source=zh_p if file_ok(zh_p) else None,
+                    srt_mode=srt_mode,
+                )
+            except Exception:
+                pass
+        result_file = (
+            (srt_file if file_ok(srt_file) else (vi_p if file_ok(vi_p) else (zh_p if file_ok(zh_p) else None)))
+            if output_format == "srt"
+            else (txt_file if file_ok(txt_file) else None)
+        )
 
     if not result_file:
 
