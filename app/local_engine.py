@@ -2662,9 +2662,17 @@ def studio_recap_source_script(
     if not lines_out:
         jdir = job_dir_for(ch, vid)
         if jdir.is_dir():
-            for srt_file in sorted(jdir.rglob("*.srt")):
+            preferred_srts = [
+                jdir / "vietnamese.srt",
+                jdir / "final_sub.srt",
+                jdir / "chinese.srt",
+                *[p for p in sorted(jdir.rglob("*.srt")) if p.name not in {"vietnamese.srt", "final_sub.srt", "chinese.srt"}],
+            ]
+            for srt_file in preferred_srts:
+                if not srt_file.is_file():
+                    continue
                 try:
-                    raw_srt = srt_file.read_text(encoding="utf-8", errors="replace").strip()
+                    raw_srt = srt_file.read_text(encoding="utf-8-sig", errors="replace").strip()
                     if raw_srt:
                         return {"ok": True, "video_id": vid, "lines_count": raw_srt.count("-->"), "script_text": raw_srt[:12000]}
                 except OSError:
@@ -2721,6 +2729,19 @@ def studio_recap_apply(payload: dict[str, Any], _: bool = Depends(require_token)
     raw_mode = str(payload.get("mode") or "voiceover").strip().lower()
     mode = "voiceover" if raw_mode in {"voice", "voiceover"} else "subtitle"
     raw_url = str(payload.get("url") or "").strip()
+    if not raw_url:
+        try:
+            job_meta = read_json_file(job_dir_for(ch, vid) / "job.json") or {}
+            raw_url = str(job_meta.get("url") or "").strip()
+        except Exception:
+            raw_url = ""
+    if not raw_url:
+        if vid.upper().startswith("BV"):
+            raw_url = f"https://www.bilibili.com/video/{vid}/"
+        elif vid.isdigit():
+            raw_url = f"https://www.douyin.com/video/{vid}"
+        else:
+            raw_url = f"https://www.youtube.com/watch?v={vid}"
     voice = str(payload.get("voice") or "Trúc Ly")
     boost_level = max(0, min(100, int(payload.get("gpu_boost_level", 50))))
     scenes = payload.get("scenes")
@@ -2748,11 +2769,30 @@ def studio_recap_apply(payload: dict[str, Any], _: bool = Depends(require_token)
     if not transcript_lines:
         raise HTTPException(status_code=400, detail="Kịch bản mới không có lời đọc hợp lệ.")
 
+    # Fit rewritten scene timings inside actual source video duration if shorter than target minutes
+    try:
+        src_path = local_source_for_process(ch, vid)
+        if src_path:
+            from services.final_renderer import _probe_media_duration
+            vid_dur = float(_probe_media_duration(Path(src_path)) or 0.0)
+            last_end = float(transcript_lines[-1]["end"])
+            if vid_dur > 4.0 and last_end > vid_dur:
+                scale = (vid_dur - 0.3) / last_end
+                prev_e = 0.0
+                for ln in transcript_lines:
+                    ns = max(prev_e, round(float(ln["start"]) * scale, 2))
+                    ne = max(ns + 0.5, min(vid_dur - 0.1, round(float(ln["end"]) * scale, 2)))
+                    ln["start"], ln["end"] = ns, ne
+                    prev_e = ne
+    except Exception:
+        pass
+
     req_kwargs: dict[str, Any] = {
         "manual_transcript": transcript_lines,
         "voice": voice,
         "gpu_boost_level": boost_level,
         "boost_gpu": boost_level > 0,
+        "regenerate_voice": True,
     }
     filtered_kwargs = {k: v for k, v in req_kwargs.items() if k in ProcessRequest.model_fields and k not in {"url", "video_id", "channel", "mode"}}
     body = ProcessRequest(url=raw_url, video_id=vid, channel=ch, mode=mode, **filtered_kwargs)

@@ -129,6 +129,32 @@ class PerformanceOptimizationsTests(unittest.TestCase):
             self.assertEqual(mock_neural.call_count, 1)
             self.assertEqual(mock_stroke.call_count, calls_after_first)
 
+    def test_recap_strips_srt_timecodes_and_recap_apply_resolves_missing_url(self):
+        from services.ai_recap_studio import _fallback_recap, _strip_srt_metadata
+        import local_engine as le
+
+        cleaned = _strip_srt_metadata("1\n00:00:12,780 --> 00:00:14,780\nXin chào\n\n2\n00:00:14,780 --> 00:00:15,780\nThế giới")
+        self.assertNotIn("-->", cleaned)
+        self.assertIn("Xin chào", cleaned)
+        fb = _fallback_recap("BV1R8UsBUEgj", "1\n00:00:12,780 --> 00:00:14,780\nXin chào", "dramatic", 3)
+        self.assertNotIn("-->", fb["scenes"][0]["narration"])
+
+        captured = {}
+        with patch.object(le, "api_process", side_effect=lambda body, req: captured.update(url=body.url, vid=body.video_id)), \
+             patch.object(le, "local_source_for_process", return_value=None):
+            res = le.studio_recap_apply(
+                {
+                    "video_id": "BV1R8UsBUEgj",
+                    "channel": "default",
+                    "mode": "voiceover",
+                    "url": "",
+                    "scenes": [{"time_range": "00:00 - 00:15", "narration": "Kịch bản review mới."}],
+                },
+                True,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(captured["url"], "https://www.bilibili.com/video/BV1R8UsBUEgj/")
+
 
 if __name__ == "__main__":
     unittest.main()

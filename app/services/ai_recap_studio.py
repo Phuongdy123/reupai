@@ -15,9 +15,27 @@ RECAP_STYLES: dict[str, str] = {
 }
 
 
+def _strip_srt_metadata(text: str) -> str:
+    """Remove SRT cue numbers and timestamp arrows so fallback narration stays clean readable text."""
+    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = []
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.isdigit():
+            continue
+        if re.match(r"^\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[,.]\d{3}$", s):
+            continue
+        s = re.sub(r"^\[\d{2}:\d{2}\s*-\s*\d{2}:\d{2}\]\s*", "", s).strip()
+        if s:
+            lines.append(s)
+    return "\n".join(lines)
+
+
 def _fallback_recap(title: str, source_text: str, style_key: str, target_minutes: int) -> dict[str, Any]:
     clean_title = (title or "Video Review").strip()
-    snippet = re.sub(r"\s+", " ", (source_text or "").strip())
+    snippet = re.sub(r"\s+", " ", _strip_srt_metadata(source_text).strip())
     words = snippet.split()
     chunk_count = max(3, min(6, target_minutes + 2))
     per_chunk = max(12, len(words) // chunk_count) if words else 0
@@ -93,7 +111,7 @@ def generate_recap_script(
     style_key = style if style in RECAP_STYLES else "dramatic"
     style_desc = RECAP_STYLES[style_key]
     mins = max(1, min(15, int(target_minutes or 3)))
-    excerpt = (source_text or "").strip()[:10000]
+    excerpt = _strip_srt_metadata(source_text).strip()[:10000]
 
     prompt = (
         "Bạn là biên kịch Review Phim & Tóm tắt video triệu view trên YouTube/TikTok.\n"
@@ -113,51 +131,69 @@ def generate_recap_script(
         "}"
     )
 
-    try:
-        from services.assistant_service import _MODELS, is_model_exhausted, mark_model_exhausted
-        from services.gemini_oauth import authorized_request, get_project_id
+    def _parse_recap_payload(raw_text: str, model_label: str) -> dict[str, Any] | None:
+        parsed = _extract_json_block(raw_text)
+        if parsed and isinstance(parsed.get("scenes"), list) and parsed["scenes"]:
+            return {
+                "ok": True,
+                "used_ai": True,
+                "model": model_label,
+                "style": style_key,
+                "hook_3s": str(parsed.get("hook_3s") or ""),
+                "titles": [str(t) for t in (parsed.get("titles") or [])[:5]],
+                "thumbnail_text": parsed.get("thumbnail_text") or {"line1": clean_title[:24].upper(), "line2": "xem ngay"},
+                "scenes": parsed["scenes"][:12],
+                "seo_description": str(parsed.get("seo_description") or ""),
+                "hashtags": [str(h) for h in (parsed.get("hashtags") or [])[:10]],
+            }
+        return None
 
-        project = get_project_id()
-        if project:
-            for model in _MODELS:
-                if is_model_exhausted(model):
-                    continue
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-                resp = authorized_request(
-                    "POST",
-                    url,
-                    json={
-                        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": 0.75, "responseMimeType": "application/json"},
-                    },
-                    timeout=40,
-                )
-                if resp.status_code == 429:
-                    mark_model_exhausted(model)
-                    continue
-                if resp.status_code != 200:
-                    continue
-                payload = resp.json()
-                text_out = (
-                    payload.get("candidates", [{}])[0]
-                    .get("content", {})
-                    .get("parts", [{}])[0]
-                    .get("text", "")
-                )
-                parsed = _extract_json_block(text_out)
-                if parsed and isinstance(parsed.get("scenes"), list) and parsed["scenes"]:
-                    return {
-                        "ok": True,
-                        "used_ai": True,
-                        "model": model,
-                        "style": style_key,
-                        "hook_3s": str(parsed.get("hook_3s") or ""),
-                        "titles": [str(t) for t in (parsed.get("titles") or [])[:5]],
-                        "thumbnail_text": parsed.get("thumbnail_text") or {"line1": clean_title[:24].upper(), "line2": "xem ngay"},
-                        "scenes": parsed["scenes"][:12],
-                        "seo_description": str(parsed.get("seo_description") or ""),
-                        "hashtags": [str(h) for h in (parsed.get("hashtags") or [])[:10]],
-                    }
+    try:
+        from services import translator
+        from google.genai import types as genai_types
+
+        if translator._is_offline_mode():
+            return _fallback_recap(clean_title, excerpt, style_key, mins)
+
+        for model in translator.GEMINI_MODELS:
+            if not model or translator._is_model_exhausted(model):
+                continue
+            try:
+                if translator.OAUTH_CREDENTIALS:
+                    text_out = translator._oauth_generate_content(model, prompt)
+                elif translator.client is not None:
+                    resp = translator.client.models.generate_content(
+                        model=model,
+                        contents=prompt,
+                        config=genai_types.GenerateContentConfig(
+                            temperature=0.65,
+                            response_mime_type="application/json",
+                        ),
+                    )
+                    text_out = resp.text or ""
+                else:
+                    break
+                result = _parse_recap_payload(text_out, model)
+                if result:
+                    return result
+            except Exception as err:
+                err_low = str(err).lower()
+                if "429" in err_low or "quota" in err_low or "resource_exhausted" in err_low:
+                    translator._mark_model_exhausted(model, ttl=45, permanent=False)
+                elif "503" in err_low or "unavailable" in err_low or "high demand" in err_low:
+                    translator._mark_model_exhausted(model, ttl=90, permanent=False)
+                elif "404" in err_low or "not_found" in err_low:
+                    translator._mark_model_exhausted(model, permanent=True)
+                continue
+
+        if translator._get_groq_api_key():
+            try:
+                groq_out = translator._groq_generate_content(prompt)
+                result = _parse_recap_payload(groq_out, "groq")
+                if result:
+                    return result
+            except Exception:
+                pass
     except Exception:
         pass
 
