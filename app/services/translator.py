@@ -74,10 +74,25 @@ if not os.getenv("GEMINI_API_KEY"):
 API_KEY = os.getenv("GEMINI_API_KEY")
 SOURCE_LANGUAGE = "auto"
 TARGET_LANGUAGE = "vi"
+TRANSLATION_TONE = "auto"
 GLOSSARY_TEXT = ""
 VIDEO_TITLE = ""
 PROGRESS_CALLBACK = None
 OAUTH_CREDENTIALS = get_credentials() if not API_KEY else None
+
+TONE_PRESET_PROMPTS = {
+    "auto": "Tự nhận diện theo tiêu đề/ngữ cảnh video (hài/meme dùng khẩu ngữ dí dỏm; tổng tài/ngôn tình dùng văn phong kịch tính; tiên hiệp dùng Hán Việt chuẩn).",
+    "comedy": "VĂN PHONG HÀI HƯỚC / MEME / KÝ TÚC XÁ: Dùng khẩu ngữ đời thường, tự nhiên, dí dỏm ('mày/tao', 'ông/tôi', 'vãi chưởng', 'cứu với', 'toang rồi'). Tránh văn viết cứng nhắc.",
+    "drama": "VĂN PHONG TỔNG TÀI / NGÔN TÌNH / KỊCH TÍNH: Dùng đại từ đúng ngôi thứ ('anh/em', 'tổng giám đốc', 'cô', 'tôi'), câu thoại gãy gọn, giàu cảm xúc.",
+    "xianxia": "VĂN PHONG TIÊN HIỆP / CỔ TRANG / HUYỀN HUYỄN: Dùng từ Hán Việt chuẩn ('sư huynh', 'tiền bối', 'công tử', 'tại hạ', 'bản tọa'), giữ khí chất cổ phong.",
+    "review": "VĂN PHONG REVIEW PHIM / THUYẾT MINH: Mạch lạc, lôi cuốn, truyền cảm, dễ nghe khi đọc giọng AI tốc độ nhanh.",
+}
+
+BUILTIN_VI_NATURAL_GLOSSARY = (
+    "火鸡面=mì cay | 外卖=đồ ăn ship/đồ ăn đặt | 宿舍=ký túc xá | 室友=bạn cùng phòng | "
+    "大排档=quán nhậu vỉa hè | 奶茶=trà sữa | 社死=quê độ/đội quần | 离谱=vô lý hết sức | "
+    "破防=tức điên/vỡ trận | 救大命=trời ơi cứu mạng | 霸总=tổng tài"
+)
 
 
 def _env_flag(name: str, default: bool = False) -> bool:
@@ -321,10 +336,12 @@ DEBUG_FILE = (
 GEMINI_MODELS = [
     os.getenv(
         "GEMINI_PRIMARY_MODEL",
-        "gemini-3.1-flash-lite",
+        "gemini-3.6-flash",
     ),
-    "gemini-3.5-flash-lite",
     "gemini-3.5-flash",
+    "gemini-3.8-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
     "gemini-2.5-flash-lite",
 ]
 
@@ -641,6 +658,8 @@ def build_prompt(
     previous_context="",
     source_language=None,
     target_language=None,
+    translation_tone=None,
+    next_context="",
 ):
     data = []
     for item in batch:
@@ -669,19 +688,27 @@ def build_prompt(
     }.get(source_language or SOURCE_LANGUAGE, "ngôn ngữ được tự động nhận diện")
     effective_target = str(target_language or TARGET_LANGUAGE or "vi").strip().lower()
     target_name = TARGET_LANGUAGE_NAMES.get(effective_target, "tiếng Việt")
+    effective_tone = str(translation_tone or TRANSLATION_TONE or "auto").strip().lower()
+    tone_instruction = TONE_PRESET_PROMPTS.get(effective_tone, TONE_PRESET_PROMPTS["auto"])
     title_block = (
         f"\nTIÊU ĐỀ / NGỮ CẢNH VIDEO (dùng để hiểu đúng chủ đề, sửa lỗi Whisper nghe nhầm và chọn văn phong phù hợp):\n{VIDEO_TITLE.strip()}\n"
         if VIDEO_TITLE and str(VIDEO_TITLE).strip()
         else ""
     )
+    next_block = (
+        f"\nNGỮ CẢNH CÁC CÂU SẮP TỚI (chỉ để tham khảo mạch truyện, KHÔNG dịch lại các câu này):\n{next_context.strip()}\n"
+        if next_context and str(next_context).strip()
+        else ""
+    )
     vi_extra_rules = (
-        """
+        f"""
 QUY TẮC NÂNG CAO CHẤT LƯỢNG DỊCH TIẾNG VIỆT (CỰC QUAN TRỌNG):
 A. SỬA LỖI NGHE NHẦM ĐỒNG ÂM CỦA WHISPER (ASR HOMOPHONE REPAIR):
-   - Whisper thường phiên âm nhầm chữ Hán đồng âm hoặc gần âm dẫn tới câu vô nghĩa (ví dụ trong video ký túc xá/hài: "豆角的味道" thực chất là "臭脚的味道" = "Mùi hôi chân"; "拉鸡的味道" là "垃圾的味道" = "Mùi rác"; "大丑的味道" là "大臭的味道" = "Mùi hôi nồng nặc"; "足足神夫妻" là "足足深呼吸" = "Hít một hơi thật sâu"; "祝大明" là "救大命" = "Trời ơi cứu mạng!").
-   - BẮT BUỘC đọc tiêu đề video + toàn bộ các câu liền kề trước khi dịch từng câu. Nếu một câu có chữ Hán vô lý so với ngữ cảnh, hãy suy luận âm đọc gốc (pinyin) gần nhất hợp ngữ cảnh rồi dịch đúng nghĩa thật, TUYỆT ĐỐI KHÔNG dịch máy móc theo chữ bị Whisper nghe sai!
-B. KHẨU NGỮ TỰ NHIÊN & BẮT TREND (CHUẨN LỒNG TIẾNG / VIETSUB):
-   - Dịch như người Việt nói chuyện đời thường (phim hài/meme/ký túc xá dùng văn phong dí dỏm, tự nhiên: "Hả?", "Ê làm gì đấy?", "Trời ơi cứu mạng!", "Vãi chưởng"; phim tổng tài/tiên hiệp dùng văn phong kịch tính, Hán Việt chuẩn).
+   - Whisper thường phiên âm nhầm chữ Hán đồng âm hoặc gần âm dẫn tới câu vô nghĩa (ví dụ trong video ký túc xá/hài: "豆角的味道" thực chất là "臭脚的味道" = "Mùi hôi chân"; "拉鸡的味道" là "垃圾的味道" = "Mùi rác"; "大丑的味道" là "大臭的味道" = "Mùi hôi nồng nặc"; "足足神夫妻" là "足足深呼吸" = "Hít một hơi thật sâu"; "祝大明" là "救大命" = "Trời ơi cứu mạng!"; "捡的外卖" khi đang đặt đồ ăn thực chất là "点的外卖" = "đồ ăn đặt"; "我高兴" giữa cảnh cãi nhau có thể là lời thốt/câu chửi hoặc "我告你").
+   - BẮT BUỘC đọc tiêu đề video + ngữ cảnh trước/sau trước khi dịch từng câu. Nếu một câu có chữ Hán vô lý so với ngữ cảnh, hãy suy luận âm đọc gốc (pinyin) gần nhất hợp ngữ cảnh rồi dịch đúng nghĩa thật, đồng thời gắn `"suspect_asr": true` cho ID đó; TUYỆT ĐỐI KHÔNG dịch máy móc theo chữ bị Whisper nghe sai!
+B. KHẨU NGỮ TỰ NHIÊN & VIỆT HÓA CHUẨN (CHUẨN LỒNG TIẾNG / VIETSUB):
+   - {tone_instruction}
+   - Từ điển Việt hóa mặc định (tránh dịch cứng word-by-word): {BUILTIN_VI_NATURAL_GLOSSARY}
    - Tránh dịch cứng kiểu Google Translate (ví dụ KHÔNG dịch "哈喽" thành "Xin chào" khi bạn bè gọi nhau -> dùng "Ê / Alo / Chào nhé"; KHÔNG dịch "拜托" thành "Làm ơn đi" một cách cứng nhắc -> tùy ngữ cảnh dùng "Thôi xin ông / Lạy hồn / Bó tay").
    - Với các câu bị Whisper cắt làm nhiều ID liên tiếp (vd ID 6 + 7 + 8 là cùng 1 câu), hãy dịch nối mạch mượt mà theo đúng ngữ pháp tiếng Việt nhưng vẫn giữ đủ từng ID.
    - Thán từ ngắn ("哇", "啊", "嘻嘻嘻") dịch tự nhiên theo cảm xúc ("Ối trời!", "Á!", "Hí hí..."), ngắn gọn để TTS đọc khớp nhịp.
@@ -718,7 +745,7 @@ QUY TẮC BẮT BUỘC:
 {vi_extra_rules}{f"\nTỪ ĐIỂN THUẬT NGỮ / TÊN NHÂN VẬT BẮT BUỘC (dịch thống nhất 100% theo bảng):\n{GLOSSARY_TEXT.strip()}\n" if GLOSSARY_TEXT and str(GLOSSARY_TEXT).strip() else ""}
 NGỮ CẢNH CÁC CÂU TRƯỚC:
 {context}
-
+{next_block}
 DỮ LIỆU:
 {json.dumps(
     data,
@@ -1194,12 +1221,61 @@ def translate_batch_local(
 # TRANSLATE ONE BATCH
 # =========================================================
 
+def _get_groq_api_key() -> str:
+    key = (os.getenv("GROQ_API_KEY") or "").strip()
+    if key:
+        return key
+    for candidate in _engine_env_candidates():
+        if candidate.is_file():
+            val = (dotenv_values(candidate).get("GROQ_API_KEY") or "").strip()
+            if val:
+                return val
+    return ""
+
+
+def _groq_generate_content(prompt: str) -> str:
+    api_key = _get_groq_api_key()
+    if not api_key:
+        raise RuntimeError("GROQ_API_KEY chua duoc cau hinh.")
+    groq_models = ["llama-3.3-70b-versatile", "qwen/qwen3-32b"]
+    last_err: Exception | None = None
+    for model_id in groq_models:
+        try:
+            resp = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model_id,
+                    "temperature": 0.2,
+                    "response_format": {"type": "json_object"},
+                    "messages": [{"role": "user", "content": prompt}],
+                },
+                timeout=45,
+            )
+            if resp.status_code >= 400:
+                raise RuntimeError(f"Groq HTTP {resp.status_code}: {resp.text[:240]}")
+            data = resp.json()
+            content = data["choices"][0]["message"]["content"]
+            if content and str(content).strip():
+                print(f"Groq OK: {model_id}")
+                return str(content)
+        except Exception as err:
+            last_err = err
+            print(f"[GROQ FALLBACK] {model_id} loi: {err}")
+    raise last_err or RuntimeError("Groq khong kha dung.")
+
+
 def translate_batch(
     batch,
     previous_context="",
     source_language=None,
     translation_model=None,
     target_language=None,
+    translation_tone=None,
+    next_context="",
     _cooldown_round=0,
 ):
     effective_source = source_language or SOURCE_LANGUAGE
@@ -1228,6 +1304,8 @@ def translate_batch(
         previous_context,
         source_language=source_language,
         target_language=effective_target,
+        translation_tone=translation_tone,
+        next_context=next_context,
     )
 
     last_error = None
@@ -1432,8 +1510,23 @@ def translate_batch(
             source_language=effective_source,
             translation_model=translation_model,
             target_language=effective_target,
+            translation_tone=translation_tone,
+            next_context=next_context,
             _cooldown_round=_cooldown_round + 1,
         )
+
+    if _get_groq_api_key():
+        try:
+            raw_groq = _groq_generate_content(prompt)
+            cleaned_groq = raw_groq.strip()
+            if cleaned_groq.startswith("```"):
+                cleaned_groq = re.sub(r"^```(?:json)?|```$", "", cleaned_groq, flags=re.IGNORECASE | re.MULTILINE).strip()
+            parsed_groq = json.loads(cleaned_groq)
+            groq_items = parsed_groq if isinstance(parsed_groq, list) else parsed_groq.get("translations")
+            validate_translations(groq_items, batch)
+            return groq_items
+        except Exception as groq_err:
+            print(f"[GROQ] Khong dung duoc Groq du phong: {groq_err}")
 
     if _local_fallback_active():
         print(
@@ -1610,6 +1703,7 @@ def translate_all(
     source_hash=None,
     translation_model=None,
     target_language=None,
+    translation_tone=None,
 ):
     if source_hash is None:
         if os.path.exists(
@@ -1755,6 +1849,9 @@ def translate_all(
             for item in previous
         )
 
+        upcoming = subtitles[i + BATCH_SIZE : i + BATCH_SIZE + 4]
+        next_ctx = "\n".join(f"{u['id']}: {u['text']}" for u in upcoming)
+
         try:
             translations = (
                 translate_batch(
@@ -1762,6 +1859,8 @@ def translate_all(
                     context,
                     translation_model=translation_model,
                     target_language=target_language,
+                    translation_tone=translation_tone,
+                    next_context=next_ctx,
                 )
             )
 

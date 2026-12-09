@@ -1665,7 +1665,12 @@ class ManualSubtitleTranslationRequest(BaseModel):
     lines: list[ManualSubtitleTranslationLine] = Field(min_length=1, max_length=20)
     source_language: str = "auto"
     target_language: Literal["vi", "en", "zh", "ja", "ko", "th", "id", "es", "pt", "fr", "de", "ru"] = "vi"
-    translation_model: Literal["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.8-flash"] = "gemini-3.1-flash-lite"
+    translation_model: Literal["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"] = "gemini-3.6-flash"
+    translation_tone: Literal["auto", "comedy", "drama", "xianxia", "review"] = "auto"
+    video_title: str = ""
+    glossary: str = ""
+    previous_context: str = ""
+    next_context: str = ""
 
 
 @app.post("/api/preview/subtitles/{video_id}")
@@ -1884,15 +1889,46 @@ async def translate_manual_subtitle_lines(body: ManualSubtitleTranslationRequest
     if body.source_language not in {"auto", "zh", "en", "ja", "ko", "th", "vi", "id", "es", "pt", "fr", "de", "ru", "it", "hi", "ar", "tr", "ms"}:
         raise HTTPException(status_code=422, detail="Ngôn ngữ nguồn chưa được hỗ trợ.")
     try:
-        from services.translator import translate_batch
+        from services import translator
         batch = [{"id": line.id, "text": line.text.strip()} for line in body.lines]
         if any(not line["text"] for line in batch):
             raise HTTPException(status_code=422, detail="Có câu phụ đề đang để trống.")
-        translations = await run_in_threadpool(
-            translate_batch, batch, "", source_language=body.source_language, translation_model=body.translation_model, target_language=body.target_language,
-        )
-        translated_by_id = {int(item["id"]): str(item["text"]).strip() for item in translations}
-        return {"translations": [{"id": line.id, "text": translated_by_id[line.id]} for line in body.lines]}
+        prev_title, prev_glossary, prev_tone = translator.VIDEO_TITLE, translator.GLOSSARY_TEXT, translator.TRANSLATION_TONE
+        try:
+            translator.VIDEO_TITLE = str(body.video_title or "").strip()
+            translator.GLOSSARY_TEXT = str(body.glossary or "").strip()
+            translator.TRANSLATION_TONE = str(body.translation_tone or "auto").strip().lower()
+            translations = await run_in_threadpool(
+                translator.translate_batch,
+                batch,
+                body.previous_context or "",
+                source_language=body.source_language,
+                translation_model=body.translation_model,
+                target_language=body.target_language,
+                translation_tone=body.translation_tone,
+                next_context=body.next_context or "",
+            )
+        finally:
+            translator.VIDEO_TITLE = prev_title
+            translator.GLOSSARY_TEXT = prev_glossary
+            translator.TRANSLATION_TONE = prev_tone
+        translated_by_id = {
+            int(item["id"]): {
+                "text": str(item["text"]).strip(),
+                "suspect_asr": bool(item.get("suspect_asr")),
+            }
+            for item in translations
+        }
+        return {
+            "translations": [
+                {
+                    "id": line.id,
+                    "text": translated_by_id[line.id]["text"],
+                    "suspect_asr": translated_by_id[line.id]["suspect_asr"],
+                }
+                for line in body.lines
+            ]
+        }
     except HTTPException:
         raise
     except Exception as error:

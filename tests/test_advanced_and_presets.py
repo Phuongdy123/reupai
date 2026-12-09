@@ -408,6 +408,41 @@ class AdvancedAndPresetsTests(unittest.TestCase):
         self.assertEqual(len(box), 4)
         self.assertGreater(box[2], 900)
 
+    def test_standardized_translation_models_tone_context_and_prefilter(self):
+        from services import translator
+        from services.transcriber import _prepare_speech_clarity_audio
+        from web.server import ProcessRequest
+
+        # Full Flash models should be prioritized ahead of Flash Lite in fallback order
+        self.assertLess(
+            translator.GEMINI_MODELS.index("gemini-3.6-flash"),
+            translator.GEMINI_MODELS.index("gemini-3.1-flash-lite"),
+        )
+        prompt = translator.build_prompt(
+            [{"id": 1, "text": "火鸡面不成了"}],
+            previous_context="0: 宿舍半夜偷吃",
+            target_language="vi",
+            translation_tone="comedy",
+            next_context="2: 救大命啊",
+        )
+        self.assertIn("火鸡面=mì cay", prompt)
+        self.assertIn("VĂN PHONG HÀI HƯỚC", prompt)
+        self.assertIn("NGỮ CẢNH CÁC CÂU SẮP TỚI", prompt)
+        self.assertIn("救大命啊", prompt)
+
+        path_out, tmp_out = _prepare_speech_clarity_audio("non_existent_dummy.wav")
+        self.assertEqual(path_out, "non_existent_dummy.wav")
+        self.assertIsNone(tmp_out)
+
+        req = ProcessRequest(
+            url="https://www.bilibili.com/video/BV1test123",
+            video_id="BV1test123",
+            translation_model="gemini-3.1-pro-preview",
+            translation_tone="drama",
+        )
+        self.assertEqual(req.translation_model, "gemini-3.1-pro-preview")
+        self.assertEqual(req.translation_tone, "drama")
+
 
 if __name__ == "__main__":
     unittest.main()

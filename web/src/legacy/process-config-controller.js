@@ -152,7 +152,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     set('processFontSize', defaults.subtitle_font_size || '');
     set('processSourceLanguage', defaults.source_language || 'auto');
     set('processTargetLanguage', defaults.target_language || 'vi');
-    set('processTranslationModel', defaults.translation_model || 'gemini-3.1-flash-lite');
+    set('processTranslationModel', defaults.translation_model || 'gemini-3.6-flash');
+    set('processTranslationTone', defaults.translation_tone || 'auto');
     const modelPicker = dialog.querySelector('#processTranslationModel');
     if (modelPicker) {
         modelPicker.disabled = !window.reupEngineClient.health?.capabilities?.translation_model_selection;
@@ -2577,10 +2578,24 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 : dialog.querySelector('#processSourceLanguage')?.value || 'auto';
             const targetLanguage = dialog.querySelector('#processTargetLanguage')?.value || 'vi';
             const targetLanguageLabel = dialog.querySelector('#processTargetLanguage')?.selectedOptions?.[0]?.textContent?.replace(/\s*\(Mặc định\)\s*/gi, '').trim() || 'Tiếng Việt';
+            const translationTone = dialog.querySelector('#processTranslationTone')?.value || 'auto';
+            const glossaryText = dialog.querySelector('#processGlossary')?.value || '';
+            const videoTitleText = String(video?.title || '').trim();
             for (let offset = 0; offset < pending.length; offset += 6) {
                 if (!isCurrent() || skipReviewRequested) return;
                 const batch = pending.slice(offset, offset + 6);
                 const done = lines.filter(line => line.translated_text != null).length;
+                const prevCtx = lines
+                    .filter(line => line.translated_text != null && Number(line.id) < Number(batch[0]?.id || 0))
+                    .slice(-4)
+                    .map(line => `${line.id}: ${line.translated_text}`)
+                    .join('\n');
+                const lastBatchId = Number(batch[batch.length - 1]?.id || 0);
+                const nextCtx = lines
+                    .filter(line => Number(line.id) > lastBatchId)
+                    .slice(0, 4)
+                    .map(line => `${line.id}: ${line.text}`)
+                    .join('\n');
                 reviewStatus.textContent = `Đang dịch sang ${targetLanguageLabel} · ${done}/${lines.length} câu. Bạn có thể sửa các câu đã dịch.`;
                 setReviewProgress(1, done / lines.length * 100);
                 const result = (sourceLanguage !== 'auto' && sourceLanguage === targetLanguage)
@@ -2591,18 +2606,34 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                         body: JSON.stringify({
                             source_language: sourceLanguage,
                             target_language: targetLanguage,
-                            translation_model: dialog.querySelector('#processTranslationModel')?.value || 'gemini-3.1-flash-lite',
+                            translation_model: dialog.querySelector('#processTranslationModel')?.value || 'gemini-3.6-flash',
+                            translation_tone: translationTone,
+                            video_title: videoTitleText,
+                            glossary: glossaryText,
+                            previous_context: prevCtx,
+                            next_context: nextCtx,
                             lines: batch.map(line => ({ id: line.id, text: line.text })),
                         }),
                     });
                 if (!isCurrent() || skipReviewRequested) return;
-                const translated = new Map((result.translations || []).map(item => [String(item.id), String(item.text || '').trim()]));
+                const translated = new Map((result.translations || []).map(item => [String(item.id), {
+                    text: String(item.text || '').trim(),
+                    suspect_asr: Boolean(item.suspect_asr),
+                }]));
                 for (const line of batch) {
-                    const text = translated.get(String(line.id));
-                    if (!text) throw new Error('Có câu chưa dịch được. Bấm “Thử dịch lại” để hoàn tất các câu còn lại.');
-                    line.translated_text = text;
+                    const entry = translated.get(String(line.id));
+                    if (!entry?.text) throw new Error('Có câu chưa dịch được. Bấm “Thử dịch lại” để hoàn tất các câu còn lại.');
+                    line.translated_text = entry.text;
+                    line.suspect_asr = entry.suspect_asr;
                     const input = ocrLines.querySelector(`.process-ocr-line[data-id="${line.id}"] .ocr-line-translation`);
-                    if (input) { input.value = text; input.readOnly = false; }
+                    if (input) {
+                        input.value = entry.text;
+                        input.readOnly = false;
+                        if (entry.suspect_asr) {
+                            input.style.borderColor = '#f59e0b';
+                            input.title = 'AI nghi ngờ Whisper nghe nhầm câu gốc và đã tự sửa theo ngữ cảnh — bạn có thể kiểm tra lại.';
+                        }
+                    }
                 }
             }
             if (skipReviewRequested) return;
@@ -2798,7 +2829,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             set('processFontSize', '');
             set('processSourceLanguage', 'auto');
             set('processTargetLanguage', 'vi');
-            set('processTranslationModel', 'gemini-3.1-flash-lite');
+            set('processTranslationModel', 'gemini-3.6-flash');
+            set('processTranslationTone', 'auto');
             set('processTranscriptSource', 'audio');
             set('processOutputFormat', 'video');
             set('processOcrLanguage', 'auto');
@@ -2947,7 +2979,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     const collectPresetConfig = () => {
         const value = id => dialog.querySelector(`#${id}`)?.value || '';
         const fields = [
-            'processPreviewSeconds', 'processFontSize', 'processSourceLanguage', 'processTargetLanguage', 'processTranslationModel', 'processTranscriptSource', 'processOutputFormat',
+            'processPreviewSeconds', 'processFontSize', 'processSourceLanguage', 'processTargetLanguage', 'processTranslationModel', 'processTranslationTone', 'processTranscriptSource', 'processOutputFormat',
             'processOcrLanguage', 'processOcrFps', 'processOcrConfidence', 'processOcrParallelism', 'processOcrSimilarity', 'processSubtitleStyle', 'processOriginalVolume',
             'processVoiceVolume', 'processTtsSpeed', 'processVoice',
             'processAspectRatio', 'processMusicUrl', 'processMusicVolume',
@@ -4268,7 +4300,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             subtitle_font_size: value('processFontSize') ? Number(value('processFontSize')) : null,
             source_language: value('processSourceLanguage') || 'auto',
             target_language: value('processTargetLanguage') || 'vi',
-            translation_model: value('processTranslationModel') || 'gemini-3.1-flash-lite',
+            translation_model: value('processTranslationModel') || 'gemini-3.6-flash',
+            translation_tone: value('processTranslationTone') || 'auto',
             transcript_source: value('processTranscriptSource') || 'audio',
             manual_transcript: reviewedTranscript.length ? reviewedTranscript : null,
             output_format: value('processOutputFormat') || 'video',

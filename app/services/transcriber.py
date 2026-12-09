@@ -521,6 +521,41 @@ def _transcribe_long_wav(
 # TRANSCRIBE AUDIO
 # =========================
 
+def _prepare_speech_clarity_audio(audio_path: str) -> tuple[str, Path | None]:
+    """Filter non-speech rumble/hiss and normalize volume in ~1s so Whisper hears anime/meme dialogue clearly."""
+    src = Path(audio_path)
+    if not src.is_file() or os.getenv("REUP_WHISPER_PREFILTER", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return audio_path, None
+    try:
+        from runtime_paths import resolve_ffmpeg_executable
+        ffmpeg_bin = resolve_ffmpeg_executable()
+    except Exception:
+        ffmpeg_bin = "ffmpeg"
+    tmp_path: Path | None = None
+    try:
+        fd, raw_name = tempfile.mkstemp(prefix="reup_speech_", suffix=".wav")
+        os.close(fd)
+        tmp_path = Path(raw_name)
+        cmd = [
+            ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(src),
+            "-af", "highpass=f=90,lowpass=f=7800,dynaudnorm=f=150:g=15",
+            "-ar", "16000", "-ac", "1",
+            str(tmp_path),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, timeout=60, check=False)
+        if proc.returncode == 0 and tmp_path.is_file() and tmp_path.stat().st_size > 1024:
+            return str(tmp_path), tmp_path
+    except Exception:
+        pass
+    if tmp_path:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return audio_path, None
+
+
 def transcribe(
     audio_path: str,
     *,
@@ -531,49 +566,57 @@ def transcribe(
 ):
     print("Dang nhan dien audio...")
 
-    duration = _chunkable_wav_duration(audio_path)
-    if duration is not None and duration > _LONG_AUDIO_THRESHOLD_SECONDS:
-        return _transcribe_long_wav(audio_path, duration, on_progress, language, on_segment, checkpoint_path)
+    effective_audio, temp_audio = _prepare_speech_clarity_audio(audio_path)
+    try:
+        duration = _chunkable_wav_duration(effective_audio)
+        if duration is not None and duration > _LONG_AUDIO_THRESHOLD_SECONDS:
+            return _transcribe_long_wav(effective_audio, duration, on_progress, language, on_segment, checkpoint_path)
 
-    total = duration or 0
-    segments, info = _transcribe_once(
-        audio_path, language, on_progress=on_progress, progress_total=total or None,
-        on_segment=on_segment,
-    )
-    if on_progress:
-        total = duration or getattr(info, "duration", 0) or 0
-        if total > 0:
-            on_progress(total, total)
+        total = duration or 0
+        segments, info = _transcribe_once(
+            effective_audio, language, on_progress=on_progress, progress_total=total or None,
+            on_segment=on_segment,
+        )
+        if on_progress:
+            total = duration or getattr(info, "duration", 0) or 0
+            if total > 0:
+                on_progress(total, total)
 
-    print(f"Language detected: {info.language}")
-    print(
-        f"Language probability: "
-        f"{info.language_probability:.2f}"
-    )
-
-    results = []
-
-    for segment in segments:
-
-        text = segment.text.strip()
-
-        # bỏ segment rỗng
-        if not text:
-            continue
-
+        print(f"Language detected: {info.language}")
         print(
-            f"{segment.start:.2f} --> "
-            f"{segment.end:.2f} | "
-            f"{text}"
+            f"Language probability: "
+            f"{info.language_probability:.2f}"
         )
 
-        results.append({
-            "start": segment.start,
-            "end": segment.end,
-            "text": text
-        })
+        results = []
 
-    return results
+        for segment in segments:
+
+            text = segment.text.strip()
+
+            # bỏ segment rỗng
+            if not text:
+                continue
+
+            print(
+                f"{segment.start:.2f} --> "
+                f"{segment.end:.2f} | "
+                f"{text}"
+            )
+
+            results.append({
+                "start": segment.start,
+                "end": segment.end,
+                "text": text
+            })
+
+        return results
+    finally:
+        if temp_audio is not None:
+            try:
+                temp_audio.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 # =========================

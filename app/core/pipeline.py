@@ -1827,8 +1827,9 @@ def translate_srt(
 
 
 
-    translation_model="gemini-3.1-flash-lite",
+    translation_model="gemini-3.6-flash",
     target_language="vi",
+    translation_tone="auto",
     glossary=None,
     auto_glossary=False,
     video_title="",
@@ -1922,6 +1923,7 @@ def translate_srt(
         pass
     translator.SOURCE_LANGUAGE = source_language
     translator.TARGET_LANGUAGE = target_language
+    translator.TRANSLATION_TONE = str(translation_tone or "auto").strip().lower() or "auto"
     translator.VIDEO_TITLE = str(video_title or "").strip()
     translator.PROGRESS_CALLBACK = on_progress
     if isinstance(glossary, list):
@@ -1986,9 +1988,9 @@ def translate_srt(
             source_hash = translator.get_file_hash(rel(chinese_srt))
             if target_language != "vi":
                 source_hash = f"{source_hash}_{target_language}"
-            translated = translator.translate_all(subtitles, source_hash, translation_model=translation_model, target_language=target_language)
+            translated = translator.translate_all(subtitles, source_hash, translation_model=translation_model, target_language=target_language, translation_tone=translation_tone)
         else:
-            translated = translator.translate_all(subtitles, translation_model=translation_model, target_language=target_language)
+            translated = translator.translate_all(subtitles, translation_model=translation_model, target_language=target_language, translation_tone=translation_tone)
 
         if len(translated) != len(subtitles):
             raise RuntimeError("So cau dich khong khop source.")
@@ -2004,6 +2006,7 @@ def translate_srt(
         translator.PROGRESS_CALLBACK = None
         translator.GLOSSARY_TEXT = ""
         translator.VIDEO_TITLE = ""
+        translator.TRANSLATION_TONE = "auto"
 
 
 
@@ -4267,8 +4270,9 @@ def pipeline(
             force=translation_force,
 
             source_language=config.get("source_language", "auto"),
-            translation_model=config.get("translation_model", "gemini-3.1-flash-lite"),
+            translation_model=config.get("translation_model", "gemini-3.6-flash"),
             target_language=target_language,
+            translation_tone=config.get("translation_tone", "auto"),
             glossary=config.get("glossary"),
             auto_glossary=bool(config.get("auto_glossary", True)),
             video_title=str(config.get("title") or ""),

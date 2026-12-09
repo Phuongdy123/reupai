@@ -527,13 +527,24 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                 </label>
                 <label>Model dịch
                     <select id="processTranslationModel">
-                        <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite · Mặc định</option>
-                        <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite</option>
+                        <option value="gemini-3.6-flash">Gemini 3.6 Flash · Khuyên dùng (Thông minh)</option>
                         <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
-                        <option value="gemini-3.6-flash">Gemini 3.6 Flash</option>
                         <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+                        <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro · Chuẩn nhất (Tốn quota)</option>
+                        <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite · Tiết kiệm</option>
+                        <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite</option>
                     </select>
-                    <small>Hết quota hoặc bị giới hạn sẽ tự chuyển về Gemini 3.1 Flash Lite.</small>
+                    <small>Ưu tiên Flash đầy đủ để dịch tự nhiên; quá tải sẽ tự chuyển dự phòng (hoặc Groq miễn phí nếu đã cài key).</small>
+                </label>
+                <label>Văn phong dịch
+                    <select id="processTranslationTone">
+                        <option value="auto">Tự động theo nội dung video</option>
+                        <option value="comedy">Hài hước · Meme · Đời thường (mày/tao, mì cay)</option>
+                        <option value="drama">Tổng tài · Ngôn tình · Kịch tính</option>
+                        <option value="xianxia">Tiên hiệp · Cổ trang · Hán Việt chuẩn</option>
+                        <option value="review">Review phim · Thuyết minh mạch lạc</option>
+                    </select>
+                    <small>Giữ nhất quán xưng hô và khẩu ngữ suốt cả video.</small>
                 </label>
                 <label>Cỡ chữ phụ đề
                     <select id="processFontSize" title="Tự động: cỡ chữ được điều chỉnh theo vùng phụ đề">
