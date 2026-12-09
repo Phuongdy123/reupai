@@ -8513,7 +8513,7 @@ body.theme-xports #processConfigDialog .process-settings-card .process-config-gr
 body.theme-xports #processConfigDialog .process-config-grid label > small { color: #a7a7a7; font-size: 11px; font-weight: 400; line-height: 1.5; }
 body.theme-xports #processConfigDialog .process-source-language-field { grid-column: 1 / -1; }
 body.theme-xports #processConfigDialog .process-subtitle-style-field { grid-column: 1 / -1; }
-body.theme-xports #processConfigDialog .process-settings-card .process-config-grid > label:has(input[type="range"]) { grid-column: 1 / -1; grid-template-columns: minmax(105px, 1fr) minmax(70px, 1.2fr) 42px; align-items: center; gap: 12px; }
+body.theme-xports #processConfigDialog .process-settings-card .process-config-grid > label:has(input[type="range"]):not(.process-music-volume-field) { grid-column: 1 / -1; grid-template-columns: minmax(105px, 1fr) minmax(70px, 1.2fr) 42px; align-items: center; gap: 12px; }
 body.theme-xports #processConfigDialog .process-settings-card .process-config-grid input[type="range"] { grid-column: auto; grid-row: auto; height: 20px; min-height: 0; margin: 0; padding: 0; accent-color: #d8d8d8; }
 body.theme-xports #processConfigDialog .process-settings-card .process-config-grid output { grid-column: auto; grid-row: auto; min-width: 0; color: #e3e3e3; font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
 body.theme-xports #processConfigDialog #processVoiceField { grid-column: 1 / -1; order: -1; }
@@ -9520,6 +9520,73 @@ body.theme-xports #processConfigDialog .process-ai-blur-btn {
   border-color: rgb(239 68 68 / 55%) !important;
   background: rgb(220 38 38 / 14%) !important;
   color: #fecaca !important;
+}
+
+/* Music Section Clean Alignment */
+body.theme-xports #processConfigDialog .process-bgm-mood-field {
+  grid-column: 1 / -1;
+}
+body.theme-xports #processConfigDialog .process-bgm-mood-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+body.theme-xports #processConfigDialog #processBgmPreviewBtn {
+  min-height: 36px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+body.theme-xports #processConfigDialog #processMusicFile {
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 5px 8px;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+body.theme-xports #processConfigDialog #processMusicFile::file-selector-button {
+  margin-right: 8px;
+  padding: 4px 9px;
+  border: 1px solid rgb(239 68 68 / 40%);
+  border-radius: 5px 2px 5px 2px;
+  background: rgb(220 38 38 / 14%);
+  color: #fecaca;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+body.theme-xports #processConfigDialog .process-music-volume-field {
+  grid-column: 1 / -1;
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 7px !important;
+}
+body.theme-xports #processConfigDialog .process-music-volume-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+body.theme-xports #processConfigDialog .process-music-volume-field .music-volume-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 68px auto;
+  align-items: center;
+  gap: 8px;
+}
+body.theme-xports #processConfigDialog .process-music-volume-field #processMusicVolumePercent {
+  min-height: 32px;
+  padding: 0 8px;
+  text-align: center;
+}
+body.theme-xports #processConfigDialog .process-music-volume-field > small {
+  display: block;
+  margin: 0;
+  white-space: normal;
 }
 
 

@@ -675,15 +675,17 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     <summary><strong>Nhạc nền đã có / thêm mới</strong><small>Link, tệp trên máy hoặc kho nhạc sạch bản quyền</small></summary>
                     <p>Dán link YouTube/TikTok công khai, link audio/video khác, chọn tệp trên máy hoặc dùng nhạc Mood có sẵn. Nhạc tự lặp vừa chiều dài video và trộn cùng tiếng gốc/Voice.</p>
                     <div class="process-config-grid">
-                        <label>Kho nhạc nền Mood sạch bản quyền
-                            <select id="processBgmMood">
-                                <option value="">Không dùng nhạc Mood sẵn</option>
-                                <option value="lofi">Lo-fi Chill (Kể chuyện / Review)</option>
-                                <option value="epic">Hào hùng / Tiên hiệp (Epic)</option>
-                                <option value="action">Kịch tính / Hành động</option>
-                                <option value="funny">Vui tươi / Hài hước</option>
-                            </select>
-                            <button type="button" class="btn secondary" id="processBgmPreviewBtn" style="margin-top:6px;display:inline-flex;align-items:center;gap:6px;">${uiIcon('voice', 14)} Nghe thử nhạc</button>
+                        <label class="process-bgm-mood-field">Kho nhạc nền Mood sạch bản quyền
+                            <div class="process-bgm-mood-row">
+                                <select id="processBgmMood">
+                                    <option value="">Không dùng nhạc Mood sẵn</option>
+                                    <option value="lofi">Lo-fi Chill (Kể chuyện / Review)</option>
+                                    <option value="epic">Hào hùng / Tiên hiệp (Epic)</option>
+                                    <option value="action">Kịch tính / Hành động</option>
+                                    <option value="funny">Vui tươi / Hài hước</option>
+                                </select>
+                                <button type="button" class="btn secondary" id="processBgmPreviewBtn">${uiIcon('voice', 14)} Nghe thử nhạc</button>
+                            </div>
                         </label>
                         <label>Link nhạc / video có nhạc
                             <input id="processMusicUrl" type="url" inputmode="url" placeholder="YouTube, TikTok hoặc https://...">
@@ -691,14 +693,17 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                         <label>Hoặc chọn audio/video trên máy
                             <input id="processMusicFile" type="file" accept="audio/*,video/*">
                         </label>
-                        <label>Âm lượng nhạc
+                        <label class="process-music-volume-field">
+                            <span class="process-music-volume-head">
+                                <span>Âm lượng nhạc</span>
+                                <output data-for="processMusicVolume">25%</output>
+                            </span>
                             <div class="music-volume-control">
                                 <input id="processMusicVolume" type="range" min="0" max="2" step="0.01" value="0.25" aria-label="Âm lượng nhạc nền">
                                 <input id="processMusicVolumePercent" type="number" min="0" max="200" step="1" value="25" inputmode="numeric" aria-label="Phần trăm âm lượng nhạc nền">
                                 <span aria-hidden="true">%</span>
                             </div>
                             <small>0% tắt nhạc · nhập trực tiếp từ 0–200%.</small>
-                            <output data-for="processMusicVolume">25%</output>
                         </label>
                     </div>
                     <small id="processMusicHint">Không chọn nhạc: video giữ nguyên âm thanh hiện có. Link TikTok công khai được tách audio tự động.</small>
