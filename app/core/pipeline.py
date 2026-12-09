@@ -1977,6 +1977,10 @@ def translate_srt(
                 if story_brief:
                     translator.STORY_BRIEF = story_brief
                     print(f"[STORY BRIEF] {story_brief}")
+                detected_genre = str(getattr(translator, "LAST_DETECTED_GENRE", "") or "").strip()
+                if detected_genre:
+                    translator.DETECTED_GENRE = detected_genre
+                    print(f"[GENRE DETECTED] {detected_genre}")
                 if auto_entries:
                     merged_glossary = translator.merge_glossary_entries(
                         translator.GLOSSARY_TEXT,
@@ -1993,6 +1997,13 @@ def translate_srt(
                         pass
             except Exception as exc:
                 print(f"[AUTO GLOSSARY] Khong the tu nhan dien tu dien ({exc}), tiep tuc dich binh thuong.")
+
+        if not getattr(translator, "DETECTED_GENRE", "") and hasattr(translator, "detect_video_genre_profile"):
+            full_sample = f"{video_title}\n" + "\n".join(str(s.get("text") or "") for s in subtitles[:60])
+            g_key, _ = translator.detect_video_genre_profile(full_sample)
+            if g_key:
+                translator.DETECTED_GENRE = g_key
+                print(f"[GENRE DETECTED] {g_key}")
 
         if hasattr(translator, "get_file_hash"):
             source_hash = translator.get_file_hash(rel(chinese_srt))
@@ -2016,6 +2027,7 @@ def translate_srt(
         translator.PROGRESS_CALLBACK = None
         translator.GLOSSARY_TEXT = ""
         translator.STORY_BRIEF = ""
+        translator.DETECTED_GENRE = ""
         translator.VIDEO_TITLE = ""
         translator.TRANSLATION_TONE = "faithful"
 

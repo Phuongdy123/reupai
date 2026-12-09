@@ -495,6 +495,24 @@ class AdvancedAndPresetsTests(unittest.TestCase):
             "Mì cay ngon quá!",
         )
 
+        # Auto genre detection should inject domain vocabulary (e.g. xianxia: sư phụ, cơ duyên, tiểu đệ)
+        g_key, g_prof = translator.detect_video_genre_profile("修仙第一天，师父带小弟去秘境抢机缘")
+        self.assertEqual(g_key, "xianxia")
+        self.assertIsNotNone(g_prof)
+        xianxia_prompt = translator.build_prompt(
+            [{"id": 1, "text": "师父，这处秘境里的机缘归小弟了吗"}],
+            target_language="vi",
+            translation_tone="faithful",
+        )
+        self.assertIn("Tu tiên", xianxia_prompt)
+        self.assertIn("sư phụ", xianxia_prompt)
+        self.assertIn("cơ duyên", xianxia_prompt)
+        self.assertIn("tiểu đệ", xianxia_prompt)
+        self.assertIn("SÁT NGHĨA CHUẨN 100%", xianxia_prompt)
+
+        d_key, _ = translator.detect_video_genre_profile("霸总离婚后，少爷才知道夫人是豪门千金")
+        self.assertEqual(d_key, "drama")
+
 
 if __name__ == "__main__":
     unittest.main()

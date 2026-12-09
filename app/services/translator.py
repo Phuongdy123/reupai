@@ -78,6 +78,8 @@ TRANSLATION_TONE = "faithful"
 GLOSSARY_TEXT = ""
 STORY_BRIEF = ""
 LAST_STORY_BRIEF = ""
+DETECTED_GENRE = ""
+LAST_DETECTED_GENRE = ""
 VIDEO_TITLE = ""
 PROGRESS_CALLBACK = None
 OAUTH_CREDENTIALS = get_credentials() if not API_KEY else None
@@ -96,6 +98,120 @@ BUILTIN_VI_NATURAL_GLOSSARY = (
     "大排档=quán nhậu vỉa hè | 奶茶=trà sữa | 社死=quê độ/đội quần | 离谱=vô lý hết sức | "
     "破防=tức điên/vỡ trận | 救大命=trời ơi cứu mạng | 霸总=tổng tài"
 )
+
+GENRE_DOMAIN_PROFILES: dict[str, dict] = {
+    "xianxia": {
+        "label": "Tu tiên · Tiên hiệp · Huyền huyễn",
+        "strong_keywords": (
+            "修仙", "修真", "师尊", "宗门", "宗主", "筑基", "金丹", "元婴", "化神",
+            "渡劫", "飞升", "灵气", "灵石", "丹药", "功法", "秘境", "道友", "法宝",
+            "魔尊", "妖兽", "修为", "闭关", "老祖", "圣子", "圣女", "剑气", "机缘",
+        ),
+        "keywords": (
+            "师父", "师兄", "师姐", "师弟", "师妹", "小弟", "弟子", "长老", "境界",
+            "突破", "前辈", "晚辈", "仙人", "飞剑", "灵根", "宗派", "炼丹", "历练",
+            "仙界", "魔界", "天劫", "护法", "师叔", "师伯", "仙子",
+        ),
+        "vocabulary": (
+            "师父/师尊=sư phụ/sư tôn | 师兄=sư huynh | 师姐=sư tỷ | 师弟/小弟=sư đệ/tiểu đệ | "
+            "师妹=sư muội | 弟子=đệ tử | 宗门=tông môn | 宗主=tông chủ | 长老=trưởng lão | "
+            "机缘=cơ duyên | 秘境=bí cảnh | 功法=công pháp | 丹药=đan dược | 灵气=linh khí | "
+            "灵石=linh thạch | 修为=tu vi | 境界=cảnh giới | 筑基=Trúc Cơ | 金丹=Kim Đan | "
+            "元婴=Nguyên Anh | 化神=Hóa Thần | 渡劫=độ kiếp | 飞升=phi thăng | 道友=đạo hữu | "
+            "老祖=lão tổ | 闭关=bế quan | 突破=đột phá | 法宝=pháp bảo | 前辈=tiền bối | "
+            "晚辈/在下=vãn bối/tại hạ | 灵根=linh căn | 历练=lịch luyện"
+        ),
+        "style_note": "Dùng chuẩn hệ xưng hô & thuật ngữ tu tiên Hán Việt (sư phụ/thầy, sư huynh, sư tỷ, tiểu đệ, sư muội, cơ duyên, đệ tử, tông môn, tiền bối, đạo hữu) nhưng vẫn dịch sát nghĩa gốc từng vế.",
+    },
+    "drama": {
+        "label": "Tổng tài · Hào môn · Ngôn tình đô thị",
+        "strong_keywords": (
+            "霸总", "总裁", "豪门", "白月光", "未婚夫", "未婚妻", "董事会", "继承人", "首富",
+        ),
+        "keywords": (
+            "夫人", "少爷", "小姐", "集团", "离婚", "婚约", "替身", "秘书", "千金",
+            "公司", "总裁办", "合约", "订婚", "管家", "少奶奶",
+        ),
+        "vocabulary": (
+            "总裁=tổng giám đốc/tổng tài | 夫人=phu nhân | 少爷=thiếu gia | 小姐=tiểu thư | "
+            "集团=tập đoàn | 白月光=bạch nguyệt quang | 替身=người thế thân | 未婚夫=vị hôn phu | "
+            "未婚妻=vị hôn thê | 秘书=thư ký | 千金=thiên kim | 首富=người giàu nhất | 少奶奶=thiếu phu nhân"
+        ),
+        "style_note": "Dùng xưng hô chuẩn phim tổng tài/đô thị (tổng giám đốc, phu nhân, thiếu gia, tiểu thư, anh/em, tôi/cô), giữ sát nghĩa gốc.",
+    },
+    "system_reborn": {
+        "label": "Hệ thống · Trọng sinh · Xuyên không · Mạt thế",
+        "strong_keywords": (
+            "系统", "绑定", "签到", "重生", "穿越", "末世", "丧尸", "异能", "爽文", "神豪",
+        ),
+        "keywords": (
+            "副本", "属性", "面板", "奖励", "任务", "觉醒", "反派", "主角", "升级",
+            "宿主", "积分", "新手礼包", "技能",
+        ),
+        "vocabulary": (
+            "系统=hệ thống | 宿主=ký chủ | 绑定=liên kết | 签到=điểm danh | 重生=trọng sinh | "
+            "穿越=xuyên không | 末世=mạt thế | 丧尸=tang thi | 异能=dị năng | 副本=phó bản | "
+            "面板=bảng trạng thái | 觉醒=thức tỉnh | 反派=phản diện | 主角=nhân vật chính | 积分=điểm tích lũy"
+        ),
+        "style_note": "Dùng chuẩn thuật ngữ truyện hệ thống/trọng sinh/mạt thế (ký chủ, hệ thống, dị năng, tang thi, phó bản, phản diện), dịch sát nghĩa gốc.",
+    },
+    "historical_palace": {
+        "label": "Cổ trang · Cung đấu · Kiếm hiệp giang hồ",
+        "strong_keywords": (
+            "皇上", "陛下", "臣妾", "娘娘", "王爷", "太监", "皇宫", "武林", "圣旨", "大侠",
+        ),
+        "keywords": (
+            "朕", "太子", "公公", "江湖", "帮主", "朝廷", "将军", "公主", "皇后",
+            "太后", "奴才", "奴婢", "微臣", "大人", "公子", "姑娘",
+        ),
+        "vocabulary": (
+            "陛下/皇上=bệ hạ/hoàng thượng | 朕=trẫm | 臣妾=thần thiếp | 娘娘=nương nương | "
+            "王爷=vương gia | 太子=thái tử | 公子=công tử | 姑娘=cô nương | 江湖=giang hồ | "
+            "大侠=đại hiệp | 武林=võ lâm | 圣旨=thánh chỉ | 将军=tướng quân | 奴才/奴婢=nô tài/nô tỳ"
+        ),
+        "style_note": "Dùng đúng xưng hô cổ trang/cung đình/giang hồ (bệ hạ, thần thiếp, vương gia, công tử, cô nương, tại hạ), dịch sát nghĩa gốc.",
+    },
+    "campus_daily": {
+        "label": "Học đường · Ký túc xá · Đời thường",
+        "strong_keywords": (
+            "同桌", "宿舍", "室友", "班主任", "转学", "火鸡面",
+        ),
+        "keywords": (
+            "同学", "作业", "老师", "外卖", "学校", "食堂", "奶茶", "考试", "操场", "教室",
+        ),
+        "vocabulary": (
+            "同桌=bạn cùng bàn | 室友=bạn cùng phòng | 宿舍=ký túc xá | 外卖=đồ ăn đặt/đồ ăn ship | "
+            "火鸡面=mì cay | 班主任=giáo viên chủ nhiệm | 食堂=căng tin | 抄作业=chép bài | 告老师=mách thầy cô"
+        ),
+        "style_note": "Dùng từ ngữ học đường/đời thường tự nhiên (bạn cùng bàn, ký túc xá, mì cay, thầy cô), xưng hô nhất quán theo ngữ cảnh.",
+    },
+}
+
+
+def detect_video_genre_profile(sample_text: str = "", explicit_genre: str = "") -> tuple[str, dict | None]:
+    """Detect video content genre from explicit tag or title+dialogue keywords (0ms, no API call)."""
+    exp = str(explicit_genre or "").strip().lower()
+    if exp in GENRE_DOMAIN_PROFILES:
+        return exp, GENRE_DOMAIN_PROFILES[exp]
+    haystack = str(sample_text or "")
+    if not haystack.strip():
+        return "", None
+    best_key = ""
+    best_score = 0
+    for key, cfg in GENRE_DOMAIN_PROFILES.items():
+        score = 0
+        for kw in cfg["strong_keywords"]:
+            if kw in haystack:
+                score += 3
+        for kw in cfg["keywords"]:
+            if kw in haystack:
+                score += 1
+        if score > best_score:
+            best_score = score
+            best_key = key
+    if best_score >= 3 and best_key:
+        return best_key, GENRE_DOMAIN_PROFILES[best_key]
+    return "", None
 
 
 def _env_flag(name: str, default: bool = False) -> bool:
@@ -703,6 +819,19 @@ def build_prompt(
         if STORY_BRIEF and str(STORY_BRIEF).strip()
         else ""
     )
+    batch_sample = " ".join(str(item.get("text") or "") for item in batch)
+    genre_hint = DETECTED_GENRE or (effective_tone if effective_tone in GENRE_DOMAIN_PROFILES else "")
+    genre_key, genre_profile = detect_video_genre_profile(
+        f"{VIDEO_TITLE} {STORY_BRIEF} {batch_sample}",
+        explicit_genre=genre_hint,
+    )
+    genre_block = (
+        f"\nTHỂ LOẠI NỘI DUNG TỰ NHẬN DIỆN ({genre_profile['label']}):\n"
+        f"- Cách dùng từ: {genre_profile['style_note']}\n"
+        f"- Từ vựng & xưng hô chuẩn thể loại (áp dụng nhất quán khi gặp): {genre_profile['vocabulary']}\n"
+        if genre_profile and effective_target == "vi"
+        else ""
+    )
     next_block = (
         f"\nNGỮ CẢNH CÁC CÂU SẮP TỚI (chỉ để tham khảo mạch truyện, KHÔNG dịch lại các câu này):\n{next_context.strip()}\n"
         if next_context and str(next_context).strip()
@@ -731,7 +860,7 @@ Bạn là biên dịch viên chuyên nghiệp dịch phim/video sang {target_nam
 
 Đây là transcript được Whisper nhận diện từ lời thoại bằng {source_name}.
 Nếu transcript đã là {target_name}, hãy biên tập lại câu chữ tự nhiên, đúng ngữ pháp và dễ nghe.
-{title_block}{story_brief_block}
+{title_block}{story_brief_block}{genre_block}
 NHIỆM VỤ:
 Dịch toàn bộ nội dung sang {target_name} tự nhiên, súc tích, đúng ngữ cảnh để dùng cho:
 - subtitle
@@ -2348,12 +2477,16 @@ def extract_auto_glossary(
     and automatically assign natural, consistent Hán Việt (or target language) names.
     Never raises on network/offline failure — returns [] safely.
     """
-    global LAST_STORY_BRIEF
+    global LAST_STORY_BRIEF, LAST_DETECTED_GENRE
     LAST_STORY_BRIEF = ""
+    LAST_DETECTED_GENRE = ""
     dialogue_sample = _sample_dialogue_for_glossary(subtitles)
     clean_title = str(title or "").strip()
     if not dialogue_sample and not clean_title:
         return []
+    kw_genre, _ = detect_video_genre_profile(f"{clean_title}\n{dialogue_sample}")
+    if kw_genre:
+        LAST_DETECTED_GENRE = kw_genre
     if _is_offline_mode():
         return []
     if not OAUTH_CREDENTIALS and client is None and not _get_groq_api_key():
@@ -2380,12 +2513,13 @@ def extract_auto_glossary(
     prompt = f"""Bạn là chuyên gia biên tập phim & từ điển nhân vật (Series Glossary) sang {target_name}.
 
 NHIỆM VỤ:
-Đọc tiêu đề và lời thoại đầu-giữa-cuối dưới đây, thực hiện đồng thời 2 việc:
-1. Trích xuất tên nhân vật (kể cả biến thể bị Whisper phiên âm lệch âm như 龙小满/龙小曼/龙小们 gom về cùng 1 tên chuẩn), danh xưng, địa danh, tông môn, thuật ngữ riêng.
-2. Viết trường `"story_brief"` thật ngắn gọn (2-3 dòng bằng {target_name}) nêu rõ:
-   - Ngôi kể (POV ngôi 2 'cậu/bạn' hay ngôi 1 'tôi' hay ngôi 3), thể loại/văn phong.
+Đọc tiêu đề và lời thoại đầu-giữa-cuối dưới đây, thực hiện đồng thời 3 việc:
+1. Phân loại trường `"genre"` đúng nội dung video (chọn 1 trong: `"xianxia"` [tu tiên/tiên hiệp/huyền huyễn], `"drama"` [tổng tài/hào môn/ngôn tình], `"system_reborn"` [hệ thống/trọng sinh/xuyên không/mạt thế], `"historical_palace"` [cổ trang/cung đấu/giang hồ], `"campus_daily"` [học đường/ký túc xá/đời thường], `"general"` [khác]).
+2. Trích xuất tên nhân vật (kể cả biến thể bị Whisper phiên âm lệch âm như 龙小满/龙小曼/龙小们 gom về cùng 1 tên chuẩn), danh xưng (như sư phụ, sư huynh, tiểu đệ, trưởng lão, tổng tài...), địa danh, tông môn, cơ duyên, công pháp, thuật ngữ riêng.
+3. Viết trường `"story_brief"` thật ngắn gọn (2-3 dòng bằng {target_name}) nêu rõ:
+   - Ngôi kể (POV ngôi 2 'cậu/bạn' hay ngôi 1 'tôi' hay ngôi 3), thể loại nội dung & hệ từ vựng tương ứng.
    - Giới tính thật của từng nhân vật chính (kiểm tra cả đoạn giữa và cuối để biết chính xác nam/nữ, tránh gọi nhầm ở đoạn đầu!).
-   - Cặp xưng hô cố định giữa các nhân vật (ví dụ: bạn cùng lớp xưng tôi-cậu, gọi Long Tiểu Mãn là 'cô ấy').
+   - Cặp xưng hô cố định giữa các nhân vật (ví dụ: đồ đệ gọi thầy là 'sư phụ', xưng 'đệ tử/tiểu đệ'; hoặc bạn cùng lớp xưng tôi-cậu).
 
 QUY TẮC:
 {han_viet_rule}
@@ -2402,10 +2536,11 @@ MẪU LỜI THOẠI:
 
 OUTPUT JSON:
 {{
-  "story_brief": "Truyện học đường POV ngôi 2 ('cậu'). Nhân vật Long Tiểu Mãn là NỮ (cô bé người Miêu Giang), gọi là 'cô ấy'; xưng hô giữa hai bạn cùng bàn là 'tôi - cậu'.",
+  "genre": "xianxia",
+  "story_brief": "Truyện tu tiên. Nhân vật chính xưng 'đệ tử/tiểu đệ' với thầy ('sư phụ'), gọi đồng môn là 'sư huynh/sư tỷ'.",
   "entries": [
     {{"source": "萧炎", "target": "Tiêu Viêm", "type": "character"}},
-    {{"source": "斗气", "target": "Đấu Khí", "type": "term"}}
+    {{"source": "机缘", "target": "cơ duyên", "type": "term"}}
   ]
 }}
 """.strip()
@@ -2440,6 +2575,9 @@ OUTPUT JSON:
                 brief_val = str(parsed.get("story_brief") or "").strip()
                 if brief_val:
                     LAST_STORY_BRIEF = brief_val[:600]
+                ai_genre = str(parsed.get("genre") or "").strip().lower()
+                if ai_genre in GENRE_DOMAIN_PROFILES:
+                    LAST_DETECTED_GENRE = ai_genre
             raw_entries = parsed.get("entries") if isinstance(parsed, dict) else parsed
             if not isinstance(raw_entries, list):
                 continue
@@ -2473,6 +2611,9 @@ OUTPUT JSON:
                 brief_val = str(parsed.get("story_brief") or "").strip()
                 if brief_val:
                     LAST_STORY_BRIEF = brief_val[:600]
+                ai_genre = str(parsed.get("genre") or "").strip().lower()
+                if ai_genre in GENRE_DOMAIN_PROFILES:
+                    LAST_DETECTED_GENRE = ai_genre
             raw_entries = parsed.get("entries") if isinstance(parsed, dict) else parsed
             if isinstance(raw_entries, list):
                 results: list[dict[str, str]] = []
