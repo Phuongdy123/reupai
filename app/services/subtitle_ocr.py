@@ -155,7 +155,7 @@ def _frame_text(ocr, frame, confidence: float, *, pre_cropped=False):
             center_y = None
             if index < len(boxes):
                 center_y = _box_center_y(boxes[index])
-                if center_y is not None and center_y < crop.shape[0] * 0.10:
+                if not pre_cropped and center_y is not None and center_y < crop.shape[0] * 0.10:
                     continue
             candidates.append((text, score, center_y or 0))
 
@@ -237,6 +237,39 @@ def _write_srt(detections, duration: float, sample_interval: float, output_path:
     return len(blocks)
 
 
+def _resolve_ocr_pixel_box(region: dict | None, frame_w: int, frame_h: int) -> tuple[int, int, int, int] | None:
+    if not isinstance(region, dict) or frame_w <= 0 or frame_h <= 0:
+        return None
+    try:
+        rx = float(region.get("x", 0) or 0)
+        ry = float(region.get("y", 0) or 0)
+        rw = float(region.get("width", region.get("w", 0)) or 0)
+        rh = float(region.get("height", region.get("h", 0)) or 0)
+    except (TypeError, ValueError):
+        return None
+    if rw <= 0 or rh <= 0:
+        return None
+    if rw <= 1.0 and rh <= 1.0 and rx <= 1.0 and ry <= 1.0:
+        px = int(round(rx * frame_w))
+        py = int(round(ry * frame_h))
+        pw = int(round(rw * frame_w))
+        ph = int(round(rh * frame_h))
+    else:
+        px = int(round(rx))
+        py = int(round(ry))
+        pw = int(round(rw))
+        ph = int(round(rh))
+    pad_x = max(8, int(round(pw * 0.04)))
+    pad_y = max(8, int(round(ph * 0.12)))
+    x1 = max(0, px - pad_x)
+    y1 = max(0, py - pad_y)
+    x2 = min(frame_w, px + pw + pad_x)
+    y2 = min(frame_h, py + ph + pad_y)
+    if (x2 - x1) < 24 or (y2 - y1) < 16:
+        return None
+    return (x1, y1, x2 - x1, y2 - y1)
+
+
 def extract_subtitle_srt(
     video_path: Path,
     output_path: Path,
@@ -248,6 +281,7 @@ def extract_subtitle_srt(
     use_gpu: bool = False,
     merge_similar: bool = True,
     similarity_threshold: float = 0.82,
+    region: dict | None = None,
     on_progress=None,
 ):
     """OCR embedded subtitle text from sampled frames into a source SRT."""
@@ -372,12 +406,17 @@ def extract_subtitle_srt(
                 if text:
                     detections.append({"time": timestamp, "text": text, "confidence": score})
             elif ok and frame is not None:
-                crop = frame[int(frame.shape[0] * 0.25):, :]
+                ocr_box = _resolve_ocr_pixel_box(region, frame.shape[1], frame.shape[0])
+                if ocr_box is not None:
+                    bx, by, bw, bh = ocr_box
+                    crop = frame[by:by + bh, bx:bx + bw]
+                else:
+                    crop = frame[int(frame.shape[0] * 0.25):, :]
                 thumb = cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), (96, 36), interpolation=cv2.INTER_AREA)
                 if prev_thumb is not None and float(cv2.absdiff(thumb, prev_thumb).mean()) < 1.1:
                     text, score = prev_result
                 else:
-                    text, score = _frame_text(ocr, frame, confidence)
+                    text, score = _frame_text(ocr, crop if ocr_box is not None else frame, confidence, pre_cropped=(ocr_box is not None))
                     prev_thumb = thumb
                     prev_result = (text, score)
                 if text:

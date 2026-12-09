@@ -2157,6 +2157,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             renderSecondarySubPreview();
         } else if (pickMode === 'ocr') {
             selectedRect = { ...rect };
+            dialog._ocrRegion = { ...rect };
         } else {
             rect = { ...rect, x: 0, width: preview.videoWidth || rect.width };
             selectedRect = rect;
@@ -2847,6 +2848,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             dialog.querySelector('#processLogoFile').value = '';
             dialog._logoData = null;
             dialog._logoFilename = null;
+            dialog._ocrRegion = null;
             updateLogoFields();
             pickMode = 'sub';
             syncPickButtons();
@@ -3329,6 +3331,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         if (!file) {
             dialog._logoData = null;
             dialog._logoFilename = null;
+            dialog._ocrRegion = null;
             logoAspectRatio = 1;
             syncLogoSavedBadge();
             syncLogoOverlay();
@@ -4269,6 +4272,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             transcript_source: value('processTranscriptSource') || 'audio',
             manual_transcript: reviewedTranscript.length ? reviewedTranscript : null,
             output_format: value('processOutputFormat') || 'video',
+            srt_language_mode: value('processSrtLanguageMode') || 'bilingual',
+            ocr_region: dialog._ocrRegion || null,
             ocr_language: value('processOcrLanguage') || 'auto',
             ocr_fps: Number(value('processOcrFps') || 2),
             ocr_min_confidence: Number(value('processOcrConfidence') || 0.45),

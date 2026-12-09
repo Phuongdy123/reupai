@@ -353,6 +353,31 @@ class AdvancedAndPresetsTests(unittest.TestCase):
         self.assertGreaterEqual(s2, 9.5)
         self.assertLessEqual(e2, 11.75)
 
+    def test_bilingual_srt_export_and_ocr_region_resolution(self):
+        from services.subtitle_export import export_subtitle_file
+        from services.subtitle_ocr import _resolve_ocr_pixel_box
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            zh_srt = tdir / "chinese.srt"
+            vi_srt = tdir / "vietnamese.srt"
+            zh_srt.write_text("1\n00:00:01,000 --> 00:00:03,000\n你好世界\n\n2\n00:00:04,000 --> 00:00:06,000\n救大命\n", encoding="utf-8")
+            vi_srt.write_text("1\n00:00:01,000 --> 00:00:03,000\nXin chào thế giới\n\n2\n00:00:04,000 --> 00:00:06,000\nTrời ơi cứu mạng\n", encoding="utf-8")
+
+            out = export_subtitle_file(vi_srt, tdir, bilingual_source=zh_srt, srt_mode="bilingual")
+            raw_bytes = out.read_bytes()
+            self.assertTrue(raw_bytes.startswith(b"\xef\xbb\xbf"))  # UTF-8 BOM for Windows apps
+            content = out.read_text(encoding="utf-8-sig")
+            self.assertIn("你好世界", content)
+            self.assertIn("Xin chào thế giới", content)
+            self.assertIn("救大命", content)
+            self.assertIn("Trời ơi cứu mạng", content)
+
+        box = _resolve_ocr_pixel_box({"x": 0.1, "y": 0.75, "width": 0.8, "height": 0.15}, 1280, 720)
+        self.assertIsNotNone(box)
+        self.assertEqual(len(box), 4)
+        self.assertGreater(box[2], 900)
+
 
 if __name__ == "__main__":
     unittest.main()

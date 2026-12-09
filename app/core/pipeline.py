@@ -4072,6 +4072,7 @@ def pipeline(
                     use_gpu=bool(config.get("ocr_use_gpu", False)),
                     merge_similar=bool(config.get("ocr_merge_similar", True)),
                     similarity_threshold=config.get("ocr_similarity_threshold", 0.82),
+                    region=config.get("ocr_region") or config.get("blur_region"),
                     on_progress=on_transcription_progress,
                 )
             else:
@@ -4286,14 +4287,26 @@ def pipeline(
 
         if config.get("output_format") == "srt":
             from services.subtitle_export import export_subtitle_file
-            subtitle_output = export_subtitle_file(vietnamese_srt, job_dir)
+            srt_mode = str(config.get("srt_language_mode") or "bilingual").strip().lower()
+            subtitle_output = export_subtitle_file(
+                vietnamese_srt,
+                job_dir,
+                bilingual_source=chinese_srt,
+                srt_mode=srt_mode,
+            )
             save_job_info(job_dir, {
                 **base_job, "status": "completed", "output_format": "srt",
+                "srt_language_mode": srt_mode,
                 "source_video": rel(source_video), "chinese_srt": rel(chinese_srt),
                 "vietnamese_srt": rel(vietnamese_srt), "final_srt": rel(subtitle_output),
             })
+            done_msg = (
+                "Đã xuất file SRT Song ngữ (Trung + Việt). Không render video."
+                if srt_mode == "bilingual"
+                else "Đã xuất file SRT tiếng Việt. Không render video."
+            )
             write_progress(job_dir, stage="completed", percent=100, status="completed",
-                           message="Đã xuất file SRT tiếng Việt. Không render video.", mode=mode)
+                           message=done_msg, mode=mode)
             return subtitle_output
 
 

@@ -3258,8 +3258,29 @@ async function pollProcess(
 
             const srtOnly = data.output_format === 'srt';
             dynamicResults.innerHTML = srtOnly ? `
-                <a class="secondary download-finished" href="/api/result/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(channel)}&mode=${encodeURIComponent(mode)}&output_format=srt">${uiIcon('download', 15)} Tải SRT tiếng Việt</a>
+                <button type="button" class="secondary download-finished download-srt-btn">${uiIcon('download', 15)} Tải SRT (Song ngữ)</button>
             ` : '';
+            if (srtOnly) {
+                const srtBtn = dynamicResults.querySelector('.download-srt-btn');
+                if (srtBtn) {
+                    srtBtn.addEventListener('click', async () => {
+                        const dlPath = `/api/result/${encodeURIComponent(video.video_id)}?channel=${encodeURIComponent(channel)}&mode=${encodeURIComponent(mode)}&output_format=srt`;
+                        const fname = `${video.video_id}.srt`;
+                        if (window.reupEngineClient?.downloadFile) {
+                            srtBtn.disabled = true;
+                            try {
+                                await window.reupEngineClient.downloadFile(dlPath, fname);
+                            } catch (err) {
+                                alert(err?.message || 'Không thể tải tệp SRT.');
+                            } finally {
+                                srtBtn.disabled = false;
+                            }
+                        } else {
+                            window.open(dlPath, '_blank', 'noopener');
+                        }
+                    });
+                }
+            }
 
             renderCardResultRow(card, video);
 

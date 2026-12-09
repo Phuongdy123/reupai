@@ -586,7 +586,16 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                         <option value="video">Video kèm file SRT riêng</option>
                         <option value="srt">Chỉ file SRT · Không render video</option>
                     </select>
-                    <small>File SRT tiếng Việt được tải riêng trong Thành phẩm.</small>
+                    <small>File SRT được tải riêng trong Thành phẩm hoặc ngay trên thẻ video.</small>
+                </label>
+
+                <label class="process-source-language-field">Ngôn ngữ file SRT xuất ra
+                    <select id="processSrtLanguageMode">
+                        <option value="bilingual">Song ngữ (Trung / gốc + Tiếng Việt)</option>
+                        <option value="vi">Chỉ Tiếng Việt</option>
+                        <option value="source">Chỉ Tiếng Trung / gốc</option>
+                    </select>
+                    <small>Hỗ trợ UTF-8 BOM mở chuẩn trên Notepad, CapCut, Premiere &amp; VLC.</small>
                 </label>
 
                 <label class="process-source-language-field">Lấy phụ đề từ

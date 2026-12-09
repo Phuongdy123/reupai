@@ -522,6 +522,8 @@ class ProcessRequest(BaseModel):
     # the pipeline uses it as the source SRT and skips a second recognition pass.
     manual_transcript: Optional[list[ManualTranscriptLine]] = Field(default=None, max_length=100000)
     output_format: Literal["video", "srt"] = "video"
+    srt_language_mode: Literal["bilingual", "vi", "source"] = "bilingual"
+    ocr_region: Optional[dict[str, float]] = None
     ocr_language: Literal["auto", "zh", "en", "ja", "ko", "vi", "th"] = "auto"
     ocr_fps: float = Field(default=2.0, ge=0.5, le=10.0)
     ocr_min_confidence: float = Field(default=0.45, ge=0.05, le=0.99)
@@ -2998,7 +3000,7 @@ def _scan_outputs_library():
             )
 
             candidates = [
-                ("srt", "SRT tiếng Việt", job_dir / "final_sub.srt"),
+                ("srt", "SRT Song ngữ (Trung + Việt)", job_dir / "final_sub.srt"),
                 (
                     "subtitle",
                     "Vietsub",
