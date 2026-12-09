@@ -72,6 +72,9 @@ export function DiscoverPage() {
   const [licenseFilter, setLicenseFilter] = useState("all");
   const [durationFilter, setDurationFilter] = useState("all");
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [result, setResult] = useState(null);
@@ -82,6 +85,7 @@ export function DiscoverPage() {
   const [coverMap, setCoverMap] = useState({});
   const coverObjectUrls = useRef(new Set());
   const coverSearchId = useRef(0);
+  const lastSearchPayload = useRef(null);
   const [seriesModal, setSeriesModal] = useState(null);
   const [seriesLoading, setSeriesLoading] = useState(false);
   const [seriesSelected, setSeriesSelected] = useState(() => new Set());
@@ -102,9 +106,13 @@ export function DiscoverPage() {
 
   const resolveCovers = async (vids, searchId) => {
     if (!client) return;
-    const toProxy = (vids || []).filter((v) => v.cover_path).slice(0, 36);
+    const toProxy = (vids || []).filter((v) => v.cover_path);
     if (!toProxy.length) return;
-    await Promise.all(toProxy.map(async (v) => {
+    const chunkSize = 12;
+    for (let idx = 0; idx < toProxy.length; idx += chunkSize) {
+      if (coverSearchId.current !== searchId) return;
+      const chunk = toProxy.slice(idx, idx + chunkSize);
+      await Promise.all(chunk.map(async (v) => {
         try {
           const response = await client.request(v.cover_path, {
             method: "GET",
@@ -123,6 +131,7 @@ export function DiscoverPage() {
           // Keep the direct thumbnail as a fallback if the local proxy fails.
         }
       }));
+    }
   };
 
   const runSearch = async (overrideQuery = null, overrideOpts = {}) => {
@@ -139,27 +148,35 @@ export function DiscoverPage() {
     setCoverMap({});
     if (overrideQuery !== null) setQuery(q);
     setLoading(true);
+    setLoadingMore(false);
+    setPage(1);
+    setHasMore(false);
     setError("");
     setNotice("");
     setSelectedIds(new Set());
+    const basePayload = {
+      source: targetSource,
+      query: q,
+      cn_platforms: overrideOpts.cnPlatforms ?? cnPlatforms,
+      prefer_series: overrideOpts.preferSeries ?? preferSeries,
+      search_lang: overrideOpts.searchLang ?? searchLang,
+      sort: overrideOpts.sort ?? sort,
+      time_filter: overrideOpts.timeFilter ?? timeFilter,
+      license_filter: overrideOpts.licenseFilter ?? licenseFilter,
+      duration_filter: overrideOpts.durationFilter ?? durationFilter,
+      limit: 48,
+    };
+    lastSearchPayload.current = basePayload;
     try {
       const data = await client.json("/api/discovery/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          source: targetSource,
-          query: q,
-          cn_platforms: overrideOpts.cnPlatforms ?? cnPlatforms,
-          prefer_series: overrideOpts.preferSeries ?? preferSeries,
-          search_lang: overrideOpts.searchLang ?? searchLang,
-          sort: overrideOpts.sort ?? sort,
-          time_filter: overrideOpts.timeFilter ?? timeFilter,
-          license_filter: overrideOpts.licenseFilter ?? licenseFilter,
-          duration_filter: overrideOpts.durationFilter ?? durationFilter,
-          limit: 24,
-        }),
+        body: JSON.stringify({ ...basePayload, page: 1 }),
       });
+      if (coverSearchId.current !== searchId) return;
       setResult(data);
+      setPage(Number(data?.page || 1));
+      setHasMore(Boolean(data?.has_more ?? ((data?.videos || []).length >= 12)));
       void resolveCovers(data.videos, searchId);
     } catch (err) {
       setError(err?.message || "Không tìm kiếm được nguồn video.");
@@ -168,11 +185,70 @@ export function DiscoverPage() {
     }
   };
 
+  const loadMore = async (pagesToFetch = 1) => {
+    if (!connected || !client || loading || loadingMore || !hasMore || !lastSearchPayload.current) return;
+    const searchId = coverSearchId.current;
+    setLoadingMore(true);
+    setError("");
+    let currentPage = page;
+    let nextHasMore = hasMore;
+    let totalAdded = 0;
+    const seen = new Set((result?.videos || []).map((v) => v.video_id));
+    try {
+      const count = Math.max(1, Math.min(5, Number(pagesToFetch) || 1));
+      for (let step = 0; step < count; step += 1) {
+        const targetPage = currentPage + 1;
+        const data = await client.json("/api/discovery/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...lastSearchPayload.current, page: targetPage }),
+        });
+        if (coverSearchId.current !== searchId) return;
+        const incoming = Array.isArray(data?.videos) ? data.videos : [];
+        const added = incoming.filter((v) => v?.video_id && !seen.has(v.video_id));
+        added.forEach((v) => seen.add(v.video_id));
+        currentPage = Number(data?.page || targetPage);
+        nextHasMore = Boolean(data?.has_more ?? (incoming.length >= 12));
+        if (added.length > 0) {
+          totalAdded += added.length;
+          setResult((prev) => {
+            const existing = prev?.videos || [];
+            const merged = [...existing, ...added];
+            return {
+              ...(prev || data),
+              videos: merged,
+              count: merged.length,
+              page: currentPage,
+              has_more: nextHasMore,
+            };
+          });
+          void resolveCovers(added, searchId);
+        }
+        setPage(currentPage);
+        setHasMore(nextHasMore);
+        if (!nextHasMore || incoming.length === 0) break;
+      }
+      if (totalAdded > 0) {
+        setNotice(`Đã tải thêm ${totalAdded} video (đến trang ${currentPage} · tổng ${seen.size} video).`);
+      } else {
+        setHasMore(false);
+        setNotice("Đã hiển thị toàn bộ kết quả tìm được cho từ khóa này.");
+      }
+    } catch (err) {
+      setError(err?.message || "Không tải thêm được kết quả.");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   const switchSource = (nextSource) => {
     setSource(nextSource);
     const defaultQ = QUICK_TOPICS[nextSource]?.[0] || query;
     setQuery(defaultQ);
     setResult(null);
+    setPage(1);
+    setHasMore(false);
+    lastSearchPayload.current = null;
     setError("");
     setNotice("");
   };
@@ -549,12 +625,20 @@ export function DiscoverPage() {
         <section className="panel" style={{ padding: "16px 18px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap", marginBottom: "12px" }}>
             <div style={{ display: "flex", gap: "14px", flexWrap: "wrap", fontSize: "12.5px" }}>
-              <span>Tìm thấy: <strong>{videos.length}</strong> video</span>
+              <span>
+                Tìm thấy: <strong>{videos.length}</strong> video
+                {page > 1 && <span className="muted"> (Trang 1–{page})</span>}
+              </span>
               <span>Series dài tập: <strong style={{ color: "#fca5a5" }}>{seriesCount}</strong></span>
               {result.median_views > 0 && <span>Trung vị: <strong>{formatViews(result.median_views)} view</strong></span>}
               {outlierCount > 0 && <span>Đột biến (≥2×): <strong style={{ color: "#fcd34d" }}>{outlierCount}</strong></span>}
             </div>
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              {hasMore && (
+                <button type="button" className="btn" onClick={() => loadMore(1)} disabled={loading || loadingMore}>
+                  {loadingMore ? "Đang tải thêm…" : `+ Tải thêm (Trang ${page + 1})`}
+                </button>
+              )}
               <button type="button" className="btn" onClick={toggleSelectAll} disabled={!videos.length}>
                 {selectedIds.size === videos.length && videos.length > 0 ? "Bỏ chọn hết" : "Chọn hết"}
               </button>
@@ -701,6 +785,50 @@ export function DiscoverPage() {
                 </article>
               );
             })}
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "center",
+              alignItems: "center",
+              gap: "10px",
+              flexWrap: "wrap",
+              marginTop: "16px",
+              paddingTop: "14px",
+              borderTop: "1px solid rgb(255 255 255 / 8%)",
+            }}
+          >
+            <span className="muted" style={{ fontSize: "12px" }}>
+              Đang hiển thị <strong>{videos.length}</strong> video (Trang {page > 1 ? `1–${page}` : "1"})
+            </span>
+            {hasMore ? (
+              <>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={loading || loadingMore}
+                  onClick={() => loadMore(1)}
+                >
+                  {loadingMore ? "Đang tải thêm video…" : `+ Tải thêm kết quả (Trang ${page + 1})`}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={loading || loadingMore}
+                  onClick={() => loadMore(3)}
+                  title="Tải liên tiếp 3 trang kết quả tiếp theo (~100–140 video)"
+                >
+                  {loadingMore ? "Đang quét…" : "+ Tải nhanh 3 trang"}
+                </button>
+              </>
+            ) : (
+              videos.length > 0 && (
+                <span className="muted" style={{ fontSize: "12px" }}>
+                  · Đã tải hết kết quả khả dụng cho từ khóa này.
+                </span>
+              )
+            )}
           </div>
         </section>
       )}

@@ -2478,13 +2478,16 @@ def discovery_youtube_search(payload: dict[str, Any], _: bool = Depends(require_
     search_lang = str(payload.get("search_lang") or "vi").strip().lower()
     prefer_series = bool(payload.get("prefer_series", True))
     cn_platforms = payload.get("cn_platforms")
+    req_page = max(1, min(20, int(payload.get("page") or 1)))
+    req_limit = max(12, min(100, int(payload.get("limit") or 48)))
     try:
         if source == "cn_series":
             return search_bilibili_series(
                 raw_query,
                 min_episodes=int(payload.get("min_episodes") or 3),
                 sort=str(payload.get("sort") or "newest"),
-                limit=int(payload.get("limit") or 24),
+                limit=req_limit,
+                page=req_page,
             )
         if source in {"cn", "bilibili", "douyin", "rednote"}:
             plats = cn_platforms if isinstance(cn_platforms, list) and cn_platforms else (
@@ -2495,31 +2498,51 @@ def discovery_youtube_search(payload: dict[str, Any], _: bool = Depends(require_
                 platforms=plats,
                 prefer_series=prefer_series,
                 sort=str(payload.get("sort") or "newest"),
-                limit=int(payload.get("limit") or 24),
+                limit=req_limit,
+                page=req_page,
             )
         if source == "all_platforms":
+            from concurrent.futures import ThreadPoolExecutor
+
             req_sort = str(payload.get("sort") or "newest").strip().lower()
-            cn_res = search_chinese_platforms(
-                raw_query,
-                platforms=["bilibili", "douyin", "rednote"],
-                prefer_series=prefer_series,
-                sort=req_sort,
-                limit=16,
-            )
+            cn_limit = max(24, min(60, int(req_limit * 0.65)))
+            yt_limit = max(16, min(40, int(req_limit * 0.45)))
             yt_q = translate_discovery_query(raw_query, search_lang)
             yt_vids: list[dict[str, Any]] = []
-            try:
-                yt_res = search_youtube_videos(
+            yt_has_more = False
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                cn_fut = pool.submit(
+                    search_chinese_platforms,
+                    raw_query,
+                    platforms=["bilibili", "douyin", "rednote"],
+                    prefer_series=prefer_series,
+                    sort=req_sort,
+                    limit=cn_limit,
+                    page=req_page,
+                )
+                yt_fut = pool.submit(
+                    search_youtube_videos,
                     yt_q,
                     sort=req_sort,
                     time_filter=str(payload.get("time_filter") or "all"),
                     license_filter=str(payload.get("license_filter") or "all"),
-                    limit=10,
+                    limit=yt_limit,
+                    page=req_page,
                 )
-                yt_vids = yt_res.get("videos") or []
-            except Exception:
-                yt_vids = []
-            merged = list(cn_res.get("videos") or []) + yt_vids
+                cn_res = cn_fut.result()
+                try:
+                    yt_res = yt_fut.result()
+                    yt_vids = yt_res.get("videos") or []
+                    yt_has_more = bool(yt_res.get("has_more"))
+                except Exception:
+                    yt_vids = []
+            seen_merged: set[str] = set()
+            merged: list[dict[str, Any]] = []
+            for item in list(cn_res.get("videos") or []) + yt_vids:
+                vid = str(item.get("video_id") or "")
+                if vid and vid not in seen_merged:
+                    seen_merged.add(vid)
+                    merged.append(item)
             if prefer_series:
                 if req_sort in {"newest", "date"}:
                     merged.sort(key=lambda x: (1 if x.get("is_series") else 0, str(x.get("upload_date") or ""), int(x.get("pubdate") or 0)), reverse=True)
@@ -2530,16 +2553,18 @@ def discovery_youtube_search(payload: dict[str, Any], _: bool = Depends(require_
             cn_res["source"] = "all_platforms"
             cn_res["videos"] = merged
             cn_res["count"] = len(merged)
+            cn_res["page"] = req_page
+            cn_res["has_more"] = bool(cn_res.get("has_more") or yt_has_more)
             return cn_res
         if source == "archive":
             arch_q = translate_discovery_query(raw_query, "en") if search_lang == "vi" else translate_discovery_query(raw_query, search_lang)
-            res = search_archive_public_domain(arch_q, limit=int(payload.get("limit") or 24))
+            res = search_archive_public_domain(arch_q, limit=req_limit, page=req_page)
             res["original_query"] = raw_query
             res["translated_query"] = arch_q if arch_q.lower() != raw_query.lower() else ""
             return res
         if source == "wikimedia":
             wiki_q = translate_discovery_query(raw_query, "en") if search_lang == "vi" else translate_discovery_query(raw_query, search_lang)
-            res = search_wikimedia_free_videos(wiki_q, limit=int(payload.get("limit") or 20))
+            res = search_wikimedia_free_videos(wiki_q, limit=req_limit, page=req_page)
             res["original_query"] = raw_query
             res["translated_query"] = wiki_q if wiki_q.lower() != raw_query.lower() else ""
             return res
@@ -2551,7 +2576,8 @@ def discovery_youtube_search(payload: dict[str, Any], _: bool = Depends(require_
             license_filter=str(payload.get("license_filter") or "all"),
             duration_filter=str(payload.get("duration_filter") or "all"),
             min_duration_sec=int(payload.get("min_duration_sec") or 0),
-            limit=int(payload.get("limit") or 24),
+            limit=req_limit,
+            page=req_page,
         )
         res["source"] = "youtube"
         res["original_query"] = raw_query

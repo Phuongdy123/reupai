@@ -155,6 +155,84 @@ class PerformanceOptimizationsTests(unittest.TestCase):
             self.assertTrue(res["ok"])
             self.assertEqual(captured["url"], "https://www.bilibili.com/video/BV1R8UsBUEgj/")
 
+    def test_discovery_pagination_forwards_page_and_lifts_24_cap(self):
+        import json as _json
+        import local_engine as le
+        from services import youtube_discovery as yd
+
+        seen_calls = []
+
+        def fake_bili(keyword, *, order="click", limit=42, page=1, platform_tag="bilibili", platform_label="Bilibili"):
+            seen_calls.append((platform_tag, page, limit))
+            return [
+                {
+                    "video_id": f"{platform_tag}_p{page}_{idx}",
+                    "title": f"{keyword} #{idx}",
+                    "url": f"https://www.bilibili.com/video/BV{idx}",
+                    "channel": platform_label,
+                    "view_count": 1000 + idx,
+                    "like_count": 50 + idx,
+                    "pubdate": 1700000000 + idx,
+                    "duration": 180,
+                    "thumbnail": "",
+                    "cover_path": "",
+                    "platform": platform_tag,
+                    "platform_label": platform_label,
+                    "is_series": False,
+                }
+                for idx in range(20)
+            ]
+
+        with patch.object(yd, "_search_bilibili_api", side_effect=fake_bili), \
+             patch.object(yd, "translate_discovery_query", return_value="霸道总裁"):
+            res = yd.search_chinese_platforms(
+                "tổng tài",
+                platforms=["bilibili", "douyin", "rednote"],
+                limit=48,
+                page=2,
+            )
+            self.assertEqual(res["page"], 2)
+            self.assertTrue(res["has_more"])
+            self.assertEqual(len(res["videos"]), 48)
+            self.assertTrue(all(call_page == 2 for _, call_page, _ in seen_calls))
+
+            # local_engine endpoint defaults to limit=48 and forwards page
+            api_res = le.discovery_youtube_search(
+                {"source": "cn", "query": "tổng tài", "page": 3},
+                True,
+            )
+            self.assertEqual(api_res["page"], 3)
+            self.assertEqual(api_res["count"], 48)
+
+        # YouTube pagination passes --playlist-start / --playlist-end
+        captured_cmd = []
+
+        class DummyProc:
+            returncode = 0
+            stderr = ""
+            stdout = _json.dumps(
+                {
+                    "entries": [
+                        {"id": f"ytvid{idx:05d}", "title": f"YT {idx}", "view_count": 100 + idx, "duration": 120}
+                        for idx in range(25)
+                    ]
+                }
+            )
+
+        def fake_run(cmd, **kwargs):
+            captured_cmd.extend(cmd)
+            return DummyProc()
+
+        with patch.object(yd.subprocess, "run", side_effect=fake_run):
+            yt_res = yd.search_youtube_videos("anime recap", limit=30, page=2)
+            self.assertEqual(yt_res["page"], 2)
+            self.assertTrue(yt_res["has_more"])
+            self.assertEqual(yt_res["count"], 25)
+            self.assertIn("--playlist-start", captured_cmd)
+            self.assertEqual(captured_cmd[captured_cmd.index("--playlist-start") + 1], "31")
+            self.assertEqual(captured_cmd[captured_cmd.index("--playlist-end") + 1], "60")
+            self.assertTrue(any(str(a).startswith("ytsearch60:") for a in captured_cmd))
+
 
 if __name__ == "__main__":
     unittest.main()

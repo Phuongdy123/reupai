@@ -448,7 +448,12 @@ export function StudioPage({ mode = "youtube" }) {
   const [hotSource, setHotSource] = useState("cn");
   const [hotSort, setHotSort] = useState("newest");
   const [hotSearching, setHotSearching] = useState(false);
+  const [hotLoadingMore, setHotLoadingMore] = useState(false);
+  const [hotPage, setHotPage] = useState(1);
+  const [hotHasMore, setHotHasMore] = useState(false);
   const [hotTranslatedQuery, setHotTranslatedQuery] = useState("");
+  const hotLastPayloadRef = useRef(null);
+  const hotSeenIdsRef = useRef(new Set());
   const [shortsTheme, setShortsTheme] = useState(DEFAULT_SHORTS_THEME);
   const listSectionRef = useRef(null);
   const pollRef = useRef(null);
@@ -811,22 +816,27 @@ export function StudioPage({ mode = "youtube" }) {
     const targetSort = opts.sort ?? hotSort;
     setSourceUrl(kw);
     setHotSearching(true);
+    setHotLoadingMore(false);
+    setHotPage(1);
+    setHotHasMore(false);
     setError(null);
     setNotice(null);
     setDouyinAuthNeeded(false);
+    const payload = {
+      source: targetSource,
+      query: kw,
+      cn_platforms: ["bilibili", "douyin", "rednote"],
+      prefer_series: isYoutube,
+      search_lang: "vi",
+      sort: targetSort,
+      limit: 48,
+    };
+    hotLastPayloadRef.current = payload;
     try {
       const data = await client.json("/api/discovery/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          source: targetSource,
-          query: kw,
-          cn_platforms: ["bilibili", "douyin", "rednote"],
-          prefer_series: isYoutube,
-          search_lang: "vi",
-          sort: targetSort,
-          limit: 24,
-        }),
+        body: JSON.stringify({ ...payload, page: 1 }),
       });
       const rawVids = Array.isArray(data?.videos) ? data.videos : [];
       const mapped = rawVids.map((v) => ({
@@ -846,9 +856,12 @@ export function StudioPage({ mode = "youtube" }) {
         upload_date: v.upload_date || "",
         series_name: v.is_series ? (v.channel || kw) : "",
       }));
+      hotSeenIdsRef.current = new Set(mapped.map((item) => item.video_id).filter(Boolean));
       setVideos(mapped);
       setFitFilter("all");
       setHotTranslatedQuery(data?.translated_query || "");
+      setHotPage(Number(data?.page || 1));
+      setHotHasMore(Boolean(data?.has_more ?? (mapped.length >= 12)));
       const sortLabel = { newest: "Mới nhất", likes: "Nhiều tim", hot: "Hot nhất", views: "Nhiều view", comments: "Nhiều tương tác" }[targetSort] || targetSort;
       setNotice(`Đã tìm thấy ${mapped.length} video hot (${sortLabel}) cho “${kw}”${data?.translated_query ? ` → “${data.translated_query}”` : ""}. Bấm xử lý ngay bên dưới!`);
       scrollToVideoList();
@@ -858,6 +871,62 @@ export function StudioPage({ mode = "youtube" }) {
       setHotSearching(false);
     }
   }, [client, hotSort, hotSource, isYoutube, scrollToVideoList, sourceUrl]);
+
+  const loadMoreHotSources = useCallback(async () => {
+    if (!client || hotSearching || hotLoadingMore || !hotHasMore || !hotLastPayloadRef.current) return;
+    setHotLoadingMore(true);
+    setError(null);
+    const payload = hotLastPayloadRef.current;
+    const nextPage = hotPage + 1;
+    try {
+      const data = await client.json("/api/discovery/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, page: nextPage }),
+      });
+      const rawVids = Array.isArray(data?.videos) ? data.videos : [];
+      const mapped = rawVids.map((v) => ({
+        ...v,
+        video_id: v.video_id,
+        platform_video_id: v.video_id,
+        title: v.title || v.video_id,
+        url: v.url || "",
+        channel: v.channel || v.platform_label || payload.source,
+        platform: v.platform || payload.source,
+        cover_path: v.cover_path || "",
+        thumbnail: v.thumbnail || "",
+        duration: Number(v.duration || 0),
+        views: Number(v.view_count || v.views || 0),
+        play_count: Number(v.view_count || v.play_count || 0),
+        like_count: Number(v.like_count || 0),
+        upload_date: v.upload_date || "",
+        series_name: v.is_series ? (v.channel || payload.query) : "",
+      }));
+      const seen = hotSeenIdsRef.current;
+      const extra = mapped.filter((item) => item.video_id && !seen.has(item.video_id));
+      extra.forEach((item) => seen.add(item.video_id));
+      const addedCount = extra.length;
+      if (addedCount > 0) {
+        setVideos((prev) => {
+          const prevIds = new Set((prev || []).map((item) => item.video_id));
+          const uniqueExtra = extra.filter((item) => !prevIds.has(item.video_id));
+          return uniqueExtra.length ? [...(prev || []), ...uniqueExtra] : prev;
+        });
+      }
+      setHotPage(Number(data?.page || nextPage));
+      const stillMore = Boolean(data?.has_more ?? (mapped.length >= 12)) && addedCount > 0;
+      setHotHasMore(stillMore);
+      setNotice(
+        addedCount > 0
+          ? `Đã tải thêm ${addedCount} video hot (Trang ${nextPage} · tổng ${seen.size} video).`
+          : "Đã hiển thị hết video hot tìm được cho từ khóa này.",
+      );
+    } catch (err) {
+      setError(cleanStudioError(err?.message || "Không tải thêm được nguồn video hot."));
+    } finally {
+      setHotLoadingMore(false);
+    }
+  }, [client, hotHasMore, hotLoadingMore, hotPage, hotSearching]);
 
   const handleScanUrl = async (event) => {
     event?.preventDefault();
@@ -1335,6 +1404,17 @@ export function StudioPage({ mode = "youtube" }) {
                 <span style={{ fontSize: "11px", color: "#fca5a5" }}>
                   Đã dịch TQ: <strong>{hotTranslatedQuery}</strong>
                 </span>
+              )}
+              {hotHasMore && (
+                <button
+                  type="button"
+                  className="btn secondary"
+                  style={{ fontSize: "11px", minHeight: "26px", padding: "3px 10px" }}
+                  disabled={hotSearching || hotLoadingMore}
+                  onClick={loadMoreHotSources}
+                >
+                  {hotLoadingMore ? "Đang tải thêm…" : `+ Tải thêm video (Trang ${hotPage + 1})`}
+                </button>
               )}
             </div>
           </div>

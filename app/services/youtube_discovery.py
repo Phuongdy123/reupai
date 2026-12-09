@@ -113,7 +113,7 @@ def _build_search_target(
         sp = _SP_FILTERS.get(("all", "all", duration_filter))
     if sp:
         return f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(q)}&sp={sp}"
-    return f"ytsearch{max(5, min(40, limit))}:{q}"
+    return f"ytsearch{max(5, min(300, int(limit)))}:{q}"
 
 
 def search_youtube_videos(
@@ -124,19 +124,34 @@ def search_youtube_videos(
     license_filter: str = "all",
     duration_filter: str = "all",
     min_duration_sec: int = 0,
-    limit: int = 24,
+    limit: int = 48,
+    page: int = 1,
 ) -> dict[str, Any]:
     """Search YouTube via yt-dlp flat-playlist (fast, free, no API key required)."""
     q = (query or "").strip()
     if not q:
-        return {"ok": True, "query": "", "median_views": 0, "videos": [], "hot_phrases": [], "suggestions": []}
+        return {
+            "ok": True,
+            "query": "",
+            "median_views": 0,
+            "videos": [],
+            "hot_phrases": [],
+            "suggestions": [],
+            "page": 1,
+            "has_more": False,
+        }
+
+    req_limit = max(8, min(60, int(limit)))
+    page_num = max(1, min(10, int(page)))
+    start_idx = (page_num - 1) * req_limit + 1
+    end_idx = min(300, page_num * req_limit)
 
     target = _build_search_target(
         q,
         license_filter=license_filter,
         time_filter=time_filter,
         duration_filter=duration_filter,
-        limit=limit,
+        limit=end_idx,
     )
     cmd = [
         sys.executable,
@@ -145,8 +160,10 @@ def search_youtube_videos(
         "--flat-playlist",
         "--dump-single-json",
         "--no-warnings",
+        "--playlist-start",
+        str(start_idx),
         "--playlist-end",
-        str(max(8, min(40, int(limit)))),
+        str(end_idx),
         target,
     ]
     if getattr(sys, "frozen", False):
@@ -157,8 +174,10 @@ def search_youtube_videos(
             "--flat-playlist",
             "--dump-single-json",
             "--no-warnings",
+            "--playlist-start",
+            str(start_idx),
             "--playlist-end",
-            str(max(8, min(40, int(limit)))),
+            str(end_idx),
             target,
         ]
 
@@ -166,7 +185,7 @@ def search_youtube_videos(
         cmd,
         capture_output=True,
         text=True,
-        timeout=25,
+        timeout=35 if end_idx > 40 else 25,
         check=False,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -177,12 +196,14 @@ def search_youtube_videos(
     raw = json.loads(proc.stdout)
     entries = raw.get("entries") or []
     videos: list[dict[str, Any]] = []
+    seen_yt_ids: set[str] = set()
     for entry in entries:
         if not isinstance(entry, dict):
             continue
         vid = str(entry.get("id") or "").strip()
-        if not vid or len(vid) < 6:
+        if not vid or len(vid) < 6 or vid in seen_yt_ids:
             continue
+        seen_yt_ids.add(vid)
         dur = int(entry.get("duration") or 0)
         if min_duration_sec > 0 and dur > 0 and dur < min_duration_sec:
             continue
@@ -228,12 +249,15 @@ def search_youtube_videos(
 
     median_views, scored = compute_outlier_scores(videos)
     hot_phrases = extract_hot_title_phrases([v["title"] for v in scored])
-    suggestions = fetch_youtube_suggestions(q)
+    suggestions = fetch_youtube_suggestions(q) if page_num == 1 else []
+    has_more = (len(entries) >= max(5, req_limit // 2)) and end_idx < 300
     return {
         "ok": True,
         "query": q,
         "median_views": int(median_views),
         "count": len(scored),
+        "page": page_num,
+        "has_more": has_more,
         "videos": scored,
         "hot_phrases": hot_phrases,
         "suggestions": suggestions,
@@ -400,11 +424,13 @@ def verify_youtube_copyright_safety(video_id: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Internet Archive (Public Domain / CC0 Movies & Documentaries - 100% Free)
 # ---------------------------------------------------------------------------
-def search_archive_public_domain(query: str, *, limit: int = 24) -> dict[str, Any]:
+def search_archive_public_domain(query: str, *, limit: int = 48, page: int = 1) -> dict[str, Any]:
     """Search Internet Archive for Public Domain / CC0 videos (zero API key, 100% legal)."""
     q = (query or "").strip()
     if not q:
-        return {"ok": True, "source": "archive", "query": "", "videos": [], "count": 0}
+        return {"ok": True, "source": "archive", "query": "", "videos": [], "count": 0, "page": 1, "has_more": False}
+    req_limit = max(5, min(100, int(limit)))
+    page_num = max(1, min(50, int(page)))
     safe_q = q.replace('"', "")
     lucene = f'({safe_q}) AND mediatype:(movies) AND (licenseurl:*publicdomain* OR licenseurl:*creativecommons* OR collection:(prelinger OR classic_tv OR feature_films OR nasa))'
     params = urllib.parse.urlencode(
@@ -412,8 +438,8 @@ def search_archive_public_domain(query: str, *, limit: int = 24) -> dict[str, An
             "q": lucene,
             "fl[]": ["identifier", "title", "creator", "downloads", "licenseurl", "date", "runtime"],
             "sort[]": "downloads desc",
-            "rows": str(max(5, min(40, int(limit)))),
-            "page": "1",
+            "rows": str(req_limit),
+            "page": str(page_num),
             "output": "json",
         },
         doseq=True,
@@ -422,7 +448,9 @@ def search_archive_public_domain(query: str, *, limit: int = 24) -> dict[str, An
     req = urllib.request.Request(url, headers={"User-Agent": "ReupAI-Desktop/0.2"})
     with urllib.request.urlopen(req, timeout=12.0) as resp:
         data = json.loads(resp.read().decode("utf-8", errors="replace"))
-    docs = (data.get("response") or {}).get("docs") or []
+    resp_obj = data.get("response") or {}
+    docs = resp_obj.get("docs") or []
+    total_found = int(resp_obj.get("numFound") or 0)
     videos: list[dict[str, Any]] = []
     for doc in docs:
         ident = str(doc.get("identifier") or "").strip()
@@ -451,12 +479,18 @@ def search_archive_public_domain(query: str, *, limit: int = 24) -> dict[str, An
             }
         )
     median_views, scored = compute_outlier_scores(videos)
+    has_more = (
+        (page_num * req_limit) < total_found if total_found > 0 else len(docs) >= req_limit
+    ) and len(docs) > 0 and page_num < 50
     return {
         "ok": True,
         "source": "archive",
         "query": q,
         "median_views": int(median_views),
         "count": len(scored),
+        "total_found": total_found,
+        "page": page_num,
+        "has_more": has_more,
         "videos": scored,
         "hot_phrases": extract_hot_title_phrases([v["title"] for v in scored]),
         "suggestions": [],
@@ -466,11 +500,13 @@ def search_archive_public_domain(query: str, *, limit: int = 24) -> dict[str, An
 # ---------------------------------------------------------------------------
 # Wikimedia Commons Free Videos (Science, Nature, History, NASA, B-Roll)
 # ---------------------------------------------------------------------------
-def search_wikimedia_free_videos(query: str, *, limit: int = 20) -> dict[str, Any]:
+def search_wikimedia_free_videos(query: str, *, limit: int = 40, page: int = 1) -> dict[str, Any]:
     """Search Wikimedia Commons for open-licensed video files (CC0 / CC BY / PD)."""
     q = (query or "").strip()
     if not q:
-        return {"ok": True, "source": "wikimedia", "query": "", "videos": [], "count": 0}
+        return {"ok": True, "source": "wikimedia", "query": "", "videos": [], "count": 0, "page": 1, "has_more": False}
+    req_limit = max(5, min(50, int(limit)))
+    page_num = max(1, min(30, int(page)))
     params = urllib.parse.urlencode(
         {
             "action": "query",
@@ -478,7 +514,8 @@ def search_wikimedia_free_videos(query: str, *, limit: int = 20) -> dict[str, An
             "generator": "search",
             "gsrnamespace": "6",
             "gsrsearch": f"{q} filetype:video",
-            "gsrlimit": str(max(5, min(30, int(limit)))),
+            "gsrlimit": str(req_limit),
+            "gsroffset": str((page_num - 1) * req_limit),
             "prop": "imageinfo",
             "iiprop": "url|size|mime|extmetadata",
             "iiurlwidth": "480",
@@ -527,6 +564,8 @@ def search_wikimedia_free_videos(query: str, *, limit: int = 20) -> dict[str, An
         "query": q,
         "median_views": 0,
         "count": len(videos),
+        "page": page_num,
+        "has_more": bool(data.get("continue")) and page_num < 30,
         "videos": videos,
         "hot_phrases": [],
         "suggestions": [],
@@ -575,7 +614,15 @@ def _resolve_bilibili_order(sort: str) -> str:
     return "click"
 
 
-def _search_bilibili_api(keyword: str, *, order: str = "click", limit: int = 20, platform_tag: str = "bilibili", platform_label: str = "Bilibili") -> list[dict[str, Any]]:
+def _search_bilibili_api(
+    keyword: str,
+    *,
+    order: str = "click",
+    limit: int = 42,
+    page: int = 1,
+    platform_tag: str = "bilibili",
+    platform_label: str = "Bilibili",
+) -> list[dict[str, Any]]:
     """Query Bilibili's public search API (fast, free, real view counts & BV links)."""
     from datetime import datetime, timezone
 
@@ -583,8 +630,8 @@ def _search_bilibili_api(keyword: str, *, order: str = "click", limit: int = 20,
         {
             "search_type": "video",
             "order": order if order in {"click", "totalrank", "pubdate", "dm", "stow"} else "click",
-            "page": "1",
-            "page_size": str(max(6, min(30, int(limit)))),
+            "page": str(max(1, min(50, int(page)))),
+            "page_size": str(max(6, min(50, int(limit)))),
             "keyword": keyword,
         }
     )
@@ -655,12 +702,18 @@ def search_chinese_platforms(
     platforms: list[str] | None = None,
     prefer_series: bool = True,
     sort: str = "views",
-    limit: int = 24,
+    limit: int = 48,
+    page: int = 1,
 ) -> dict[str, Any]:
     """Auto-translate Vietnamese query -> Chinese and search Bilibili, Douyin & RedNote prioritizing long series."""
+    from concurrent.futures import ThreadPoolExecutor
+
     raw_q = (query or "").strip()
     if not raw_q:
-        return {"ok": True, "source": "cn", "query": "", "videos": [], "count": 0}
+        return {"ok": True, "source": "cn", "query": "", "videos": [], "count": 0, "page": 1, "has_more": False}
+
+    req_limit = max(8, min(100, int(limit)))
+    page_num = max(1, min(20, int(page)))
 
     zh_base = translate_discovery_query(raw_q, "zh")
     series_q = f"{zh_base} 合集" if (prefer_series and "合集" not in zh_base and "全集" not in zh_base) else zh_base
@@ -678,25 +731,57 @@ def search_chinese_platforms(
                 seen_ids.add(vid)
                 collected.append(v)
 
+    single_plat = len(selected) == 1
+    primary_limit = min(50, max(24, req_limit)) if single_plat else min(42, max(24, int(req_limit * 0.65)))
+    secondary_limit = min(50, max(24, req_limit)) if single_plat else min(28, max(16, int(req_limit * 0.45)))
+
+    tasks: list[tuple[str, int, str, str]] = []
     if "bilibili" in selected:
-        try:
-            _add_unique(_search_bilibili_api(series_q, order=bili_order, limit=min(18, limit), platform_tag="bilibili", platform_label="Bilibili"))
-        except Exception:
-            pass
-
+        tasks.append((series_q, primary_limit, "bilibili", "Bilibili"))
     if "douyin" in selected:
-        try:
-            dy_q = f"{zh_base} 抖音 合集" if prefer_series else f"{zh_base} 抖音"
-            _add_unique(_search_bilibili_api(dy_q, order=bili_order, limit=10, platform_tag="douyin", platform_label="Douyin"))
-        except Exception:
-            pass
-
+        dy_q = f"{zh_base} 抖音 合集" if prefer_series else f"{zh_base} 抖音"
+        tasks.append((dy_q, secondary_limit, "douyin", "Douyin"))
     if "rednote" in selected:
+        rn_q = f"{zh_base} 小红书 合集" if prefer_series else f"{zh_base} 小红书"
+        tasks.append((rn_q, secondary_limit, "rednote", "RedNote"))
+
+    max_batch_len = 0
+    if len(tasks) == 1:
+        kw, lim, ptag, plabel = tasks[0]
         try:
-            rn_q = f"{zh_base} 小红书 合集" if prefer_series else f"{zh_base} 小红书"
-            _add_unique(_search_bilibili_api(rn_q, order=bili_order, limit=10, platform_tag="rednote", platform_label="RedNote"))
+            batch = _search_bilibili_api(
+                kw,
+                order=bili_order,
+                limit=lim,
+                page=page_num,
+                platform_tag=ptag,
+                platform_label=plabel,
+            )
+            max_batch_len = max(max_batch_len, len(batch))
+            _add_unique(batch)
         except Exception:
             pass
+    elif tasks:
+        with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+            futures = [
+                pool.submit(
+                    _search_bilibili_api,
+                    kw,
+                    order=bili_order,
+                    limit=lim,
+                    page=page_num,
+                    platform_tag=ptag,
+                    platform_label=plabel,
+                )
+                for kw, lim, ptag, plabel in tasks
+            ]
+            for fut in futures:
+                try:
+                    batch = fut.result(timeout=12)
+                    max_batch_len = max(max_batch_len, len(batch))
+                    _add_unique(batch)
+                except Exception:
+                    continue
 
     def _metric_value(item: dict[str, Any]) -> int:
         if sort_key in {"newest", "date", "pubdate"}:
@@ -720,8 +805,9 @@ def search_chinese_platforms(
     elif sort_key not in {"hot", "trending", "relevance", "totalrank"}:
         collected.sort(key=_metric_value, reverse=True)
 
-    trimmed = collected[: max(8, min(36, int(limit)))]
+    trimmed = collected[:req_limit]
     median_views, scored = compute_outlier_scores(trimmed)
+    has_more = (max_batch_len >= 6 or len(collected) >= max(8, req_limit // 2)) and page_num < 20
     return {
         "ok": True,
         "source": "cn",
@@ -730,6 +816,8 @@ def search_chinese_platforms(
         "query": series_q,
         "median_views": int(median_views),
         "count": len(scored),
+        "page": page_num,
+        "has_more": has_more,
         "videos": scored,
         "hot_phrases": extract_hot_title_phrases([v["title"] for v in scored]),
         "suggestions": [],
@@ -803,14 +891,18 @@ def search_bilibili_series(
     *,
     min_episodes: int = 3,
     sort: str = "newest",
-    limit: int = 24,
+    limit: int = 40,
+    page: int = 1,
 ) -> dict[str, Any]:
     """Find real multi-episode Bilibili Series/Collections (合集) matching a Vietnamese/Chinese topic."""
     from concurrent.futures import ThreadPoolExecutor
 
     raw_q = (query or "").strip()
     if not raw_q:
-        return {"ok": True, "source": "cn_series", "query": "", "videos": [], "count": 0}
+        return {"ok": True, "source": "cn_series", "query": "", "videos": [], "count": 0, "page": 1, "has_more": False}
+
+    req_limit = max(6, min(80, int(limit)))
+    page_num = max(1, min(15, int(page)))
 
     zh_base = translate_discovery_query(raw_q, "zh")
     search_kw = f"{zh_base} 合集" if ("合集" not in zh_base and "全集" not in zh_base) else zh_base
@@ -820,8 +912,8 @@ def search_bilibili_series(
         {
             "search_type": "video",
             "order": _resolve_bilibili_order(sort),
-            "page": "1",
-            "page_size": "24",
+            "page": str(page_num),
+            "page_size": "42",
             "keyword": search_kw,
         }
     )
@@ -847,14 +939,14 @@ def search_bilibili_series(
         if mid > 0 and mid not in seen_mids:
             seen_mids.add(mid)
             creators.append((mid, str(it.get("author") or f"UID {mid}")))
-            if len(creators) >= 10:
+            if len(creators) >= 16:
                 break
 
     # Step 2: Fetch each creator's real Seasons/Series lists in parallel
     all_series: list[dict[str, Any]] = []
     seen_sids: set[str] = set()
     if creators:
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        with ThreadPoolExecutor(max_workers=8) as pool:
             futures = [pool.submit(_fetch_bilibili_creator_series, m, name) for m, name in creators]
             for fut in futures:
                 try:
@@ -874,7 +966,7 @@ def search_bilibili_series(
         ),
         reverse=True,
     )
-    trimmed = all_series[: max(6, min(36, int(limit)))]
+    trimmed = all_series[:req_limit]
     return {
         "ok": True,
         "source": "cn_series",
@@ -883,6 +975,8 @@ def search_bilibili_series(
         "query": zh_base,
         "median_views": 0,
         "count": len(trimmed),
+        "page": page_num,
+        "has_more": len(raw_items) >= 12 and page_num < 15,
         "videos": trimmed,
         "hot_phrases": [],
         "suggestions": [],
