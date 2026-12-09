@@ -798,22 +798,24 @@ def find_source_video(job_dir: Path):
 
 
 def save_json(path: Path, data: dict):
-
-
-
     path.parent.mkdir(parents=True, exist_ok=True)
-
-
-
-
-
-
-
-    with open(path, "w", encoding="utf-8") as file:
-
-
-
-        json.dump(data, file, ensure_ascii=False, indent=2)
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as file:
+            json.dump(data, file, ensure_ascii=False, indent=2)
+            file.flush()
+            try:
+                os.fsync(file.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, path)
+    except OSError:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump(data, file, ensure_ascii=False, indent=2)
 
 
 

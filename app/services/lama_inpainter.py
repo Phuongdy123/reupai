@@ -146,18 +146,24 @@ def _create_lama_ort_session(path: Path, *, allow_gpu: bool = True):
 
     available = set(ort.get_available_providers())
     if allow_gpu and "CUDAExecutionProvider" in available:
-        try:
-            gpu_opts = ort.SessionOptions()
-            gpu_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            gpu_opts.intra_op_num_threads = max(1, min(4, os.cpu_count() or 2))
-            gpu_opts.inter_op_num_threads = 1
-            return ort.InferenceSession(
-                str(path),
-                sess_options=gpu_opts,
-                providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
-            )
-        except Exception:
-            pass
+        cuda_opts = {
+            "arena_extend_strategy": "kSameAsRequested",
+            "cudnn_conv_algo_search": "HEURISTIC",
+            "do_copy_in_default_stream": 1,
+        }
+        for cuda_entry in (("CUDAExecutionProvider", cuda_opts), "CUDAExecutionProvider"):
+            try:
+                gpu_opts = ort.SessionOptions()
+                gpu_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                gpu_opts.intra_op_num_threads = max(1, min(4, os.cpu_count() or 2))
+                gpu_opts.inter_op_num_threads = 1
+                return ort.InferenceSession(
+                    str(path),
+                    sess_options=gpu_opts,
+                    providers=[cuda_entry, "CPUExecutionProvider"],
+                )
+            except Exception:
+                continue
 
     cpu_opts = ort.SessionOptions()
     cpu_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL

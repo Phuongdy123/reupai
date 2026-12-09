@@ -321,6 +321,7 @@ def _call_replicate_direct(
     )
     poll_url = created.get("urls", {}).get("get") or f"https://api.replicate.com/v1/predictions/{created['id']}"
     deadline = time.monotonic() + _POLL_TIMEOUT_SECONDS
+    poll_attempt = 0
     while time.monotonic() < deadline:
         status = str(created.get("status") or "").lower()
         if status == "succeeded":
@@ -334,7 +335,8 @@ def _call_replicate_direct(
             raise RuntimeError(str(created.get("error") or "Replicate ProPainter xử lý thất bại."))
         if on_progress:
             on_progress(80, "ProPainter Cloud GPU đang tái tạo nền theo chuyển động…")
-        time.sleep(_POLL_INTERVAL_SECONDS)
+        time.sleep(min(3.5, 1.2 + poll_attempt * 0.4))
+        poll_attempt += 1
         created = _json_request(poll_url, headers=headers)
     raise RuntimeError("ProPainter Cloud quá thời gian chờ.")
 
@@ -364,6 +366,7 @@ def _call_runpod_direct(
     if not job_id:
         raise RuntimeError("RunPod ProPainter không trả về mã tác vụ.")
     deadline = time.monotonic() + _POLL_TIMEOUT_SECONDS
+    poll_attempt = 0
     while time.monotonic() < deadline:
         status = str(created.get("status") or "").upper()
         if status == "COMPLETED":
@@ -376,7 +379,8 @@ def _call_runpod_direct(
             raise RuntimeError(str(created.get("error") or "RunPod ProPainter xử lý thất bại."))
         if on_progress:
             on_progress(80, "ProPainter Cloud GPU đang xử lý dải chữ…")
-        time.sleep(_POLL_INTERVAL_SECONDS)
+        time.sleep(min(3.5, 1.2 + poll_attempt * 0.4))
+        poll_attempt += 1
         created = _json_request(f"{base}/status/{job_id}", headers=headers)
     raise RuntimeError("RunPod ProPainter quá thời gian chờ.")
 
@@ -413,6 +417,7 @@ def _call_reup_cloud_proxy(
         raise RuntimeError(str(res.get("error") or "Cloud ProPainter chưa tạo được tác vụ."))
 
     deadline = time.monotonic() + _POLL_TIMEOUT_SECONDS
+    poll_attempt = 0
     while time.monotonic() < deadline:
         status = str(res.get("status") or "").lower()
         if status == "succeeded" and res.get("output_url"):
@@ -421,7 +426,8 @@ def _call_reup_cloud_proxy(
             raise RuntimeError(str(res.get("error") or "ProPainter Cloud xử lý thất bại."))
         if on_progress:
             on_progress(82, "ProPainter Cloud API đang tái tạo nền siêu sạch…")
-        time.sleep(_POLL_INTERVAL_SECONDS)
+        time.sleep(min(3.5, 1.2 + poll_attempt * 0.4))
+        poll_attempt += 1
         res = _json_request(
             endpoint,
             payload={"action": "poll", "provider": provider, "job_id": job_id},

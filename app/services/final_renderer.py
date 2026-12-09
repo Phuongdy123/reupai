@@ -609,17 +609,49 @@ def ffmpeg_has_nvenc():
 
     return (
 
-
-
         "h264_nvenc"
-
-
 
         in text
 
-
-
     )
+
+
+@lru_cache(maxsize=1)
+def _ffmpeg_encoders_text() -> str:
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            **_detached_media_process_kwargs(),
+        )
+        return (result.stdout or "") + (result.stderr or "")
+    except OSError:
+        return ""
+
+
+@lru_cache(maxsize=1)
+def ffmpeg_has_qsv() -> bool:
+    return "h264_qsv" in _ffmpeg_encoders_text()
+
+
+@lru_cache(maxsize=1)
+def ffmpeg_has_amf() -> bool:
+    return "h264_amf" in _ffmpeg_encoders_text()
+
+
+def select_best_h264_encoder() -> str:
+    """Choose fastest available H.264 encoder: NVENC > Intel QSV > AMD AMF > CPU libx264."""
+    if ffmpeg_has_nvenc():
+        return "h264_nvenc"
+    if ffmpeg_has_qsv():
+        return "h264_qsv"
+    if ffmpeg_has_amf():
+        return "h264_amf"
+    return "libx264"
 
 
 
@@ -6671,58 +6703,31 @@ def _replace_video_encoder_with_cpu(command):
 
 
     try:
-
-
-
-        start = command.index(
-
-            "-c:v"
-
-        )
-
-
-
-        end = command.index(
-
-            "-c:a",
-
-            start + 2,
-
-        )
-
-
-
+        start = command.index("-c:v")
+        end = None
+        for marker in ("-c:a", "-an", "-movflags", "-t", "-video_track_timescale"):
+            try:
+                pos = command.index(marker, start + 2)
+                if end is None or pos < end:
+                    end = pos
+            except ValueError:
+                continue
+        if end is None:
+            return command
     except ValueError:
-
-
-
         return command
 
-
-
     cpu_args = [
-
         "-c:v",
-
         "libx264",
-
-
-
         "-preset",
         "superfast" if os.getenv("REUP_BOOST_GPU", "").strip() == "1" or not _is_stability_mode() else "veryfast",
-
-
-
         "-crf",
-
         "19",
-
-
-
+        "-threads",
+        "0",
         "-pix_fmt",
-
         "yuv420p",
-
     ]
 
 
@@ -6957,7 +6962,7 @@ def run_ffmpeg_with_fallback(
 
 
 
-    if "h264_nvenc" in command:
+    if any(enc in command for enc in ("h264_nvenc", "h264_qsv", "h264_amf")):
         software_decode_command = list(command)
         try:
             hwaccel_index = software_decode_command.index("-hwaccel")
@@ -6965,27 +6970,11 @@ def run_ffmpeg_with_fallback(
                 del software_decode_command[hwaccel_index:hwaccel_index + 2]
         except (ValueError, IndexError):
             pass
-        add_attempt("software_decode_nvenc", software_decode_command)
+        if "h264_nvenc" in command:
+            add_attempt("software_decode_nvenc", software_decode_command)
 
-        cpu_command = (
-
-            _replace_video_encoder_with_cpu(
-
-                software_decode_command
-
-            )
-
-        )
-
-
-
-        add_attempt(
-
-            "cpu_fallback",
-
-            cpu_command,
-
-        )
+        cpu_command = _replace_video_encoder_with_cpu(software_decode_command)
+        add_attempt("cpu_fallback", cpu_command)
 
 
 
@@ -7721,10 +7710,13 @@ def _render_segmented_long_video(
                 "-bf", NVENC_BFRAMES,
                 "-pix_fmt", "yuv420p",
             ])
+        elif select_best_h264_encoder() == "h264_qsv":
+            cmd.extend(["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "22", "-pix_fmt", "yuv420p"])
+        elif select_best_h264_encoder() == "h264_amf":
+            cmd.extend(["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "22", "-pix_fmt", "yuv420p"])
         else:
-            cmd.extend(["-c:v", "libx264", "-preset", "superfast", "-crf", "21", "-pix_fmt", "yuv420p"])
-            if _is_stability_mode():
-                cmd.extend(["-threads", "4"])
+            cpu_threads = str(max(4, min(12, int((os.cpu_count() or 6) * 0.75)))) if _is_stability_mode() else "0"
+            cmd.extend(["-c:v", "libx264", "-preset", "superfast", "-crf", "21", "-threads", cpu_threads, "-pix_fmt", "yuv420p"])
 
         if not has_audio:
             cmd.append("-an")

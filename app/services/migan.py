@@ -66,21 +66,31 @@ def _create_ort_session(path: Path):
         gpu_providers.append("DmlExecutionProvider")
 
     if gpu_providers:
-        try:
-            gpu_opts = ort.SessionOptions()
-            gpu_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            gpu_opts.intra_op_num_threads = max(1, min(4, os.cpu_count() or 2))
-            gpu_opts.inter_op_num_threads = 1
-            if "DmlExecutionProvider" in gpu_providers:
-                gpu_opts.enable_mem_pattern = False
-                gpu_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-            return ort.InferenceSession(
-                str(path),
-                sess_options=gpu_opts,
-                providers=[*gpu_providers, "CPUExecutionProvider"],
-            )
-        except Exception:
-            pass
+        cuda_opts = {
+            "arena_extend_strategy": "kSameAsRequested",
+            "cudnn_conv_algo_search": "HEURISTIC",
+            "do_copy_in_default_stream": 1,
+        }
+        tuned_providers = [
+            ("CUDAExecutionProvider", cuda_opts) if p == "CUDAExecutionProvider" else p
+            for p in gpu_providers
+        ]
+        for provider_list in ([*tuned_providers, "CPUExecutionProvider"], [*gpu_providers, "CPUExecutionProvider"]):
+            try:
+                gpu_opts = ort.SessionOptions()
+                gpu_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                gpu_opts.intra_op_num_threads = max(1, min(4, os.cpu_count() or 2))
+                gpu_opts.inter_op_num_threads = 1
+                if "DmlExecutionProvider" in gpu_providers:
+                    gpu_opts.enable_mem_pattern = False
+                    gpu_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+                return ort.InferenceSession(
+                    str(path),
+                    sess_options=gpu_opts,
+                    providers=provider_list,
+                )
+            except Exception:
+                continue
 
     cpu_opts = ort.SessionOptions()
     cpu_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL

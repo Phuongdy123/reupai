@@ -94,9 +94,9 @@ def inpaint_video_regions(
     except Exception:
         use_nvenc = False
     video_codec_args = (
-        ["-c:v", "h264_nvenc", "-preset", "p1", "-rc", "constqp", "-qp", "21", "-pix_fmt", "yuv420p"]
+        ["-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ll", "-rc", "constqp", "-qp", "21", "-bf", "0", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
         if use_nvenc
-        else ["-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p"]
+        else ["-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-threads", "0", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
     )
 
     cmd = [ffmpeg, "-nostdin", "-y"]
@@ -588,11 +588,14 @@ class _VideoInpaintFrames:
         small = cv2.resize(frame, self.analysis_size, interpolation=cv2.INTER_AREA)
         motion = 0.0
         local_peak = 0.0
+        inside_motion = 999.0
         if self.reference is not None:
             reference_small, ref_roi_gray, roi_prediction, reference_time, *_ = self.reference
             difference = np.max(cv2.absdiff(small, reference_small), axis=2)
             surrounding = difference[self.context]
             motion = float(surrounding.mean()) if surrounding.size else float(difference.mean())
+            inside = difference[self.small_mask]
+            inside_motion = float(inside.mean()) if inside.size else motion
             non_mask = difference[~self.small_mask]
             cut = float((non_mask > 30).mean()) > 0.35 if non_mask.size else False
             local_peak = float(np.percentile(surrounding, 95)) if surrounding.size else motion
@@ -628,7 +631,12 @@ class _VideoInpaintFrames:
                 self.reference = None
 
         cached_fresh_mask = None
-        if self.stroke_aware and self.reference is not None and not self.mask_is_full_rect:
+        static_frame_fast_reuse = (
+            self.reference is not None
+            and motion < 2.2
+            and inside_motion < 2.5
+        )
+        if self.stroke_aware and self.reference is not None and not self.mask_is_full_rect and not static_frame_fast_reuse:
             # A new or fading caption can change inside the same zone with zero background motion.
             # Strokes appearing outside the cached mask mean the cached coverage is stale.
             fresh_mask = refine_stroke_aware_mask(frame, self.rect_mask, self.zones, self.active)
@@ -638,7 +646,7 @@ class _VideoInpaintFrames:
                 cached_fresh_mask = fresh_mask
 
         roi_frame = frame[self.ry1:self.ry2, self.rx1:self.rx2]
-        cur_roi_gray = cv2.cvtColor(roi_frame, cv2.COLOR_RGB2GRAY)
+        cur_roi_gray = None if static_frame_fast_reuse else cv2.cvtColor(roi_frame, cv2.COLOR_RGB2GRAY)
 
         if self.reference is None:
             if self.stroke_aware:
@@ -694,7 +702,7 @@ class _VideoInpaintFrames:
             self.last_donor = timestamp
 
         _, ref_roi_gray, roi_prediction, _, *_ = self.reference
-        if motion > 3.4 and ref_roi_gray.shape[0] >= 16 and ref_roi_gray.shape[1] >= 16:
+        if not static_frame_fast_reuse and cur_roi_gray is not None and motion > 3.4 and ref_roi_gray.shape[0] >= 16 and ref_roi_gray.shape[1] >= 16:
             # Fast sub-millisecond translational alignment on visible ROI context instead of full-HD Farneback
             vis = self.roi_mask == 0
             if np.any(vis):
@@ -885,6 +893,9 @@ def _load_inpaint_checkpoint(ckpt_dir: Path, signature: str) -> tuple[list[dict]
         ckpt_path.unlink(missing_ok=True)
         return [], 0, 0.0
 
+    for stale_tmp in ckpt_dir.glob("seg_*.tmp.mp4"):
+        stale_tmp.unlink(missing_ok=True)
+
     valid: list[dict] = []
     expected_frame = 0
     resume_ts = 0.0
@@ -901,8 +912,15 @@ def _load_inpaint_checkpoint(ckpt_dir: Path, signature: str) -> tuple[list[dict]
             or end_frame <= start_frame
             or not seg_name
             or not seg_path.is_file()
-            or seg_path.stat().st_size < 256
+            or seg_path.stat().st_size < 1024
         ):
+            break
+        try:
+            with seg_path.open("rb") as fh:
+                head = fh.read(32)
+            if b"ftyp" not in head:
+                break
+        except OSError:
             break
         valid.append(seg)
         expected_frame = end_frame
@@ -929,7 +947,13 @@ def _save_inpaint_checkpoint(
         "segments": segments,
         "updated_at": time.time(),
     }
-    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    with tmp_path.open("w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, indent=2)
+        fh.flush()
+        try:
+            os.fsync(fh.fileno())
+        except OSError:
+            pass
     os.replace(tmp_path, ckpt_path)
 
 

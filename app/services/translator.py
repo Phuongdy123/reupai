@@ -495,12 +495,70 @@ DISABLED_MODELS = set()
 _MODEL_COOLDOWN_LOCK = threading.Lock()
 _MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
 MODEL_EXHAUSTED_TTL_SECONDS = 900
+_SHARED_COOLDOWN_CACHE_MTIME = 0.0
+
+
+def _shared_cooldown_path() -> Path:
+    return get_config_dir() / "model_cooldown.json"
+
+
+def _sync_shared_cooldowns_locked() -> None:
+    """Load unexpired model cooldowns persisted by sibling pipeline/engine processes."""
+    global _SHARED_COOLDOWN_CACHE_MTIME
+    path = _shared_cooldown_path()
+    try:
+        if not path.is_file():
+            return
+        mtime = path.stat().st_mtime
+        if mtime == _SHARED_COOLDOWN_CACHE_MTIME:
+            return
+        data = json.loads(path.read_text(encoding="utf-8"))
+        _SHARED_COOLDOWN_CACHE_MTIME = mtime
+        if not isinstance(data, dict):
+            return
+        now_wall = time.time()
+        now_mono = time.monotonic()
+        for m, exp_wall in data.items():
+            try:
+                rem = float(exp_wall) - now_wall
+            except (TypeError, ValueError):
+                continue
+            if rem > 1.0:
+                target_mono = now_mono + min(rem, float(MODEL_EXHAUSTED_TTL_SECONDS))
+                if target_mono > _MODEL_COOLDOWN_UNTIL.get(str(m), 0.0):
+                    _MODEL_COOLDOWN_UNTIL[str(m)] = target_mono
+    except Exception:
+        pass
+
+
+def _persist_shared_cooldowns_locked() -> None:
+    """Atomically persist active cooldowns so sibling processes skip 503/429 models immediately."""
+    global _SHARED_COOLDOWN_CACHE_MTIME
+    path = _shared_cooldown_path()
+    try:
+        now_wall = time.time()
+        now_mono = time.monotonic()
+        active: dict[str, float] = {}
+        for m, until_mono in list(_MODEL_COOLDOWN_UNTIL.items()):
+            rem = until_mono - now_mono
+            if rem > 1.0:
+                active[m] = round(now_wall + rem, 2)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        with tmp.open("w", encoding="utf-8") as fh:
+            json.dump(active, fh, ensure_ascii=False)
+            fh.flush()
+        os.replace(tmp, path)
+        _SHARED_COOLDOWN_CACHE_MTIME = path.stat().st_mtime
+    except Exception:
+        pass
 
 
 def _is_model_exhausted(model_name: str) -> bool:
     if model_name in DISABLED_MODELS:
         return True
     with _MODEL_COOLDOWN_LOCK:
+        _sync_shared_cooldowns_locked()
         until = _MODEL_COOLDOWN_UNTIL.get(model_name, 0.0)
         if until and time.monotonic() < until:
             return True
@@ -514,6 +572,7 @@ def _mark_model_exhausted(model_name: str, ttl: int = MODEL_EXHAUSTED_TTL_SECOND
         DISABLED_MODELS.add(model_name)
     with _MODEL_COOLDOWN_LOCK:
         _MODEL_COOLDOWN_UNTIL[model_name] = time.monotonic() + ttl
+        _persist_shared_cooldowns_locked()
 
 
 # 40 subtitle / request de giam 50% so vong mang Gemini tren video dai ma van luu checkpoint day du.
@@ -1634,26 +1693,7 @@ def translate_batch(
                 )
                 break
 
-    # If models were only temporarily rate-limited (429 RPM), wait for minute bucket reset and retry
-    recoverable_models = [m for m in selected_models if m not in DISABLED_MODELS]
-    if recoverable_models and _cooldown_round < 2 and (last_error is None or _is_quota_error(last_error) or _is_transient_error(last_error)):
-        wait_sec = 30 * (_cooldown_round + 1)
-        print(f"[COOLDOWN] Tat ca model Gemini tam cham gioi han phut -> cho {wait_sec}s roi tu dong dich tiep (vong {_cooldown_round + 1}/2)...")
-        time.sleep(wait_sec)
-        with _MODEL_COOLDOWN_LOCK:
-            for m in recoverable_models:
-                _MODEL_COOLDOWN_UNTIL.pop(m, None)
-        return translate_batch(
-            batch,
-            previous_context=previous_context,
-            source_language=effective_source,
-            translation_model=translation_model,
-            target_language=effective_target,
-            translation_tone=translation_tone,
-            next_context=next_context,
-            _cooldown_round=_cooldown_round + 1,
-        )
-
+    # If free Groq fallback key is configured, switch immediately instead of sleeping 30s on Gemini 503/429
     if _get_groq_api_key():
         try:
             raw_groq = _groq_generate_content(prompt)
@@ -1666,6 +1706,27 @@ def translate_batch(
             return groq_items
         except Exception as groq_err:
             print(f"[GROQ] Khong dung duoc Groq du phong: {groq_err}")
+
+    # If models were only temporarily rate-limited (429 RPM), wait for minute bucket reset and retry
+    recoverable_models = [m for m in selected_models if m not in DISABLED_MODELS]
+    if recoverable_models and _cooldown_round < 2 and (last_error is None or _is_quota_error(last_error) or _is_transient_error(last_error)):
+        wait_sec = 30 * (_cooldown_round + 1)
+        print(f"[COOLDOWN] Tat ca model Gemini tam cham gioi han phut -> cho {wait_sec}s roi tu dong dich tiep (vong {_cooldown_round + 1}/2)...")
+        time.sleep(wait_sec)
+        with _MODEL_COOLDOWN_LOCK:
+            for m in recoverable_models:
+                _MODEL_COOLDOWN_UNTIL.pop(m, None)
+            _persist_shared_cooldowns_locked()
+        return translate_batch(
+            batch,
+            previous_context=previous_context,
+            source_language=effective_source,
+            translation_model=translation_model,
+            target_language=effective_target,
+            translation_tone=translation_tone,
+            next_context=next_context,
+            _cooldown_round=_cooldown_round + 1,
+        )
 
     if _local_fallback_active():
         print(
@@ -2103,147 +2164,131 @@ def translate_all(
     except Exception:
         pass
 
-    effective_batch_size = min(BATCH_SIZE, 25) if _is_stability_mode() else BATCH_SIZE
+    effective_batch_size = min(BATCH_SIZE, 40) if _is_stability_mode() else BATCH_SIZE
     total_batches = (
         len(remaining)
         + effective_batch_size
         - 1
     ) // effective_batch_size
 
-    for start_index in range(
-        0,
-        len(remaining),
-        effective_batch_size
-    ):
-        batch = remaining[
-            start_index:
-            start_index
-            + effective_batch_size
-        ]
+    # Controlled 2-worker parallel pair dispatch on long videos (>= 120 remaining lines) once global story/glossary is locked
+    use_parallel_pairs = (
+        len(remaining) >= 120
+        and total_batches >= 3
+        and not _is_offline_mode()
+        and (bool(STORY_BRIEF) or bool(GLOSSARY_TEXT))
+        and os.getenv("REUP_TRANSLATION_PARALLEL", "1").strip().lower() not in {"0", "false", "no", "off"}
+    )
+    start_indices = list(range(0, len(remaining), effective_batch_size))
+    idx_pos = 0
+    while idx_pos < len(start_indices):
+        if use_parallel_pairs and idx_pos + 1 < len(start_indices):
+            pair_starts = [start_indices[idx_pos], start_indices[idx_pos + 1]]
+            idx_pos += 2
+        else:
+            pair_starts = [start_indices[idx_pos]]
+            idx_pos += 1
 
-        batch_number = (
-            start_index
-            // effective_batch_size
-        ) + 1
-
-        print(
-            "\n=============================="
-        )
-
-        print(
-            f"BATCH "
-            f"{batch_number}/"
-            f"{total_batches}"
-        )
-
-        print(
-            f"ID "
-            f"{batch[0]['id']} "
-            f"-> "
-            f"{batch[-1]['id']}"
-        )
-
-        print(
-            "=============================="
-        )
-
-        previous = (
-            translated[-10:]
-        )
-
-        context = "\n".join(
+        previous = translated[-10:]
+        base_context = "\n".join(
             f"{item['id']}"
             + (f" [{item['speaker']}]" if item.get("speaker") in {"male", "female"} else "")
             + f": {item['translated_text']}"
             for item in previous
         )
 
-        upcoming = remaining[start_index + effective_batch_size : start_index + effective_batch_size + 4]
-        next_ctx = "\n".join(f"{u['id']}: {u['text']}" for u in upcoming)
+        batch_jobs = []
+        for slot, start_index in enumerate(pair_starts):
+            batch = remaining[start_index : start_index + effective_batch_size]
+            batch_number = (start_index // effective_batch_size) + 1
+            print("\n==============================")
+            print(f"BATCH {batch_number}/{total_batches}")
+            print(f"ID {batch[0]['id']} -> {batch[-1]['id']}")
+            print("==============================")
+            prev_ctx = base_context
+            if slot == 1:
+                prev_raw = remaining[max(0, start_index - 6) : start_index]
+                prev_ctx = "\n".join(f"{u['id']}: {u['text']}" for u in prev_raw) or base_context
+            upcoming = remaining[start_index + effective_batch_size : start_index + effective_batch_size + 4]
+            next_ctx = "\n".join(f"{u['id']}: {u['text']}" for u in upcoming)
+            batch_jobs.append((batch, batch_number, prev_ctx, next_ctx))
 
         try:
-            translations = (
-                translate_batch(
-                    batch,
-                    context,
-                    translation_model=translation_model,
-                    target_language=target_language,
-                    translation_tone=translation_tone,
-                    next_context=next_ctx,
-                )
-            )
+            if len(batch_jobs) == 2:
+                from concurrent.futures import ThreadPoolExecutor
 
+                def _run_slot(slot_idx: int, job_tuple):
+                    if slot_idx == 1:
+                        time.sleep(0.35)
+                    b, _, pctx, nctx = job_tuple
+                    return translate_batch(
+                        b,
+                        pctx,
+                        translation_model=translation_model,
+                        target_language=target_language,
+                        translation_tone=translation_tone,
+                        next_context=nctx,
+                    )
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    futs = [pool.submit(_run_slot, s, j) for s, j in enumerate(batch_jobs)]
+                    pair_results = [f.result() for f in futs]
+            else:
+                b, _, pctx, nctx = batch_jobs[0]
+                pair_results = [
+                    translate_batch(
+                        b,
+                        pctx,
+                        translation_model=translation_model,
+                        target_language=target_language,
+                        translation_tone=translation_tone,
+                        next_context=nctx,
+                    )
+                ]
         except Exception:
             # Giu lai tat ca batch da dich truoc do.
-            save_checkpoint(
-                translated,
-                source_hash
-            )
+            save_checkpoint(translated, source_hash)
             raise
 
-        translation_map = {
-            int(
-                item["id"]
-            ):
-                str(
-                    item["text"]
-                ).strip()
-
-            for item
-            in translations
-        }
-        speaker_map = {
-            int(item["id"]): str(item.get("speaker") or "").strip().lower()
-            for item in translations
-            if str(item.get("speaker") or "").strip().lower() in {"male", "female"}
-        }
-        suspect_map = {
-            int(item["id"]): bool(item.get("suspect_asr"))
-            for item in translations
-            if item.get("suspect_asr")
-        }
-
-        for original in batch:
-            subtitle_id = int(
-                original["id"]
-            )
-
-            vietnamese = _polish_translated_line(
-                translation_map[subtitle_id],
-                original_text=str(original.get("text") or ""),
-                target_language=target_language or TARGET_LANGUAGE,
-            )
-
-            entry = {
-                "id":
-                    subtitle_id,
-
-                "start":
-                    original["start"],
-
-                "end":
-                    original["end"],
-
-                "original_text":
-                    original["text"],
-
-                "translated_text":
-                    vietnamese,
+        for (batch, batch_number, _, _), translations in zip(batch_jobs, pair_results):
+            translation_map = {
+                int(item["id"]): str(item["text"]).strip()
+                for item in translations
             }
-            if subtitle_id in speaker_map:
-                entry["speaker"] = speaker_map[subtitle_id]
-            if subtitle_id in suspect_map:
-                entry["suspect_asr"] = True
-            translated.append(entry)
+            speaker_map = {
+                int(item["id"]): str(item.get("speaker") or "").strip().lower()
+                for item in translations
+                if str(item.get("speaker") or "").strip().lower() in {"male", "female"}
+            }
+            suspect_map = {
+                int(item["id"]): bool(item.get("suspect_asr"))
+                for item in translations
+                if item.get("suspect_asr")
+            }
 
-        translated.sort(
-            key=lambda item:
-                int(
-                    item["id"]
+            for original in batch:
+                subtitle_id = int(original["id"])
+                vietnamese = _polish_translated_line(
+                    translation_map[subtitle_id],
+                    original_text=str(original.get("text") or ""),
+                    target_language=target_language or TARGET_LANGUAGE,
                 )
-        )
+                entry = {
+                    "id": subtitle_id,
+                    "start": original["start"],
+                    "end": original["end"],
+                    "original_text": original["text"],
+                    "translated_text": vietnamese,
+                }
+                if subtitle_id in speaker_map:
+                    entry["speaker"] = speaker_map[subtitle_id]
+                if subtitle_id in suspect_map:
+                    entry["suspect_asr"] = True
+                translated.append(entry)
 
-        # Save sau moi batch de co the resume.
+        translated.sort(key=lambda item: int(item["id"]))
+
+        # Save sau moi batch/cap batch de co the resume.
         save_checkpoint(
             translated,
             source_hash,
@@ -2255,18 +2300,11 @@ def translate_all(
             except Exception:
                 pass
 
-        print(
-            f"Tien do: "
-            f"{len(translated)}/"
-            f"{total}"
-        )
+        print(f"Tien do: {len(translated)}/{total}")
 
-        # Khong spam qua nhanh gay 429 RPM tren video dai 2h+.
-        if batch_number % 20 == 0:
+        if batch_jobs[-1][1] % 20 == 0:
             gc.collect()
-        time.sleep(
-            0.08
-        )
+        time.sleep(0.08)
 
     # Second-pass guard: retry any empty line or line still containing CJK characters
     effective_target = str(target_language or TARGET_LANGUAGE or "vi").strip().lower()

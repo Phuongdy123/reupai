@@ -25,11 +25,11 @@ def is_stability_mode() -> bool:
 def ytdlp_performance_args() -> list[str]:
     """Return fast yt-dlp fragment options with an optional chunk override."""
     fragments = (
-        1
+        _bounded_int("REUP_YTDLP_CONCURRENT_FRAGMENTS", 4, minimum=1, maximum=4)
         if is_stability_mode()
         else _bounded_int(
             "REUP_YTDLP_CONCURRENT_FRAGMENTS",
-            4,
+            6,
             minimum=1,
             maximum=8,
         )
@@ -37,6 +37,10 @@ def ytdlp_performance_args() -> list[str]:
     args = [
         "--concurrent-fragments",
         str(fragments),
+        "--retries",
+        "6",
+        "--fragment-retries",
+        "6",
         "--file-access-retries",
         "10",
         "--retry-sleep",
@@ -45,9 +49,8 @@ def ytdlp_performance_args() -> list[str]:
         "fragment:exp=1:30",
     ]
 
-    # Preserve the project's existing 2M setting, while letting users turn
-    # it off when the source does not benefit from chunked HTTP requests.
-    chunk_size = os.getenv("REUP_HTTP_CHUNK_SIZE", "2M").strip()
+    # 10M HTTP chunk size avoids YouTube/Bilibili CDN throttling while keeping resume granular.
+    chunk_size = os.getenv("REUP_HTTP_CHUNK_SIZE", "10M").strip()
     if chunk_size.lower() not in {"", "off", "false", "none", "0"}:
         args.extend(["--http-chunk-size", chunk_size])
 
