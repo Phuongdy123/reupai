@@ -2,7 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { createAdminSupabaseClient, createServerSupabaseClient } from "./supabase/server";
 import { verifyPayosWebhook as verifyWebhookWithKey } from "./payos-signature.mjs";
 
-export const PRO_PRICE_VND = Math.max(1000, Math.floor(Number(process.env.PRO_PRICE_VND) || 149000));
+export const PRO_PRICE_VND = Math.max(1000, Math.floor(Number(process.env.PRO_PRICE_VND) || 129000));
 export const FREE_COMPLETED_LIMIT = 3;
 export const PRO_DAYS = 30;
 
