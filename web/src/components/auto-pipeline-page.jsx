@@ -58,6 +58,9 @@ export function AutoPipelinePage() {
   const [scheduleTime, setScheduleTime] = useState("");
   // Default: chọn 1 nền tảng (YouTube) thay vì đăng hết 3 nền tảng; có thể chọn/bỏ từng nền tảng hoặc "Chỉ xuất máy"
   const [platforms, setPlatforms] = useState(["youtube"]);
+  const [autoThumbEnabled, setAutoThumbEnabled] = useState(true);
+  const [autoThumbPreset, setAutoThumbPreset] = useState("review");
+  const [savedThumbLayouts, setSavedThumbLayouts] = useState([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [activeRun, setActiveRun] = useState(null);
@@ -146,6 +149,13 @@ export function AutoPipelinePage() {
 
   useEffect(() => {
     loadData();
+    try {
+      const raw = localStorage.getItem("reupai:thumb-layouts-v1");
+      if (raw) {
+        const list = JSON.parse(raw);
+        if (Array.isArray(list)) setSavedThumbLayouts(list);
+      }
+    } catch {}
   }, [loadData]);
 
   const togglePlatform = (p) => {
@@ -259,6 +269,13 @@ export function AutoPipelinePage() {
         voice,
         platforms: [...platforms],
         schedule_time: scheduleTime || null,
+        thumbnail_template: (() => {
+          if (!autoThumbEnabled) return { enabled: false };
+          const custom = savedThumbLayouts.find((x) => x.id === autoThumbPreset);
+          return custom
+            ? { ...custom, enabled: true, auto_ctr: true }
+            : { enabled: true, preset: autoThumbPreset, auto_ctr: true };
+        })(),
       },
       previewThumb:
         (targetKind === "video" && chosenVideo ? thumbCache[`vid:${chosenVideo.video_id}`] : "") ||
@@ -727,6 +744,32 @@ export function AutoPipelinePage() {
                     />
                   )}
                 </div>
+              </div>
+
+              {/* Quick Thumbnail Layout Box (Auto CTR Hot) */}
+              <div style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "8px 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 10%)", background: "rgba(255,255,255,0.025)", fontSize: "12px" }}>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: "7px", cursor: "pointer", fontWeight: 600 }}>
+                  <input type="checkbox" checked={autoThumbEnabled} onChange={(e) => setAutoThumbEnabled(e.target.checked)} style={{ accentColor: "#ef4444" }} />
+                  <span>🖼 Tự tạo Thumbnail 1280×720 (chỉ thay chữ CTR hot tự động)</span>
+                </label>
+                {autoThumbEnabled && (
+                  <select
+                    aria-label="Chọn bố cục Thumbnail nhanh"
+                    value={autoThumbPreset}
+                    onChange={(e) => setAutoThumbPreset(e.target.value)}
+                    style={{ minHeight: "32px", padding: "0 8px", borderRadius: "7px 2px 7px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "11.5px" }}
+                  >
+                    <option value="review">Bố cục: Review phim (Đỏ · Vàng nổi)</option>
+                    <option value="shock">Bố cục: Sốc / Drama (Cam · Vàng)</option>
+                    <option value="top">Bố cục: Top danh sách (Xanh · Trắng)</option>
+                    <option value="mystery">Bố cục: Bí ẩn (Tím · Vàng)</option>
+                    <option value="breaking">Bố cục: Tin nóng (Đỏ đậm)</option>
+                    <option value="minimal">Bố cục: Tối giản</option>
+                    {savedThumbLayouts.map((lay) => (
+                      <option key={lay.id} value={lay.id}>★ Mẫu của bạn: {lay.name}</option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               {/* Action Buttons: Run Now + Add to Queue */}

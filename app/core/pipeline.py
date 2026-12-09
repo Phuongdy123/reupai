@@ -4880,6 +4880,48 @@ def pipeline(
 
 
 
+        thumb_tpl = config.get("thumbnail_template")
+        if isinstance(thumb_tpl, dict) and thumb_tpl.get("enabled") and file_ok(output_path):
+            try:
+                from services.thumbnail_generator import generate_hook_thumbnail, save_output_thumbnail_from_data_url
+
+                video_title_for_thumb = str(config.get("title") or job_id or "Video ReupAI").strip()
+                ctr_hook = str(thumb_tpl.get("line1") or "").strip()
+                ctr_sub = str(thumb_tpl.get("line2") or "").strip()
+                if thumb_tpl.get("auto_ctr", True) or not ctr_hook:
+                    try:
+                        from services.ai_recap_studio import generate_recap_script
+
+                        seo_res = generate_recap_script(
+                            title=video_title_for_thumb,
+                            source_text=video_title_for_thumb,
+                            style="dramatic",
+                            target_minutes=2,
+                            language="vi",
+                        )
+                        titles_list = [str(t).strip() for t in (seo_res.get("titles") or []) if str(t).strip()]
+                        if titles_list:
+                            ctr_hook = titles_list[0][:44]
+                        elif seo_res.get("hook_3s"):
+                            ctr_hook = str(seo_res.get("hook_3s"))[:44]
+                        if seo_res.get("hook_3s") and not ctr_sub:
+                            ctr_sub = str(seo_res.get("hook_3s"))[:48]
+                    except Exception:
+                        if not ctr_hook:
+                            ctr_hook = video_title_for_thumb[:40]
+                thumb_data = generate_hook_thumbnail(
+                    output_path,
+                    ctr_hook or video_title_for_thumb[:40],
+                    timestamp_seconds=8.0,
+                    template=thumb_tpl,
+                    sub_text=ctr_sub,
+                )
+                saved_thumb = save_output_thumbnail_from_data_url(output_path, thumb_data)
+                completed_job["thumbnail"] = rel(saved_thumb)
+                print(f"[AUTO THUMBNAIL] Da luu thumbnail CTR: {saved_thumb.name}")
+            except Exception as thumb_exc:
+                print(f"[AUTO THUMBNAIL] Bo qua loi tao thumbnail: {thumb_exc}")
+
         save_job_info(job_dir, completed_job)
 
         _record_stage_checkpoint(job_dir, "completed", {"final_video": rel(output_path)})

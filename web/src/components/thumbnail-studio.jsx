@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useEngine } from "./engine-provider";
+
+const THUMB_LAYOUTS_KEY = "reupai:thumb-layouts-v1";
 
 const PRESETS = {
   review: {
@@ -83,8 +86,17 @@ function generateHookSuggestions(topic) {
 }
 
 export function ThumbnailStudio() {
+  const { status, client } = useEngine();
+  const connected = status === "connected";
   const canvasRef = useRef(null);
   const previewCanvasRef = useRef(null);
+  const [savedLayouts, setSavedLayouts] = useState([]);
+  const [layoutName, setLayoutName] = useState("");
+  const [outputVideos, setOutputVideos] = useState([]);
+  const [selectedOutputKey, setSelectedOutputKey] = useState("");
+  const [attachBusy, setAttachBusy] = useState(false);
+  const [ctrBusy, setCtrBusy] = useState(false);
+  const [studioStatus, setStudioStatus] = useState("");
   const [presetKey, setPresetKey] = useState("review");
   const [badge, setBadge] = useState(PRESETS.review.badge);
   const [badgeBg, setBadgeBg] = useState(PRESETS.review.badgeBg);
@@ -113,7 +125,137 @@ export function ThumbnailStudio() {
         window.sessionStorage.removeItem("reupai:thumb-prefill");
       }
     } catch {}
+    try {
+      const rawLayouts = localStorage.getItem(THUMB_LAYOUTS_KEY);
+      if (rawLayouts) {
+        const list = JSON.parse(rawLayouts);
+        if (Array.isArray(list)) setSavedLayouts(list);
+      }
+    } catch {}
   }, []);
+
+  useEffect(() => {
+    if (!connected || !client) return;
+    client.json("/api/library/outputs").then((res) => {
+      const outs = Array.isArray(res?.outputs) ? res.outputs : [];
+      setOutputVideos(outs);
+      if (outs.length > 0 && !selectedOutputKey) {
+        const first = outs[0];
+        setSelectedOutputKey(`${first.channel || "default"}::${first.video_id}::${first.mode || "voiceover"}`);
+      }
+    }).catch(() => {});
+    client.json("/api/library/ui-state/thumb_layouts_v1").then((res) => {
+      const remote = res?.value?.layouts;
+      if (Array.isArray(remote) && remote.length > 0) {
+        setSavedLayouts((prev) => {
+          const byId = new Map(prev.map((x) => [x.id, x]));
+          remote.forEach((x) => { if (x?.id) byId.set(x.id, x); });
+          const merged = Array.from(byId.values());
+          try { localStorage.setItem(THUMB_LAYOUTS_KEY, JSON.stringify(merged)); } catch {}
+          return merged;
+        });
+      }
+    }).catch(() => {});
+  }, [connected, client, selectedOutputKey]);
+
+  const saveCurrentLayout = () => {
+    const cleanName = layoutName.trim() || `Bố cục ${PRESETS[presetKey]?.label || presetKey} #${savedLayouts.length + 1}`;
+    const entry = {
+      id: `thumb_${Date.now()}`,
+      name: cleanName,
+      preset: presetKey,
+      badge,
+      badgeBg,
+      line1Color,
+      line2Color,
+      bgFrom,
+      bgTo,
+      fontSize,
+      textY,
+      vignette,
+    };
+    const next = [entry, ...savedLayouts.filter((x) => x.name !== cleanName)].slice(0, 20);
+    setSavedLayouts(next);
+    setLayoutName("");
+    try { localStorage.setItem(THUMB_LAYOUTS_KEY, JSON.stringify(next)); } catch {}
+    if (connected && client) {
+      void client.json("/api/library/ui-state/thumb_layouts_v1", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: { layouts: next } }),
+      }).catch(() => {});
+    }
+    setStudioStatus(`Đã lưu bố cục “${cleanName}” — có thể chọn dùng lại ở 1 Chạm & Xử lý video!`);
+  };
+
+  const applySavedLayout = (lay) => {
+    if (!lay) return;
+    if (lay.preset && PRESETS[lay.preset]) setPresetKey(lay.preset);
+    if (lay.badge !== undefined) setBadge(lay.badge);
+    if (lay.badgeBg) setBadgeBg(lay.badgeBg);
+    if (lay.line1Color) setLine1Color(lay.line1Color);
+    if (lay.line2Color) setLine2Color(lay.line2Color);
+    if (lay.bgFrom) setBgFrom(lay.bgFrom);
+    if (lay.bgTo) setBgTo(lay.bgTo);
+    if (lay.fontSize) setFontSize(Number(lay.fontSize));
+    if (lay.textY) setTextY(Number(lay.textY));
+    if (lay.vignette !== undefined) setVignette(Number(lay.vignette));
+    setStudioStatus(`Đã nạp bố cục “${lay.name}”.`);
+  };
+
+  const autoFillCtrForSelectedOutput = async () => {
+    if (!connected || !client) {
+      setStudioStatus("Hãy kết nối Local Engine để AI tự viết chữ CTR hot.");
+      return;
+    }
+    const chosen = outputVideos.find((o) => `${o.channel || "default"}::${o.video_id}::${o.mode || "voiceover"}` === selectedOutputKey);
+    const titleSeed = chosen?.title || topicPrompt || line1 || "Review phim hot";
+    setCtrBusy(true);
+    setStudioStatus("AI đang tạo chữ Thumbnail CTR hot…");
+    try {
+      const res = await client.json("/api/studio/ctr-titles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: titleSeed }),
+      });
+      const mainLine = (res?.titles?.[0] || titleSeed).toUpperCase().slice(0, 38);
+      const subLine = (res?.hook_3s || res?.titles?.[1] || "").slice(0, 48);
+      if (mainLine) setLine1(mainLine);
+      if (subLine) setLine2(subLine);
+      setStudioStatus("Đã tự điền dòng chữ CTR hot từ AI!");
+    } catch (err) {
+      setStudioStatus(`Không tạo được chữ CTR: ${err?.message || "Thử lại sau."}`);
+    } finally {
+      setCtrBusy(false);
+    }
+  };
+
+  const attachThumbnailToOutput = async () => {
+    if (!connected || !client || !selectedOutputKey) {
+      setStudioStatus("Hãy chọn 1 video thành phẩm trên máy trước.");
+      return;
+    }
+    const [ch, vid, m] = selectedOutputKey.split("::");
+    setAttachBusy(true);
+    setStudioStatus("Đang lưu ảnh Thumbnail 1280×720 gắn vào video thành phẩm…");
+    try {
+      const off = document.createElement("canvas");
+      off.width = 1280;
+      off.height = 720;
+      drawCanvas(off, false);
+      const dataUrl = off.toDataURL("image/jpeg", 0.92);
+      const res = await client.json("/api/outputs/thumbnail", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ video_id: vid, channel: ch || "default", mode: m || "voiceover", image_data_url: dataUrl }),
+      });
+      setStudioStatus(`✓ Đã lưu Thumbnail (${res?.filename || "thumbnail.jpg"}) gắn thẳng vào video thành phẩm!`);
+    } catch (err) {
+      setStudioStatus(`Lỗi gắn thumbnail: ${err?.message || "Thử lại sau."}`);
+    } finally {
+      setAttachBusy(false);
+    }
+  };
 
   const applyPreset = (key) => {
     const p = PRESETS[key];
@@ -320,6 +462,57 @@ export function ThumbnailStudio() {
           />
           <button type="button" className="btn primary" onClick={() => exportImage("jpg")}>Tải JPG (&lt; 2 MB)</button>
           <button type="button" className="btn" onClick={() => exportImage("png")}>Tải PNG</button>
+        </div>
+
+        {/* Save Reusable Layout & Attach to Rendered Output Video */}
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "10px 12px", borderRadius: "9px 3px 9px 3px", border: "1px solid rgb(239 68 68 / 32%)", background: "rgba(220, 38, 38, 0.06)", fontSize: "12px" }}>
+          <strong style={{ color: "#fca5a5" }}>💾 Lưu bố cục dùng lại &amp; Gắn trực tiếp lên Video Thành phẩm</strong>
+          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+            <input
+              value={layoutName}
+              onChange={(e) => setLayoutName(e.target.value)}
+              placeholder="Đặt tên bố cục (vd: Review Đỏ Vàng)…"
+              style={{ flex: "1 1 170px", minHeight: "32px", padding: "0 9px", borderRadius: "7px 2px 7px 2px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0d0d10", color: "#f8fafc", fontSize: "11.5px" }}
+            />
+            <button type="button" className="btn primary" style={{ minHeight: "32px", fontSize: "11.5px" }} onClick={saveCurrentLayout}>
+              💾 Lưu bố cục
+            </button>
+            {savedLayouts.length > 0 && (
+              <select
+                aria-label="Chọn bố cục đã lưu"
+                defaultValue=""
+                onChange={(e) => {
+                  const found = savedLayouts.find((x) => x.id === e.target.value);
+                  if (found) applySavedLayout(found);
+                }}
+                style={{ minHeight: "32px", padding: "0 8px", borderRadius: "7px 2px 7px 2px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0d0d10", color: "#f8fafc", fontSize: "11.5px" }}
+              >
+                <option value="">Bố cục đã lưu ({savedLayouts.length})</option>
+                {savedLayouts.map((lay) => <option key={lay.id} value={lay.id}>★ {lay.name}</option>)}
+              </select>
+            )}
+          </div>
+          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+            <select
+              aria-label="Chọn video thành phẩm để gắn thumbnail"
+              value={selectedOutputKey}
+              onChange={(e) => setSelectedOutputKey(e.target.value)}
+              style={{ flex: "1 1 200px", minHeight: "32px", padding: "0 8px", borderRadius: "7px 2px 7px 2px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0d0d10", color: "#f8fafc", fontSize: "11.5px" }}
+            >
+              {outputVideos.length === 0 && <option value="">Chưa có video thành phẩm trên máy</option>}
+              {outputVideos.map((o) => {
+                const k = `${o.channel || "default"}::${o.video_id}::${o.mode || "voiceover"}`;
+                return <option key={k} value={k}>{o.title || o.video_id} ({o.mode})</option>;
+              })}
+            </select>
+            <button type="button" className="btn secondary" style={{ minHeight: "32px", fontSize: "11.5px" }} disabled={ctrBusy || !connected} onClick={autoFillCtrForSelectedOutput}>
+              {ctrBusy ? "Đang tạo CTR…" : "🔥 AI thay chữ CTR hot"}
+            </button>
+            <button type="button" className="btn primary" style={{ minHeight: "32px", fontSize: "11.5px" }} disabled={attachBusy || !connected || !selectedOutputKey} onClick={attachThumbnailToOutput}>
+              {attachBusy ? "Đang lưu…" : "🎯 Gắn vào Video Thành phẩm"}
+            </button>
+          </div>
+          {studioStatus && <small style={{ color: "#fecaca", fontSize: "11.5px" }}>{studioStatus}</small>}
         </div>
 
         {/* Live Small Feed Readability Check */}

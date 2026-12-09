@@ -239,14 +239,28 @@ def start_auto_pipeline_run(
             thumb_rel = ""
             thumb_data_url = ""
             out_mp4 = Path(str(last_done.get("output_path") or ""))
-            if out_mp4.is_file():
+            thumb_tpl = config.get("thumbnail_template") if isinstance(config.get("thumbnail_template"), dict) else None
+            want_thumb = True if thumb_tpl is None else bool(thumb_tpl.get("enabled", True))
+            if want_thumb and out_mp4.is_file():
                 try:
-                    from services.thumbnail_generator import generate_hook_thumbnail
+                    from services.thumbnail_generator import generate_hook_thumbnail, save_output_thumbnail_from_data_url
 
-                    data_url = generate_hook_thumbnail(out_mp4, seo_pack.get("thumbnail_hook") or "", timestamp_seconds=8.0)
+                    ctr_title = (seo_pack.get("titles") or [seo_pack.get("thumbnail_hook") or ""])[0]
+                    sub_hook = str(seo_pack.get("hook_3s") or "")[:48]
+                    data_url = generate_hook_thumbnail(
+                        out_mp4,
+                        ctr_title or seo_pack.get("thumbnail_hook") or "",
+                        timestamp_seconds=8.0,
+                        template=thumb_tpl,
+                        sub_text=sub_hook,
+                    )
                     b64_part = data_url.split(",", 1)[1] if "," in data_url else data_url
                     thumb_file = out_dir / "thumbnail.jpg"
                     thumb_file.write_bytes(base64.b64decode(b64_part))
+                    try:
+                        save_output_thumbnail_from_data_url(out_mp4, data_url)
+                    except Exception:
+                        pass
                     thumb_data_url = data_url if data_url.startswith("data:image/") else f"data:image/jpeg;base64,{b64_part}"
                     try:
                         thumb_rel = thumb_file.resolve().relative_to(get_runtime_root().resolve()).as_posix()

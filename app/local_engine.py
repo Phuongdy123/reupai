@@ -2923,6 +2923,28 @@ def studio_auto_pipeline_list(_: bool = Depends(require_token)):
     return {"ok": True, "runs": list_auto_pipeline_runs()}
 
 
+@app.post("/api/outputs/thumbnail")
+def api_save_output_thumbnail(payload: dict[str, Any], _: bool = Depends(require_token)):
+    """Attach & save a 1280x720 Thumbnail Studio JPG directly alongside a rendered output video."""
+    from services.thumbnail_generator import save_output_thumbnail_from_data_url
+
+    vid = str(payload.get("video_id") or "").strip()
+    channel = str(payload.get("channel") or "default").strip() or "default"
+    mode = str(payload.get("mode") or "voiceover").strip() or "voiceover"
+    data_url = str(payload.get("image_data_url") or "").strip()
+    if not vid or not data_url:
+        raise HTTPException(status_code=400, detail="Thiếu video_id hoặc ảnh thumbnail.")
+    res_file = find_result_file(channel, vid, mode) or find_result_file(channel, vid, "subtitle") or find_result_file(channel, vid, "voiceover")
+    if not res_file or not Path(res_file).is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy file video thành phẩm trên máy.")
+    thumb_path = save_output_thumbnail_from_data_url(Path(res_file), data_url)
+    try:
+        rel_path = thumb_path.resolve().relative_to(get_runtime_root().resolve()).as_posix()
+    except Exception:
+        rel_path = ""
+    return {"ok": True, "path": str(thumb_path), "relative_path": rel_path, "filename": thumb_path.name}
+
+
 @app.post("/api/studio/ctr-titles")
 def studio_generate_ctr_titles(payload: dict[str, Any], _: bool = Depends(require_token)):
     """Generate 3 high-CTR Vietnamese titles + SEO description + hashtags for any video publish dialog."""

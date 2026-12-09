@@ -2738,6 +2738,24 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         }
     };
 
+    // Hydrate saved Thumbnail Studio layouts into #processAutoThumbPreset
+    const autoThumbSelect = dialog.querySelector('#processAutoThumbPreset');
+    if (autoThumbSelect && !autoThumbSelect.dataset.thumbHydrated) {
+        autoThumbSelect.dataset.thumbHydrated = '1';
+        try {
+            const savedLayouts = JSON.parse(localStorage.getItem('reupai:thumb-layouts-v1') || '[]');
+            if (Array.isArray(savedLayouts)) {
+                savedLayouts.forEach((lay) => {
+                    if (!lay?.id || !lay?.name) return;
+                    const opt = document.createElement('option');
+                    opt.value = lay.id;
+                    opt.textContent = `★ Mẫu của bạn: ${lay.name}`;
+                    autoThumbSelect.appendChild(opt);
+                });
+            }
+        } catch {}
+    }
+
     // AI Auto Glossary: trích xuất nhân vật từ thoại/tiêu đề & tự đặt tên Hán Việt
     const autoExtractGlossaryBtn = dialog.querySelector('#processAutoExtractGlossaryBtn');
     const autoGlossaryStatus = dialog.querySelector('#processAutoGlossaryStatus');
@@ -4170,6 +4188,16 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             blur_mode: value('processEraseMode') || 'blur',
             glossary: value('processGlossary')?.trim() || null,
             auto_glossary: dialog.querySelector('#processAutoGlossary')?.checked !== false,
+            thumbnail_template: (() => {
+                if (!dialog.querySelector('#processAutoThumbEnabled')?.checked) return null;
+                const presetVal = value('processAutoThumbPreset') || 'review';
+                try {
+                    const saved = JSON.parse(localStorage.getItem('reupai:thumb-layouts-v1') || '[]');
+                    const custom = Array.isArray(saved) ? saved.find((x) => x?.id === presetVal) : null;
+                    if (custom) return { ...custom, enabled: true, auto_ctr: true };
+                } catch {}
+                return { enabled: true, preset: presetVal, auto_ctr: true };
+            })(),
             source_subtitle_mode: dialog.querySelector('#processSourceNoSub')?.checked ? 'none' : 'auto',
             aspect_ratio: value('processAspectRatio') || null,
             blur_preset: value('processBlurPreset') || null,

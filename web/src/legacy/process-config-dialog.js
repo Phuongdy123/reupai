@@ -787,6 +787,22 @@ export function createProcessConfigDialog({ document, uiIcon }) {
             <input id="processOutroCtaText" type="text" placeholder="Đăng ký kênh để xem tập tiếp theo!">
         </label>
         <label class="process-check-option" style="grid-column:1 / -1;">
+            <input id="processAutoThumbEnabled" type="checkbox">
+            Tự tạo &amp; lưu Thumbnail 1280×720 theo bố cục nhanh (AI tự thay chữ CTR hot)
+            <small>Tự cắt khung từ video thành phẩm, áp bố cục Thumbnail Studio đã chọn và tự thay chữ CTR hot.</small>
+        </label>
+        <label style="grid-column:1 / -1;">
+            Bố cục Thumbnail nhanh
+            <select id="processAutoThumbPreset">
+                <option value="review">Review phim (Đỏ · Vàng nổi)</option>
+                <option value="shock">Sốc / Drama (Cam · Vàng)</option>
+                <option value="top">Top danh sách (Xanh · Trắng)</option>
+                <option value="mystery">Bí ẩn (Tím · Vàng)</option>
+                <option value="breaking">Tin nóng (Đỏ đậm)</option>
+                <option value="minimal">Tối giản</option>
+            </select>
+        </label>
+        <label class="process-check-option" style="grid-column:1 / -1;">
             <input id="processAutoGlossary" type="checkbox" checked>
             AI tự nhận diện nhân vật từ thoại &amp; đặt tên Hán Việt tự động
             <small>Tự động quét lời thoại video để nhận diện tên nhân vật, tông môn, thuật ngữ và chuyển sang tên Hán Việt thống nhất xuyên suốt tập phim.</small>
