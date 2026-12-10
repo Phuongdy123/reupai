@@ -3685,52 +3685,53 @@ body.theme-xports #copyrightReportDialog.copyright-report-dialog,
   font-weight: 700;
 }
 
-/* ---------- Unified Dark Red-Black + Image-2 Chamfered Corner System ---------- */
+/* ---------- Unified Monochrome White-Black + Chamfered Corner System ---------- */
 html:not([data-theme="light"]) body.theme-xports .nav-item {
   border-radius: 7px 2px 7px 2px !important;
 }
 html:not([data-theme="light"]) body.theme-xports .nav-item.active {
-  border-color: rgb(239 68 68 / 45%) !important;
-  background: linear-gradient(100deg, rgb(220 38 38 / 18%), rgb(220 38 38 / 5%)) !important;
+  border-color: rgb(255 255 255 / 38%) !important;
+  background: linear-gradient(100deg, rgb(255 255 255 / 14%), rgb(255 255 255 / 4%)) !important;
   color: #ffffff !important;
-  box-shadow: inset 3px 0 0 #ef4444 !important;
+  box-shadow: inset 3px 0 0 #ffffff !important;
 }
 html:not([data-theme="light"]) body.theme-xports .nav-item.active > :is(span:first-child, .nav-icon),
 html:not([data-theme="light"]) body.theme-xports .nav-item.active .sidebar-favorite-icon {
-  color: #f87171 !important;
+  color: #ffffff !important;
 }
 html:not([data-theme="light"]) body.theme-xports :is(.panel, .studio-hero, .v13-manager, .source-youtube-banner, .mxh-connect-bar, .settings-card, .tracked-channel-card, .library-card, .series-card, .workspace-assistant) {
   border-radius: 11px 3px 11px 3px !important;
 }
 html:not([data-theme="light"]) body.theme-xports :is(.btn.primary, .btn-primary, .primary, .assistant-send) {
-  border-color: #ef4444 !important;
-  border-radius: 7px 2px 7px 2px !important;
-  background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%) !important;
-  color: #ffffff !important;
+  border-color: #ffffff !important;
+  border-radius: 9px 2px 9px 2px !important;
+  background: #f2f2f3 !important;
+  color: #09090a !important;
+  font-weight: 650 !important;
 }
 html:not([data-theme="light"]) body.theme-xports :is(.btn.primary, .btn-primary, .primary, .assistant-send):hover:not(:disabled) {
-  border-color: #f87171 !important;
-  background: linear-gradient(135deg, #f87171 0%, #dc2626 100%) !important;
-  color: #ffffff !important;
-  box-shadow: 0 6px 18px rgb(220 38 38 / 28%) !important;
+  border-color: #ffffff !important;
+  background: #ffffff !important;
+  color: #09090a !important;
+  box-shadow: 0 6px 18px rgb(255 255 255 / 16%) !important;
 }
 html:not([data-theme="light"]) body.theme-xports :is(.btn, .local-engine-action, .theme-toggle-btn, .quick-nav-trigger) {
-  border-radius: 7px 2px 7px 2px !important;
+  border-radius: 9px 2px 9px 2px !important;
 }
 html:not([data-theme="light"]) body.theme-xports :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea):not(.assistant-composer textarea):not(.search-field input):not(.files-search-field input):not(.auth-input-wrap input):not(.guest-source-input input):not(.guest-browse-search input) {
   border-radius: 8px 2px 8px 2px !important;
 }
 html:not([data-theme="light"]) body.theme-xports :is(input, select, textarea):not(.assistant-composer textarea):not(.search-field input):not(.files-search-field input):not(.auth-input-wrap input):not(.guest-source-input input):not(.guest-browse-search input):focus {
-  border-color: rgb(239 68 68 / 65%) !important;
+  border-color: rgb(255 255 255 / 45%) !important;
   outline: none !important;
-  box-shadow: 0 0 0 2px rgb(239 68 68 / 16%) !important;
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 12%) !important;
 }
 html:not([data-theme="light"]) body.theme-xports .assistant-composer {
   border-radius: 10px 3px 10px 3px !important;
 }
 html:not([data-theme="light"]) body.theme-xports .assistant-composer:focus-within {
-  border-color: rgb(239 68 68 / 58%) !important;
-  box-shadow: 0 0 0 2px rgb(239 68 68 / 14%) !important;
+  border-color: rgb(255 255 255 / 45%) !important;
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 12%) !important;
 }
 html:not([data-theme="light"]) body.theme-xports :is(.assistant-composer textarea, .search-field input, .files-search-field input, .auth-input-wrap input, .guest-source-input input, .guest-browse-search input),
 html:not([data-theme="light"]) body.theme-xports :is(.assistant-composer textarea, .search-field input, .files-search-field input, .auth-input-wrap input, .guest-source-input input, .guest-browse-search input):is(:hover, :focus, :focus-visible) {
