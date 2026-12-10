@@ -195,6 +195,33 @@ export function QueuePage() {
     }
   };
 
+  const stopRunningItem = async (item) => {
+    if (!client || !item?.video_id) return;
+    setBusyAction(`stop:${item.id || item.video_id}`);
+    setError("");
+    setNotice("");
+    try {
+      const channel = item.channel || "default";
+      const mode = item.mode || "auto";
+      const query = new URLSearchParams({ channel, mode });
+      await Promise.allSettled([
+        client.json(`/api/jobs/${encodeURIComponent(item.video_id)}/stop?${query}`, { method: "POST" }),
+        client.json("/api/desktop/queue/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "cancel", item_id: item.id, video_id: item.video_id }),
+        }),
+      ]);
+      await fetchQueue({ silent: true });
+      notifyQueueChanged();
+      setNotice(`Đã gửi lệnh dừng xử lý cho "${item.title || item.video_id}".`);
+    } catch (err) {
+      setError(err?.message || "Không thể dừng tiến trình đang chạy.");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
   const applySchedule = async () => {
     if (!client) return;
     setBusyAction("schedule");
@@ -400,9 +427,28 @@ export function QueuePage() {
                   {runningItem.stage ? ` · ${runningItem.stage}` : ""}
                 </small>
               </div>
-              <strong style={{ fontSize: "18px", color: "#86efac", fontVariantNumeric: "tabular-nums" }}>
-                {Number(runningItem.progress || 0)}%
-              </strong>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", flexShrink: 0 }}>
+                <strong style={{ fontSize: "18px", color: "#86efac", fontVariantNumeric: "tabular-nums" }}>
+                  {Number(runningItem.progress || 0)}%
+                </strong>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busyAction === `stop:${runningItem.id || runningItem.video_id}`}
+                  onClick={() => stopRunningItem(runningItem)}
+                  style={{
+                    minHeight: "30px",
+                    padding: "4px 11px",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                    borderColor: "rgb(248 113 113 / 55%)",
+                    background: "rgb(220 38 38 / 22%)",
+                    color: "#fecaca",
+                  }}
+                >
+                  {busyAction === `stop:${runningItem.id || runningItem.video_id}` ? "Đang dừng…" : "■ Dừng xử lý"}
+                </button>
+              </div>
             </div>
             <div style={{ height: "6px", borderRadius: "999px", background: "rgb(255 255 255 / 10%)", overflow: "hidden" }}>
               <div style={{ width: `${Math.max(4, Math.min(100, Number(runningItem.progress || 0)))}%`, height: "100%", background: "linear-gradient(90deg, #22c55e, #4ade80)", transition: "width 0.35s ease" }} />

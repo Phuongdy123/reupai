@@ -498,6 +498,108 @@ class PerformanceOptimizationsTests(unittest.TestCase):
             self.assertIn('Tôi: "Đi thôi, đi tảo mộ cho ông nội nào"', content)
             self.assertIn('Con trai: "Dạ"', content)
 
+    def test_api_process_stop_fallback_matching_and_queue_cancel(self):
+        import json as _json
+        import threading as _threading
+        import time as _time
+        from unittest.mock import MagicMock, patch
+        import web.server as srv
+        from services.batch_queue import DesktopBatchQueue, QueueItemCancelled
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_channels = Path(tmp) / "channels"
+            jdir = fake_channels / "bilibili_discover" / "jobs" / "BV1STOPTEST1"
+            jdir.mkdir(parents=True, exist_ok=True)
+            prog_file = jdir / "progress.json"
+            prog_file.write_text(
+                _json.dumps({"stage": "tts", "percent": 69, "status": "running", "mode": "voiceover"}),
+                encoding="utf-8",
+            )
+            fake_proc = MagicMock()
+            fake_proc.pid = 999999
+            fake_proc.poll.return_value = None
+
+            key = srv.process_key("bilibili_discover", "BV1STOPTEST1", "voiceover")
+            with patch.object(srv, "get_channels_dir", return_value=fake_channels), \
+                 patch.object(srv, "terminate_process_tree") as mock_term, \
+                 patch.object(srv, "update_job_progress"):
+                with srv.PROCESS_LOCK:
+                    srv.PROCESS_STATE[key] = {
+                        "status": "processing",
+                        "stage": "tts",
+                        "percent": 69,
+                        "message": "Đang tạo giọng nói",
+                        "mode": "voiceover",
+                        "channel": "bilibili_discover",
+                        "video_id": "BV1STOPTEST1",
+                        "db_job_id": None,
+                        "process": fake_proc,
+                        "pid": 999999,
+                    }
+                try:
+                    # Call stop with DIFFERENT channel="default" & mode="auto" (mirrors stale card/queue banner)
+                    res = srv.api_process_stop(video_id="BV1STOPTEST1", channel="default", mode="auto")
+                    self.assertTrue(res["ok"])
+                    self.assertEqual(res["status"], "stopping")
+                    self.assertEqual(res["channel"], "bilibili_discover")
+                    self.assertEqual(res["mode"], "voiceover")
+                    mock_term.assert_called_once()
+                    with srv.PROCESS_LOCK:
+                        self.assertTrue(srv.PROCESS_STATE[key]["cancel_requested"])
+                    disk_prog = _json.loads(prog_file.read_text(encoding="utf-8"))
+                    self.assertEqual(disk_prog["status"], "cancelled")
+                finally:
+                    with srv.PROCESS_LOCK:
+                        srv.PROCESS_STATE.pop(key, None)
+
+                # Stale running progress.json on disk without PROCESS_STATE entry should also cancel cleanly
+                prog_file.write_text(
+                    _json.dumps({"stage": "tts", "percent": 40, "status": "running", "mode": "voiceover"}),
+                    encoding="utf-8",
+                )
+                stale_res = srv.api_process_stop(video_id="BV1STOPTEST1", channel="default", mode="subtitle")
+                self.assertTrue(stale_res["ok"])
+                self.assertEqual(stale_res["status"], "cancelled")
+                self.assertTrue(stale_res["already_finished"])
+                self.assertEqual(_json.loads(prog_file.read_text(encoding="utf-8"))["status"], "cancelled")
+
+            # Batch queue cancelling a running item invokes cancel_handler and marks status 'cancelled' (not 'failed')
+            q_state = Path(tmp) / "batch_queue.json"
+            q = DesktopBatchQueue(state_path=q_state)
+            started_evt = _threading.Event()
+            cancel_evt = _threading.Event()
+            cancelled_items: list[dict] = []
+
+            def fake_runner(item):
+                started_evt.set()
+                cancel_evt.wait(timeout=5.0)
+                raise QueueItemCancelled("stopped by user")
+
+            def fake_cancel(item):
+                cancelled_items.append(item)
+                cancel_evt.set()
+
+            with patch("services.batch_queue.get_hardware_snapshot", return_value={"should_throttle": False, "recommended_boost_level": 50}), \
+                 patch("services.batch_queue.notify_desktop"):
+                added = q.enqueue([{"video_id": "BV1QSTOP001", "title": "Queue Stop Test", "mode": "voiceover"}])
+                item_id = added[0]["id"]
+                q.start(fake_runner, cancel_handler=fake_cancel)
+                self.assertTrue(started_evt.wait(timeout=5.0))
+                q.control("cancel", item_id=item_id, video_id="BV1QSTOP001")
+                deadline = _time.time() + 4.0
+                while _time.time() < deadline:
+                    snap = q.snapshot()
+                    if snap["items"] and snap["items"][0]["status"] == "cancelled":
+                        break
+                    _time.sleep(0.05)
+                q.stop()
+
+            self.assertEqual(len(cancelled_items), 1)
+            self.assertEqual(cancelled_items[0]["video_id"], "BV1QSTOP001")
+            snap = q.snapshot()
+            self.assertEqual(snap["items"][0]["status"], "cancelled")
+            self.assertEqual(snap["items"][0]["error"], "")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1699,60 +1699,101 @@ def sync_existing_files_to_db():
 # =========================================================
 
 def terminate_process_tree(
-    process,
+    process=None,
+    pid=None,
 ):
-    if process is None:
+    target_pid = pid
+    if process is not None:
+        try:
+            if process.poll() is not None:
+                return
+        except Exception:
+            pass
+        if target_pid is None:
+            target_pid = getattr(process, "pid", None)
+
+    if target_pid is None:
         return
 
     try:
-        if process.poll() is not None:
-            return
-    except Exception:
-        return
-
-    try:
-
         if os.name == "nt":
-
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             subprocess.run(
                 [
                     "taskkill",
                     "/PID",
-                    str(
-                        process.pid
-                    ),
+                    str(int(target_pid)),
                     "/T",
                     "/F",
                 ],
-                stdout=
-                    subprocess.DEVNULL,
-                stderr=
-                    subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creationflags,
                 check=False,
+                timeout=10,
             )
-
+            if process is not None:
+                try:
+                    if process.poll() is None:
+                        process.kill()
+                except Exception:
+                    pass
         else:
-
             try:
                 import signal
 
                 os.killpg(
-                    os.getpgid(
-                        process.pid
-                    ),
+                    os.getpgid(int(target_pid)),
                     signal.SIGTERM,
                 )
-
             except Exception:
-                process.terminate()
-
+                if process is not None:
+                    process.terminate()
     except Exception:
+        if process is not None:
+            try:
+                process.kill()
+            except Exception:
+                pass
 
-        try:
-            process.terminate()
 
-        except Exception:
-            pass
+def _write_cancelled_job_files(
+    channel: str,
+    video_id: str,
+    mode: str,
+    percent: int | float = 0,
+    message: str = "Đã dừng xử lý theo yêu cầu.",
+) -> None:
+    """Persist cancelled state into progress.json & job.json so restarts/polls never see stale running status."""
+    try:
+        jdir = job_dir_for(channel, video_id)
+        if not jdir.exists():
+            return
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        progress_path = jdir / "progress.json"
+        payload = {
+            "stage": "cancelled",
+            "percent": int(float(percent or 0)),
+            "status": "cancelled",
+            "message": message,
+            "mode": mode,
+            "updated_at": now_iso,
+        }
+        tmp_p = progress_path.with_suffix(".json.tmp")
+        tmp_p.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp_p, progress_path)
+
+        job_json_path = jdir / "job.json"
+        if job_json_path.is_file():
+            existing = read_json_file(job_json_path) or {}
+            if isinstance(existing, dict):
+                existing["status"] = "cancelled"
+                existing["updated_at"] = now_iso
+                tmp_j = job_json_path.with_suffix(".json.tmp")
+                tmp_j.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(tmp_j, job_json_path)
+    except Exception:
+        pass
 
 
 def process_cancel_requested(
@@ -1823,6 +1864,14 @@ def mark_process_cancelled(
         )
     except Exception:
         pass
+
+    _write_cancelled_job_files(
+        channel=channel,
+        video_id=video_id,
+        mode=mode,
+        percent=percent,
+        message=message,
+    )
 
     with PROCESS_LOCK:
 
@@ -2003,42 +2052,58 @@ def _pipeline_worker_once(
     )
 
     with PROCESS_LOCK:
+        prev_state = PROCESS_STATE.get(key) or {}
+        if prev_state.get("cancel_requested", False):
+            already_cancelled = True
+        else:
+            already_cancelled = False
+            PROCESS_STATE[
+                key
+            ] = {
+                "status":
+                    "processing",
 
-        PROCESS_STATE[
-            key
-        ] = {
-            "status":
-                "processing",
+                "stage":
+                    "starting",
 
-            "stage":
-                "starting",
+                "percent":
+                    1,
 
-            "percent":
-                1,
+                "message":
+                    (
+                        "Pipeline "
+                        "đang khởi động..."
+                    ),
 
-            "message":
-                (
-                    "Pipeline "
-                    "đang khởi động..."
-                ),
+                "mode":
+                    mode,
 
-            "mode":
-                mode,
+                "channel":
+                    channel,
 
-            "channel":
-                channel,
+                "video_id":
+                    video_id,
 
-            "video_id":
-                video_id,
+                "db_job_id":
+                    db_job_id,
 
-            "db_job_id":
-                db_job_id,
+                "log_path":
+                    str(
+                        log_path
+                    ),
+            }
 
-            "log_path":
-                str(
-                    log_path
-                ),
-        }
+    if already_cancelled:
+        mark_process_cancelled(
+            key=key,
+            video_id=video_id,
+            channel=channel,
+            mode=mode,
+            db_job_id=db_job_id,
+            log_path=log_path,
+            percent=0,
+        )
+        return
 
     try:
 
@@ -2284,7 +2349,7 @@ def _pipeline_worker_once(
                     break
 
                 time.sleep(
-                    1.0
+                    0.35
                 )
 
         progress = (
@@ -5814,122 +5879,149 @@ def api_process_stop(
         )
     )
 
-    if (
-        mode
-        not in {
-            "subtitle",
-            "voiceover",
-        }
-    ):
-
+    raw_mode = str(mode or "").strip().lower()
+    if raw_mode in {"", "auto", "both"}:
+        preferred_modes = {"subtitle", "voiceover"}
+    elif raw_mode in {"subtitle", "voiceover"}:
+        preferred_modes = {raw_mode}
+    else:
         raise HTTPException(
             status_code=400,
-            detail=
-                "Mode không hợp lệ.",
+            detail="Mode không hợp lệ.",
         )
 
-    key = (
-        process_key(
-            channel,
-            video_id,
-            mode,
-        )
-    )
+    terminal_statuses = {"completed", "failed", "cancelled"}
+    exact_key = process_key(channel, video_id, raw_mode) if raw_mode in {"subtitle", "voiceover"} else None
+
+    targets: list[tuple[str, dict]] = []
+    finished_match: tuple[str, dict] | None = None
 
     with PROCESS_LOCK:
+        exact_state = PROCESS_STATE.get(exact_key) if exact_key else None
+        if exact_state and exact_state.get("status") not in terminal_statuses:
+            targets.append((exact_key, exact_state))
+        else:
+            # Fallback: find ANY active job for this video_id (handles channel/mode mismatch from queue/cards)
+            scored: list[tuple[int, str, dict]] = []
+            for k, st in PROCESS_STATE.items():
+                if not isinstance(st, dict):
+                    continue
+                if str(st.get("video_id") or "") != video_id:
+                    continue
+                st_status = str(st.get("status") or "")
+                if st_status in terminal_statuses:
+                    if finished_match is None or k == exact_key:
+                        finished_match = (k, st)
+                    continue
+                score = 0
+                if str(st.get("channel") or "") == channel:
+                    score += 2
+                if str(st.get("mode") or "") in preferred_modes:
+                    score += 3
+                scored.append((score, k, st))
+            scored.sort(key=lambda item: item[0], reverse=True)
+            if raw_mode in {"", "auto", "both"}:
+                targets = [(k, st) for _, k, st in scored]
+            elif scored:
+                targets = [(scored[0][1], scored[0][2])]
 
-        state = (
-            PROCESS_STATE.get(
-                key
-            )
+        if not targets:
+            if exact_state and exact_state.get("status") in terminal_statuses:
+                return {
+                    "ok": True,
+                    "status": exact_state.get("status"),
+                    "already_finished": True,
+                    "video_id": video_id,
+                    "channel": exact_state.get("channel", channel),
+                    "mode": exact_state.get("mode", raw_mode or "subtitle"),
+                }
+            if finished_match is not None:
+                _, f_st = finished_match
+                return {
+                    "ok": True,
+                    "status": f_st.get("status"),
+                    "already_finished": True,
+                    "video_id": video_id,
+                    "channel": f_st.get("channel", channel),
+                    "mode": f_st.get("mode", raw_mode or "subtitle"),
+                }
+
+        stop_actions: list[tuple[str, str, str, object, object, object, int]] = []
+        for t_key, st in targets:
+            st["cancel_requested"] = True
+            st["status"] = "stopping"
+            st["stage"] = "stopping"
+            st["message"] = "Đang dừng tiến trình..."
+            stop_actions.append((
+                t_key,
+                str(st.get("channel") or channel),
+                str(st.get("mode") or (raw_mode if raw_mode in {"subtitle", "voiceover"} else "subtitle")),
+                st.get("process"),
+                st.get("pid"),
+                st.get("db_job_id"),
+                int(float(st.get("percent") or 0)),
+            ))
+
+    if not stop_actions:
+        # Check for stale running progress.json on disk (e.g. orphaned job after crash)
+        candidate_channels = [channel]
+        channels_root = get_channels_dir()
+        if channels_root.is_dir():
+            for ch_dir in channels_root.iterdir():
+                if ch_dir.is_dir() and ch_dir.name not in candidate_channels:
+                    if (ch_dir / "jobs" / video_id / "progress.json").is_file():
+                        candidate_channels.append(ch_dir.name)
+        for ch_name in candidate_channels:
+            prog = read_json_file(job_dir_for(ch_name, video_id) / "progress.json")
+            if isinstance(prog, dict) and str(prog.get("status") or "").lower() in {
+                "running", "processing", "starting", "queued", "stopping"
+            }:
+                stale_mode = str(prog.get("mode") or (raw_mode if raw_mode in {"subtitle", "voiceover"} else "subtitle"))
+                _write_cancelled_job_files(
+                    channel=ch_name,
+                    video_id=video_id,
+                    mode=stale_mode,
+                    percent=prog.get("percent", 0),
+                )
+                return {
+                    "ok": True,
+                    "status": "cancelled",
+                    "already_finished": True,
+                    "video_id": video_id,
+                    "channel": ch_name,
+                    "mode": stale_mode,
+                }
+        raise HTTPException(
+            status_code=404,
+            detail="Không tìm thấy tiến trình đang chạy.",
         )
 
-        if not state:
-
-            raise HTTPException(
-                status_code=404,
-                detail=(
-                    "Không tìm thấy tiến trình "
-                    "đang chạy."
-                ),
-            )
-
-        status = (
-            state.get(
-                "status"
-            )
+    for t_key, t_channel, t_mode, process, pid, db_job_id, pct in stop_actions:
+        if db_job_id:
+            try:
+                update_job_progress(
+                    int(db_job_id),
+                    status="stopping",
+                    stage="stopping",
+                    progress=pct,
+                )
+            except Exception:
+                pass
+        terminate_process_tree(process=process, pid=pid)
+        _write_cancelled_job_files(
+            channel=t_channel,
+            video_id=video_id,
+            mode=t_mode,
+            percent=pct,
         )
 
-        if status in {
-            "completed",
-            "failed",
-            "cancelled",
-        }:
-
-            return {
-                "ok":
-                    True,
-
-                "status":
-                    status,
-
-                "already_finished":
-                    True,
-            }
-
-        state[
-            "cancel_requested"
-        ] = True
-
-        state[
-            "status"
-        ] = "stopping"
-
-        state[
-            "stage"
-        ] = "stopping"
-
-        state[
-            "message"
-        ] = (
-            "Đang dừng tiến trình..."
-        )
-
-        process = (
-            state.get(
-                "process"
-            )
-        )
-
-        db_job_id = state.get("db_job_id")
-
-    if db_job_id:
-        update_job_progress(
-            int(db_job_id),
-            status="stopping",
-            stage="stopping",
-            progress=state.get("percent", 0),
-        )
-
-    terminate_process_tree(
-        process
-    )
-
+    _, primary_channel, primary_mode, _, _, _, _ = stop_actions[0]
     return {
-        "ok":
-            True,
-
-        "status":
-            "stopping",
-
-        "video_id":
-            video_id,
-
-        "channel":
-            channel,
-
-        "mode":
-            mode,
+        "ok": True,
+        "status": "stopping",
+        "video_id": video_id,
+        "channel": primary_channel,
+        "mode": primary_mode,
     }
 
 

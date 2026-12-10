@@ -48,6 +48,10 @@ def _trigger_windows_sleep() -> None:
         pass
 
 
+class QueueItemCancelled(Exception):
+    """Raised when a running queue item is intentionally stopped by the user."""
+
+
 class DesktopBatchQueue:
     """Background sequential batch processor with thermal/VRAM auto-throttle."""
 
@@ -60,6 +64,7 @@ class DesktopBatchQueue:
         self._items: list[dict[str, Any]] = []
         self._recent_completed: list[dict[str, Any]] = []
         self._runner: Callable[[dict[str, Any]], None] | None = None
+        self._cancel_handler: Callable[[dict[str, Any]], None] | None = None
         self._worker: threading.Thread | None = None
         self._throttle_note: str = ""
         self._recovered_count: int = 0
@@ -116,9 +121,15 @@ class DesktopBatchQueue:
         except OSError:
             pass
 
-    def start(self, runner: Callable[[dict[str, Any]], None]) -> None:
+    def start(
+        self,
+        runner: Callable[[dict[str, Any]], None],
+        cancel_handler: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
         with self._lock:
             self._runner = runner
+            if cancel_handler is not None:
+                self._cancel_handler = cancel_handler
             if self._worker is not None and self._worker.is_alive():
                 return
             self._stop.clear()
@@ -325,7 +336,10 @@ class DesktopBatchQueue:
         return removed
 
     def control(self, action: str, item_id: str | None = None, video_id: str | None = None) -> dict[str, Any]:
+        running_to_stop: list[dict[str, Any]] = []
+        cancel_handler: Callable[[dict[str, Any]], None] | None = None
         with self._lock:
+            cancel_handler = self._cancel_handler
             if action == "pause":
                 self._paused = True
             elif action == "resume":
@@ -342,13 +356,24 @@ class DesktopBatchQueue:
                 self._items = [
                     i for i in self._items if str(i.get("video_id") or "").strip() != vid or i.get("status") == "running"
                 ]
-            elif action in {"cancel", "remove"} and item_id:
+            elif action in {"cancel", "remove"} and (item_id or video_id):
+                vid_match = str(video_id or "").strip()
                 if action == "remove":
                     self._items = [i for i in self._items if i.get("id") != item_id or i.get("status") == "running"]
                 else:
                     for i in self._items:
-                        if i.get("id") == item_id and i.get("status") in {"queued", "scheduled"}:
+                        matched = (item_id and i.get("id") == item_id) or (
+                            vid_match and str(i.get("video_id") or "").strip() == vid_match
+                        )
+                        if not matched:
+                            continue
+                        if i.get("status") in {"queued", "scheduled"}:
                             i["status"] = "cancelled"
+                            i["stage"] = "Đã dừng"
+                        elif i.get("status") == "running":
+                            i["cancel_requested"] = True
+                            i["stage"] = "Đang dừng..."
+                            running_to_stop.append(dict(i))
             elif action == "retry" and item_id:
                 for i in self._items:
                     if i.get("id") == item_id and i.get("status") in {"failed", "cancelled"}:
@@ -358,6 +383,7 @@ class DesktopBatchQueue:
                         i["stage"] = ""
                         i["note"] = "Đang thử lại từ checkpoint"
                         i["scheduled_at"] = None
+                        i["cancel_requested"] = False
             elif action == "run_now" and item_id:
                 for i in self._items:
                     if i.get("id") == item_id and i.get("status") in {"scheduled", "failed", "cancelled"}:
@@ -365,8 +391,15 @@ class DesktopBatchQueue:
                         i["error"] = ""
                         i["scheduled_at"] = None
                         i["schedule_time"] = None
+                        i["cancel_requested"] = False
                 self._paused = False
             self._save_state_locked()
+        if running_to_stop and cancel_handler is not None:
+            for item_copy in running_to_stop:
+                try:
+                    cancel_handler(item_copy)
+                except Exception:
+                    pass
         self._wakeup.set()
         return self.snapshot()
 
@@ -461,8 +494,11 @@ class DesktopBatchQueue:
                     self._save_state_locked()
 
                 failed_err = ""
+                was_cancelled = False
                 try:
                     runner(item_copy)
+                except QueueItemCancelled:
+                    was_cancelled = True
                 except Exception as exc:
                     failed_err = str(exc)[:300]
 
@@ -473,7 +509,13 @@ class DesktopBatchQueue:
                     for it in self._items:
                         if it.get("id") == item_copy["id"]:
                             it["finished_at"] = time.time()
-                            if failed_err:
+                            if was_cancelled or it.get("cancel_requested"):
+                                was_cancelled = True
+                                it["status"] = "cancelled"
+                                it["stage"] = "Đã dừng theo yêu cầu"
+                                it["error"] = ""
+                                it["cancel_requested"] = False
+                            elif failed_err:
                                 it["status"] = "failed"
                                 it["error"] = failed_err
                             else:
@@ -492,11 +534,13 @@ class DesktopBatchQueue:
                     ]
                     if not remaining:
                         batch_finished = True
-                        if not failed_err and item_copy.get("post_action") == "sleep":
+                        if not failed_err and not was_cancelled and item_copy.get("post_action") == "sleep":
                             should_sleep_after = True
                     self._save_state_locked()
 
-                if failed_err:
+                if was_cancelled:
+                    notify_desktop("ReupAI — Đã dừng xử lý", f"Đã dừng: {item_copy['title']}")
+                elif failed_err:
                     notify_desktop("ReupAI — Lỗi xử lý video", f"{item_copy['title']}: {failed_err}")
                 elif batch_finished:
                     notify_desktop(

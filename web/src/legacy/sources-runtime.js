@@ -179,14 +179,13 @@ function hydrateQueueVideosFromItems(rawItems = [], downloadedIds = null) {
         const isManualRunning = Boolean(prev?.processing);
         const cover = item.cover_url || item.thumbnail || prev?.cover_url || '';
         const coverPath = item.cover_path || prev?.cover_path || (cover.startsWith('http') ? `/api/cover?url=${encodeURIComponent(cover)}` : '');
-        nextVideos.push({
-            ...(prev || {}),
+        const patch = {
             video_id: vid,
             title: item.title || prev?.title || vid,
             url: item.url || item.config?.url || prev?.url || '',
             channel: item.channel || prev?.channel || 'default',
             channel_key: item.channel || prev?.channel_key || 'default',
-            active_channel: item.channel || prev?.active_channel || 'default',
+            active_channel: prev?.active_channel || item.channel || 'default',
             cover_url: cover,
             cover_path: coverPath,
             duration: Number(item.duration || prev?.duration || 0),
@@ -194,7 +193,7 @@ function hydrateQueueVideosFromItems(rawItems = [], downloadedIds = null) {
             platform: item.platform || prev?.platform || '',
             downloaded: downloadedIds ? downloadedIds.has(vid) : Boolean(prev?.downloaded),
             processing: isManualRunning,
-            active_mode: isManualRunning ? prev.active_mode : null,
+            active_mode: isManualRunning ? prev.active_mode : (prev?.active_mode || null),
             queue_item_id: item.id,
             queue_status: item.status || 'queued',
             queue_mode: item.mode || 'voiceover',
@@ -205,14 +204,22 @@ function hydrateQueueVideosFromItems(rawItems = [], downloadedIds = null) {
             queue_error: item.error || '',
             queue_note: item.note || '',
             queue_config: item.config || {},
-        });
+        };
+        if (prev) {
+            // Mutate in-place so existing card event handlers (stop/details/buttons) never hold a stale video reference
+            Object.assign(prev, patch);
+            nextVideos.push(prev);
+        } else {
+            nextVideos.push(patch);
+        }
     }
 
     // Keep any manually-processing card on screen until its manual pipeline completes
     for (const prev of currentVideos) {
         const vid = String(prev.video_id || '');
         if (vid && !seen.has(vid) && prev.processing) {
-            nextVideos.push({ ...prev, queue_status: 'manual_running' });
+            prev.queue_status = 'manual_running';
+            nextVideos.push(prev);
             seen.add(vid);
         }
     }
@@ -221,6 +228,7 @@ function hydrateQueueVideosFromItems(rawItems = [], downloadedIds = null) {
     const idSig = nextVideos.map((v) => v.video_id).join('|');
     const prevIdSig = currentVideos.map((v) => v.video_id).join('|');
     const hasManualActive = currentVideos.some((v) => v.processing);
+    const hasQueueRunning = nextVideos.some((v) => v.queue_status === 'running');
     currentVideos = nextVideos;
     currentView = 'queue';
     currentPage = 1;
@@ -236,6 +244,9 @@ function hydrateQueueVideosFromItems(rawItems = [], downloadedIds = null) {
             const badgeWrap = cardEl.querySelector('.compact-badges');
             if (badgeWrap) badgeWrap.innerHTML = buildBadges(v);
         }
+        if (hasQueueRunning) {
+            scheduleResumeActiveJobs();
+        }
         return;
     }
 
@@ -246,6 +257,9 @@ function hydrateQueueVideosFromItems(rawItems = [], downloadedIds = null) {
             if (!cardEl) continue;
             const badgeWrap = cardEl.querySelector('.compact-badges');
             if (badgeWrap) badgeWrap.innerHTML = buildBadges(v);
+        }
+        if (hasQueueRunning) {
+            scheduleResumeActiveJobs();
         }
         return;
     }
@@ -2443,6 +2457,8 @@ function buildCard(
     };
 
 
+    card._videoRef = video;
+
     card
     .querySelector(
         '.stop-process-btn'
@@ -2450,7 +2466,7 @@ function buildCard(
     .onclick = async () => {
 
         await stopVideoProcess(
-            video,
+            getVideoById(video.video_id) || video,
             card
         );
     };
@@ -2463,7 +2479,7 @@ function buildCard(
     .onclick = () => {
 
         openProcessDetailsPopup(
-            video,
+            getVideoById(video.video_id) || video,
             card
         );
     };
@@ -2718,6 +2734,21 @@ function openProcessConfig(video, card, mode) {
 
 let processingDetailsPopup = null;
 let processingDetailsPopupCard = null;
+let processingDetailsPopupVideoId = null;
+
+function resolveLiveCard(videoId, fallbackCard = null) {
+    if (fallbackCard && fallbackCard.isConnected) {
+        return fallbackCard;
+    }
+    const vid = String(videoId || fallbackCard?.dataset?.videoId || '').trim();
+    if (!vid) {
+        return fallbackCard;
+    }
+    return (
+        document.querySelector(`.card[data-video-id="${CSS.escape(vid)}"]`)
+        || fallbackCard
+    );
+}
 
 function ensureProcessDetailsPopup() {
 
@@ -2789,18 +2820,23 @@ function ensureProcessDetailsPopup() {
     const closePopup = () => {
         popup.hidden = true;
         processingDetailsPopupCard = null;
+        processingDetailsPopupVideoId = null;
     };
 
     popup.querySelector('.process-details-close').onclick = closePopup;
     popup.querySelector('.process-details-cancel').onclick = closePopup;
     popup.querySelector('.process-details-backdrop').onclick = closePopup;
-    popup.querySelector('.process-details-stop').onclick = () => {
-        processingDetailsPopupCard
-            ?.querySelector('.stop-process-btn')
-            ?.click();
+    popup.querySelector('.process-details-stop').onclick = async () => {
+        const targetCard = resolveLiveCard(processingDetailsPopupVideoId, processingDetailsPopupCard);
+        const vid = String(processingDetailsPopupVideoId || targetCard?.dataset?.videoId || '').trim();
+        const liveVideo = (vid ? getVideoById(vid) : null)
+            || targetCard?._videoRef
+            || (vid ? { video_id: vid } : null);
+        if (!liveVideo && !targetCard) return;
+        await stopVideoProcess(liveVideo || { video_id: vid }, targetCard);
     };
     popup.querySelector('.process-details-resume').onclick = () => {
-        const targetCard = processingDetailsPopupCard;
+        const targetCard = resolveLiveCard(processingDetailsPopupVideoId, processingDetailsPopupCard);
         if (!targetCard) return;
         const retry = targetCard._lastProcessRetry;
         if (retry) {
@@ -2882,11 +2918,20 @@ function syncProcessDetailsPopup(
     options = {}
 ) {
 
-    if (
-        !processingDetailsPopup
-        || processingDetailsPopupCard !== card
-    ) {
+    const cardVid = String(card?.dataset?.videoId || '').trim();
+    const matchesPopup = Boolean(
+        processingDetailsPopup
+        && !processingDetailsPopup.hidden
+        && (
+            processingDetailsPopupCard === card
+            || (processingDetailsPopupVideoId && cardVid && processingDetailsPopupVideoId === cardVid)
+        )
+    );
+    if (!matchesPopup) {
         return;
+    }
+    if (card?.isConnected) {
+        processingDetailsPopupCard = card;
     }
 
     const popup = processingDetailsPopup;
@@ -2896,10 +2941,10 @@ function syncProcessDetailsPopup(
     const stage = options.stage
         ?? card.querySelector('.progress-stage')?.textContent
         ?? 'Đang chuẩn bị';
-    const log = card.querySelector('.log')?.textContent?.trim();
     const isError = Boolean(options.error);
     const finished = Boolean(options.finished);
     const stopped = Boolean(options.stopped);
+    const stopping = Boolean(options.stopping);
     const stopButton = card.querySelector('.stop-process-btn');
 
     popup.querySelector('.process-details-percent').textContent = percent;
@@ -2908,9 +2953,11 @@ function syncProcessDetailsPopup(
         ? 'Đã xảy ra lỗi'
         : stopped
             ? 'Đã dừng'
-            : finished
-                ? 'Hoàn tất'
-                : 'Đang xử lý';
+            : stopping
+                ? 'Đang dừng'
+                : finished
+                    ? 'Hoàn tất'
+                    : 'Đang xử lý';
     const repairLink = popup.querySelector('.process-details-google-reconnect');
     const repair = isError ? geminiRepairType(stage) : null;
     repairLink.hidden = !repair;
@@ -2923,14 +2970,21 @@ function syncProcessDetailsPopup(
     popup.classList.toggle('is-complete', finished || stopped);
 
     const popupStop = popup.querySelector('.process-details-stop');
-    popupStop.hidden = Boolean(
-        isError
-        || finished
-        || stopped
-        || !stopButton
-        || stopButton.style.display === 'none'
+    const isActivelyRunning = Boolean(
+        !isError
+        && !finished
+        && !stopped
+        && (
+            card.classList.contains('is-processing')
+            || (stopButton && stopButton.style.display !== 'none')
+        )
     );
-    popupStop.disabled = Boolean(stopButton?.disabled);
+    popupStop.hidden = !isActivelyRunning;
+    const isStopDisabled = Boolean(stopping || stopButton?.disabled);
+    popupStop.disabled = isStopDisabled;
+    popupStop.innerHTML = isStopDisabled
+        ? `${uiIcon('stop', 15)} Đang dừng…`
+        : `${uiIcon('stop', 15)} Dừng xử lý`;
 
     const popupResume = popup.querySelector('.process-details-resume');
     if (popupResume) {
@@ -2945,20 +2999,22 @@ function openProcessDetailsPopup(
 ) {
 
     const popup = ensureProcessDetailsPopup();
-    processingDetailsPopupCard = card;
+    const liveCard = resolveLiveCard(video?.video_id, card);
+    processingDetailsPopupCard = liveCard;
+    processingDetailsPopupVideoId = String(video?.video_id || liveCard?.dataset?.videoId || '').trim() || null;
 
     popup.querySelector('#processDetailsTitle').textContent = (
         video.title
         || video.video_id
     );
     popup.querySelector('.process-details-source').textContent = (
-        `${video.video_id} · ${card.querySelector('.process-inline-label')?.textContent || 'Đang xử lý'}`
+        `${video.video_id} · ${liveCard.querySelector('.process-inline-label')?.textContent || 'Đang xử lý'}`
     );
     popup.hidden = false;
-    syncProcessDetailsPopup(card, {
-        error: card.classList.contains('has-process-error'),
-        finished: card.classList.contains('has-process-complete'),
-        stopped: card.classList.contains('has-process-stopped'),
+    syncProcessDetailsPopup(liveCard, {
+        error: liveCard.classList.contains('has-process-error'),
+        finished: liveCard.classList.contains('has-process-complete'),
+        stopped: liveCard.classList.contains('has-process-stopped'),
     });
     popup.querySelector('.process-details-close').focus();
 }
@@ -3129,6 +3185,10 @@ async function performProcessVideo(
             ? 'Khởi động Vietsub'
             : 'Khởi động Voice'
         );
+
+    card._activeJob = { videoId: video.video_id, channel, mode };
+    card.dataset.activeChannel = channel;
+    card.dataset.activeMode = mode;
 
     stopButton.style.display =
         'inline-grid';
@@ -3327,87 +3387,148 @@ async function performProcessVideo(
 }
 
 
+function applyStoppedCardState(liveVideo, liveCard, percentText = null) {
+    if (liveVideo) {
+        liveVideo.processing = false;
+        liveVideo.active_mode = null;
+        liveVideo.active_channel = null;
+    }
+    if (!liveCard) return;
+    delete liveCard._activeJob;
+    delete liveCard.dataset.activeChannel;
+    delete liveCard.dataset.activeMode;
+
+    const pct = percentText || liveCard.querySelector('.progress-text')?.textContent || '0%';
+    const stageEl = liveCard.querySelector('.progress-stage');
+    if (stageEl) stageEl.textContent = 'Đã dừng';
+    const stopBtn = liveCard.querySelector('.stop-process-btn');
+    if (stopBtn) {
+        stopBtn.style.display = 'none';
+        stopBtn.disabled = false;
+    }
+    const subBtn = liveCard.querySelector('.sub-btn');
+    if (subBtn) subBtn.disabled = false;
+    const voiceBtn = liveCard.querySelector('.voice-btn');
+    if (voiceBtn) voiceBtn.disabled = false;
+
+    liveCard.classList.remove('is-processing');
+    liveCard.classList.add('has-process-stopped');
+
+    updateInlineProcessStatus(liveCard, pct, 'Đã dừng', 'complete');
+    syncProcessDetailsPopup(liveCard, {
+        stopped: true,
+        percent: pct,
+        stage: 'Đã dừng',
+    });
+}
+
+
 async function stopVideoProcess(
     video,
     card
 ) {
 
-    if (
-        !video.processing
-        || !video.active_mode
-    ) {
+    const liveCard = resolveLiveCard(video?.video_id, card);
+    const vid = String(video?.video_id || liveCard?.dataset?.videoId || '').trim();
+    if (!vid) {
+        return;
+    }
+    const liveVideo = getVideoById(vid) || video || { video_id: vid };
+    const activeJob = liveCard?._activeJob || card?._activeJob || null;
+
+    const isLikelyRunning = Boolean(
+        liveVideo?.processing
+        || video?.processing
+        || activeJob
+        || liveCard?.classList?.contains('is-processing')
+        || liveVideo?.queue_status === 'running'
+        || (processingDetailsPopup && !processingDetailsPopup.hidden && processingDetailsPopupVideoId === vid)
+    );
+    if (!isLikelyRunning) {
         return;
     }
 
     const channel = (
-        video.active_channel
-        || card
-            .querySelector(
-                '.channel'
-            )
-            ?.value
+        activeJob?.channel
+        || liveCard?.dataset?.activeChannel
+        || liveVideo?.active_channel
+        || video?.active_channel
+        || liveVideo?.channel_key
+        || liveCard?.querySelector('.channel')?.value
         || 'default'
     );
 
-    const mode = (
-        video.active_mode
+    const rawMode = (
+        activeJob?.mode
+        || liveCard?.dataset?.activeMode
+        || liveVideo?.active_mode
+        || video?.active_mode
+        || liveVideo?.queue_mode
+        || 'auto'
     );
+    const mode = (rawMode === 'subtitle' || rawMode === 'voiceover' || rawMode === 'both') ? rawMode : 'auto';
 
-    const button = (
-        card.querySelector(
-            '.stop-process-btn'
-        )
-    );
+    const button = liveCard?.querySelector('.stop-process-btn') || null;
+    const stage = liveCard?.querySelector('.progress-stage') || null;
 
-    const stage = (
-        card.querySelector(
-            '.progress-stage'
-        )
-    );
+    if (button) {
+        button.disabled = true;
+    }
+    if (stage) {
+        stage.textContent = 'Đang dừng...';
+    }
 
-    button.disabled =
-        true;
-
-    stage.textContent =
-        'Đang dừng...';
-
-    updateInlineProcessStatus(
-        card,
-        card.querySelector('.progress-text')?.textContent || '…',
-        'Đang dừng...'
-    );
-
-    syncProcessDetailsPopup(
-        card,
-        {
-            stage: 'Đang dừng...'
-        }
-    );
+    if (liveCard) {
+        updateInlineProcessStatus(
+            liveCard,
+            liveCard.querySelector('.progress-text')?.textContent || '…',
+            'Đang dừng...'
+        );
+        syncProcessDetailsPopup(
+            liveCard,
+            {
+                stopping: true,
+                stage: 'Đang dừng...'
+            }
+        );
+    }
 
     try {
-
-        await apiJson(
+        const res = await apiJson(
             (
-                `/api/process/${encodeURIComponent(video.video_id)}/stop`
+                `/api/process/${encodeURIComponent(vid)}/stop`
                 + `?channel=${encodeURIComponent(channel)}`
                 + `&mode=${encodeURIComponent(mode)}`
             ),
             {
-                method:
-                    'POST'
+                method: 'POST'
             }
         );
 
-    } catch (
-        error
-    ) {
+        if (isQueueWorkspace || liveVideo?.queue_status === 'running') {
+            controlQueueFromCard('cancel', liveVideo?.queue_item_id || null, vid).catch(() => {});
+        }
 
-        button.disabled =
-            false;
-
-        alert(
-            error.message
-        );
+        if (res?.already_finished || res?.status === 'cancelled' || res?.status === 'stopped') {
+            applyStoppedCardState(liveVideo, liveCard);
+        }
+    } catch (error) {
+        const msg = String(error?.message || '');
+        const isNotRunning = error?.status === 404 || /không tìm thấy tiến trình/i.test(msg);
+        if (isNotRunning) {
+            if (isQueueWorkspace || liveVideo?.queue_status === 'running') {
+                controlQueueFromCard('cancel', liveVideo?.queue_item_id || null, vid).catch(() => {});
+            }
+            applyStoppedCardState(liveVideo, liveCard);
+            return;
+        }
+        if (button) {
+            button.disabled = false;
+        }
+        if (liveCard) {
+            syncProcessDetailsPopup(liveCard, { stopping: false });
+        }
+        alert(msg || 'Không dừng được tiến trình xử lý.');
     }
 }
 
@@ -3419,65 +3540,13 @@ async function pollProcess(
     mode
 ) {
 
-    const subButton = (
-        card
-        .querySelector(
-            '.sub-btn'
-        )
-    );
-
-    const voiceButton = (
-        card
-        .querySelector(
-            '.voice-btn'
-        )
-    );
-
-    const progressBar = (
-        card
-        .querySelector(
-            '.progress-bar'
-        )
-    );
-
-    const progressText = (
-        card
-        .querySelector(
-            '.progress-text'
-        )
-    );
-
-    const progressStage = (
-        card
-        .querySelector(
-            '.progress-stage'
-        )
-    );
-
-    const stopButton = (
-        card
-        .querySelector(
-            '.stop-process-btn'
-        )
-    );
-
-    const logBox = (
-        card
-        .querySelector(
-            '.log'
-        )
-    );
-
-    const dynamicResults = (
-        card
-        .querySelector(
-            '.dynamic-results'
-        )
-    );
-
     let consecutivePollErrors = 0;
 
     while (true) {
+
+        if (signal?.aborted) {
+            return;
+        }
 
         await new Promise(
             resolve =>
@@ -3486,6 +3555,10 @@ async function pollProcess(
                     1500
                 )
         );
+
+        if (signal?.aborted) {
+            return;
+        }
 
         const url = (
             `/api/process/${encodeURIComponent(video.video_id)}`
@@ -3503,12 +3576,26 @@ async function pollProcess(
             }
             consecutivePollErrors = 0;
         } catch (pollErr) {
+            if (signal?.aborted || pollErr?.name === 'AbortError') {
+                return;
+            }
             consecutivePollErrors += 1;
             if (consecutivePollErrors <= 15) {
                 continue;
             }
             throw pollErr;
         }
+
+        const liveCard = resolveLiveCard(video.video_id, card);
+        const liveVideo = getVideoById(video.video_id) || video;
+        const subButton = liveCard?.querySelector('.sub-btn');
+        const voiceButton = liveCard?.querySelector('.voice-btn');
+        const progressBar = liveCard?.querySelector('.progress-bar');
+        const progressText = liveCard?.querySelector('.progress-text');
+        const progressStage = liveCard?.querySelector('.progress-stage');
+        const stopButton = liveCard?.querySelector('.stop-process-btn');
+        const logBox = liveCard?.querySelector('.log');
+        const dynamicResults = liveCard?.querySelector('.dynamic-results');
 
         const percent = (
             Number(
@@ -3517,29 +3604,35 @@ async function pollProcess(
             )
         );
 
-        progressBar.style.width =
-            `${percent}%`;
+        if (liveCard) {
+            liveCard._activeJob = { videoId: video.video_id, channel, mode };
+            liveCard.dataset.activeChannel = channel;
+            liveCard.dataset.activeMode = mode;
+        }
 
-        progressText.textContent =
-            `${percent}%`;
-
-        progressStage.textContent =
-            (
+        if (progressBar) progressBar.style.width = `${percent}%`;
+        if (progressText) progressText.textContent = `${percent}%`;
+        if (progressStage) {
+            progressStage.textContent = (
                 data.message
                 || data.stage
                 || 'Đang xử lý'
             );
+        }
 
-        updateInlineProcessStatus(
-            card,
-            `${percent}%`,
-            data.message
-            || data.stage
-            || 'Đang xử lý'
-        );
+        if (liveCard) {
+            updateInlineProcessStatus(
+                liveCard,
+                `${percent}%`,
+                data.message
+                || data.stage
+                || 'Đang xử lý'
+            );
+        }
 
         if (
-            data.log_tail
+            logBox
+            && data.log_tail
             && data.log_tail.length
         ) {
 
@@ -3552,9 +3645,11 @@ async function pollProcess(
                 logBox.scrollHeight;
         }
 
-        syncProcessDetailsPopup(
-            card
-        );
+        if (liveCard) {
+            syncProcessDetailsPopup(
+                liveCard
+            );
+        }
 
         if (
             data.status
@@ -3562,77 +3657,59 @@ async function pollProcess(
         ) {
             window.dispatchEvent(new CustomEvent('reupai:billing-changed'));
 
-            progressBar.style.width =
-                '100%';
+            if (progressBar) progressBar.style.width = '100%';
+            if (progressText) progressText.textContent = '100%';
+            if (progressStage) progressStage.textContent = data.message || 'Hoàn tất';
+            if (stopButton) stopButton.style.display = 'none';
 
-            progressText.textContent =
-                '100%';
-
-            progressStage.textContent =
-                data.message || 'Hoàn tất';
-
-            stopButton.style.display =
-                'none';
-
-            video.processing =
-                false;
-
-            video.active_mode =
-                null;
-
-            video.active_channel =
-                null;
+            liveVideo.processing = false;
+            liveVideo.active_mode = null;
+            liveVideo.active_channel = null;
 
             if (
                 mode
                 === 'subtitle' && data.output_format !== 'srt'
             ) {
-
-                video.has_subtitle_result =
-                    true;
-
+                liveVideo.has_subtitle_result = true;
             } else if (mode === 'voiceover') {
-
-                video.has_voice_result =
-                    true;
+                liveVideo.has_voice_result = true;
             }
 
             if (data.output_format === 'srt') {
-                video.has_srt_result = true;
+                liveVideo.has_srt_result = true;
             }
             if (dynamicResults) dynamicResults.innerHTML = '';
 
-            renderCardResultRow(card, video);
+            if (liveCard) {
+                delete liveCard._activeJob;
+                delete liveCard.dataset.activeChannel;
+                delete liveCard.dataset.activeMode;
+                renderCardResultRow(liveCard, liveVideo);
+                if (subButton) subButton.disabled = false;
+                if (voiceButton) voiceButton.disabled = false;
+                liveCard.classList.remove('is-processing');
+                liveCard.classList.add('has-process-complete');
 
-            subButton.disabled =
-                false;
+                updateInlineProcessStatus(
+                    liveCard,
+                    '100%',
+                    'Đã hoàn tất',
+                    'complete'
+                );
 
-            voiceButton.disabled =
-                false;
+                syncProcessDetailsPopup(
+                    liveCard,
+                    {
+                        finished: true,
+                        percent: '100%',
+                        stage: progressStage?.textContent || 'Hoàn tất'
+                    }
+                );
+            }
 
-            card.classList.remove(
-                'is-processing'
-            );
-
-            card.classList.add(
-                'has-process-complete'
-            );
-
-            updateInlineProcessStatus(
-                card,
-                '100%',
-                'Đã hoàn tất',
-                'complete'
-            );
-
-            syncProcessDetailsPopup(
-                card,
-                {
-                    finished: true,
-                    percent: '100%',
-                    stage: progressStage.textContent
-                }
-            );
+            if (isQueueWorkspace) {
+                dispatchQueueUpdated({ showToast: false });
+            }
 
             return;
         }
@@ -3642,77 +3719,37 @@ async function pollProcess(
             === 'stopping'
         ) {
 
-            progressStage.textContent =
-                'Đang dừng tiến trình...';
+            if (progressStage) progressStage.textContent = 'Đang dừng tiến trình...';
+            if (stopButton) stopButton.disabled = true;
 
-            stopButton.disabled =
-                true;
+            if (liveCard) {
+                updateInlineProcessStatus(
+                    liveCard,
+                    `${percent}%`,
+                    'Đang dừng...'
+                );
 
-            updateInlineProcessStatus(
-                card,
-                `${percent}%`,
-                'Đang dừng...'
-            );
-
-            syncProcessDetailsPopup(
-                card,
-                {
-                    stage: 'Đang dừng...'
-                }
-            );
+                syncProcessDetailsPopup(
+                    liveCard,
+                    {
+                        stopping: true,
+                        stage: 'Đang dừng...'
+                    }
+                );
+            }
 
             continue;
         }
 
         if (
-            data.status
-            === 'cancelled'
+            data.status === 'cancelled'
+            || data.status === 'stopped'
         ) {
 
-            video.processing =
-                false;
-
-            video.active_mode =
-                null;
-
-            video.active_channel =
-                null;
-
-            progressStage.textContent =
-                'Đã dừng';
-
-            stopButton.style.display =
-                'none';
-
-            subButton.disabled =
-                false;
-
-            voiceButton.disabled =
-                false;
-
-            card.classList.remove(
-                'is-processing'
-            );
-
-            card.classList.add(
-                'has-process-stopped'
-            );
-
-            updateInlineProcessStatus(
-                card,
-                `${percent}%`,
-                'Đã dừng',
-                'complete'
-            );
-
-            syncProcessDetailsPopup(
-                card,
-                {
-                    stopped: true,
-                    percent: `${percent}%`,
-                    stage: 'Đã dừng'
-                }
-            );
+            applyStoppedCardState(liveVideo, liveCard, `${percent}%`);
+            if (isQueueWorkspace) {
+                dispatchQueueUpdated({ showToast: false });
+            }
 
             return;
         }
@@ -3723,52 +3760,40 @@ async function pollProcess(
             === 'failed'
         ) {
 
-            progressStage.textContent = `Lỗi · ${data.message || 'Pipeline thất bại.'}`;
+            if (progressStage) progressStage.textContent = `Lỗi · ${data.message || 'Pipeline thất bại.'}`;
 
-            video.processing =
-                false;
+            liveVideo.processing = false;
+            liveVideo.active_mode = null;
+            liveVideo.active_channel = null;
+            liveVideo.db_status = 'failed';
 
-            video.active_mode =
-                null;
+            if (stopButton) stopButton.style.display = 'none';
+            if (subButton) subButton.disabled = false;
+            if (voiceButton) voiceButton.disabled = false;
 
-            video.active_channel =
-                null;
+            if (liveCard) {
+                delete liveCard._activeJob;
+                delete liveCard.dataset.activeChannel;
+                delete liveCard.dataset.activeMode;
+                liveCard.classList.remove('is-processing');
+                liveCard.classList.add('has-process-error');
 
-            stopButton.style.display =
-                'none';
+                updateInlineProcessStatus(
+                    liveCard,
+                    'Lỗi',
+                    'Xem chi tiết lỗi',
+                    'error'
+                );
 
-            video.db_status =
-                'failed';
-
-            subButton.disabled =
-                false;
-
-            voiceButton.disabled =
-                false;
-
-            card.classList.remove(
-                'is-processing'
-            );
-
-            card.classList.add(
-                'has-process-error'
-            );
-
-            updateInlineProcessStatus(
-                card,
-                'Lỗi',
-                'Xem chi tiết lỗi',
-                'error'
-            );
-
-            syncProcessDetailsPopup(
-                card,
-                {
-                    error: true,
-                    percent: `${percent}%`,
-                    stage: data.message || 'Pipeline thất bại.'
-                }
-            );
+                syncProcessDetailsPopup(
+                    liveCard,
+                    {
+                        error: true,
+                        percent: `${percent}%`,
+                        stage: data.message || 'Pipeline thất bại.'
+                    }
+                );
+            }
 
             throw new Error(
                 data.message
@@ -4116,13 +4141,15 @@ async function apiJson(
 
     if (!response.ok) {
 
-        throw new Error(
+        const err = new Error(
             data.detail
             || (
                 'HTTP '
                 + response.status
             )
         );
+        err.status = response.status;
+        throw err;
     }
 
     return data;
@@ -14044,6 +14071,10 @@ async function resumeActiveJobs() {
             video.active_channel =
                 channel;
 
+            card._activeJob = { videoId: video.video_id, channel, mode };
+            card.dataset.activeChannel = channel;
+            card.dataset.activeMode = mode;
+
             const progressWrap = (
                 card.querySelector(
                     '.progress-wrap'
@@ -14056,6 +14087,21 @@ async function resumeActiveJobs() {
                     'none';
             }
 
+            const stopBtn = card.querySelector('.stop-process-btn');
+            if (stopBtn) {
+                stopBtn.style.display = 'inline-grid';
+                stopBtn.disabled = job.status === 'stopping';
+            }
+            const subBtn = card.querySelector('.sub-btn');
+            if (subBtn) subBtn.disabled = true;
+            const voiceBtn = card.querySelector('.voice-btn');
+            if (voiceBtn) voiceBtn.disabled = true;
+
+            card.classList.remove(
+                'has-process-error',
+                'has-process-complete',
+                'has-process-stopped'
+            );
             card.classList.add(
                 'is-processing'
             );
@@ -14065,6 +14111,9 @@ async function resumeActiveJobs() {
                 job.progress != null ? `${Math.round(Number(job.progress))}%` : '…',
                 job.stage || (mode === 'subtitle' ? 'Đang làm Vietsub' : 'Đang tạo Voice')
             );
+            syncProcessDetailsPopup(card, {
+                stopping: job.status === 'stopping',
+            });
 
             if (!alreadyPolling) {
                 pollProcess(

@@ -2290,7 +2290,7 @@ def ticket_media(ticket: str, origin: Annotated[str | None, Header()] = None):
 # ---------------------------------------------------------------------------
 # Desktop Power Suite: Hardware Telemetry, Batch Queue, Storage & Notifications
 # ---------------------------------------------------------------------------
-from services.batch_queue import desktop_batch_queue
+from services.batch_queue import QueueItemCancelled, desktop_batch_queue
 from services.desktop_notifications import (
     load_desktop_prefs,
     notify_desktop,
@@ -2347,26 +2347,40 @@ def _run_queued_batch_item(item: dict[str, Any]) -> None:
         deadline = time.time() + 6 * 3600
         finished = False
         while time.time() < deadline:
-            time.sleep(2.0)
+            time.sleep(1.0)
             st = api_process_status(video_id=video_id, channel=channel, mode=mode)
             status = str((st or {}).get("status") or "").lower()
-            raw_pct = int((st or {}).get("progress") or 0)
+            raw_pct = int((st or {}).get("percent") or (st or {}).get("progress") or 0)
             scaled_pct = int(((mode_idx * 100) + raw_pct) / max(1, len(modes)))
-            stage_txt = str((st or {}).get("stage") or (st or {}).get("message") or "").strip()
+            stage_txt = str((st or {}).get("message") or (st or {}).get("stage") or "").strip()
             desktop_batch_queue.update_progress(item_id, progress=scaled_pct, stage=stage_txt or f"Đang xử lý ({mode})")
             if status in {"completed", "done"}:
                 finished = True
                 break
-            if status in {"failed", "error", "stopped", "cancelled"}:
+            if status in {"stopped", "cancelled"}:
+                raise QueueItemCancelled("Đã dừng xử lý theo yêu cầu.")
+            if status in {"failed", "error"}:
                 detail = str((st or {}).get("error") or (st or {}).get("message") or f"Job {status}")
                 raise RuntimeError(detail)
         if not finished:
             raise RuntimeError("Quá thời gian chờ xử lý video trong hàng đợi.")
 
 
+def _cancel_queued_batch_item(item: dict[str, Any]) -> None:
+    video_id = str(item.get("video_id") or "").strip()
+    channel = str(item.get("channel") or "default")
+    mode = str(item.get("mode") or "auto")
+    if not video_id:
+        return
+    try:
+        api_process_stop(video_id=video_id, channel=channel, mode=mode)
+    except HTTPException:
+        pass
+
+
 @app.on_event("startup")
 def _start_desktop_power_suite() -> None:
-    desktop_batch_queue.start(_run_queued_batch_item)
+    desktop_batch_queue.start(_run_queued_batch_item, cancel_handler=_cancel_queued_batch_item)
     threading.Thread(target=run_startup_cleanup, name="reupai-storage-sweep", daemon=True).start()
 
 
