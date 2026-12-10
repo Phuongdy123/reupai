@@ -295,30 +295,30 @@ body.theme-xports .source-youtube-banner.is-gemini .btn.primary:hover:not(:disab
   color: var(--ds-white);
 }
 body.theme-xports .source-youtube-banner.is-youtube {
-  border-color: rgb(255 255 255 / 26%);
-  background: linear-gradient(135deg, rgb(255 255 255 / 10%), var(--ds-surface));
-  box-shadow: inset 3px 0 0 #ffffff;
+  border-color: rgb(239 68 68 / 38%);
+  background: linear-gradient(135deg, rgb(220 38 38 / 14%), var(--ds-surface));
+  box-shadow: inset 3px 0 0 #ef4444;
 }
 body.theme-xports .source-youtube-banner.is-youtube small {
-  color: var(--ds-gray-16);
+  color: #fca5a5;
 }
 body.theme-xports .source-youtube-banner.is-youtube .btn.primary {
-  border-color: #ffffff;
-  background: #f2f2f3;
-  color: #09090a;
+  border-color: #ef4444;
+  background: #dc2626;
+  color: var(--ds-white);
 }
 body.theme-xports .source-youtube-banner.is-youtube .btn.primary:hover:not(:disabled) {
-  border-color: #ffffff;
-  background: #ffffff;
-  color: #09090a;
+  border-color: #f87171;
+  background: #ef4444;
+  color: var(--ds-white);
 }
 body.theme-xports .source-youtube-banner.is-youtube.is-connected {
-  border-color: rgb(255 255 255 / 26%);
-  background: linear-gradient(135deg, rgb(255 255 255 / 10%), var(--ds-surface));
-  box-shadow: inset 3px 0 0 #ffffff;
+  border-color: rgb(239 68 68 / 38%);
+  background: linear-gradient(135deg, rgb(220 38 38 / 14%), var(--ds-surface));
+  box-shadow: inset 3px 0 0 #ef4444;
 }
 body.theme-xports .source-youtube-banner.is-youtube.is-connected small {
-  color: var(--ds-gray-16);
+  color: #fca5a5;
 }
 body.theme-xports .source-youtube-banner small {
   display: block;
@@ -709,9 +709,9 @@ body.theme-xports .compact-video-card .compact-badges .badge {
   padding: 3px 8px !important;
 }
 body.theme-xports .compact-video-card .compact-badges .badge.ok {
-  border-color: rgb(255 255 255 / 32%) !important;
-  background: rgb(255 255 255 / 12%) !important;
-  color: #f2f2f3 !important;
+  border-color: rgb(239 68 68 / 42%) !important;
+  background: rgb(220 38 38 / 14%) !important;
+  color: #fca5a5 !important;
 }
 body.theme-xports .compact-video-card .select-visual {
   border-color: var(--ds-border-strong) !important;
@@ -852,14 +852,14 @@ body.theme-xports #videos .compact-video-card .card-result-row .result-chip:hove
   color: #ffffff !important;
 }
 body.theme-xports #videos .compact-video-card .card-result-row .result-chip.result-download-btn {
-  border-color: #ffffff !important;
-  background: #f2f2f3 !important;
-  color: #09090a !important;
+  border-color: rgb(239 68 68 / 38%) !important;
+  background: rgb(220 38 38 / 12%) !important;
+  color: #fecaca !important;
 }
 body.theme-xports #videos .compact-video-card .card-result-row .result-chip.result-download-btn:hover {
-  border-color: #ffffff !important;
-  background: #ffffff !important;
-  color: #09090a !important;
+  border-color: rgb(239 68 68 / 60%) !important;
+  background: rgb(220 38 38 / 22%) !important;
+  color: #ffffff !important;
 }
 body.theme-xports #videos .compact-video-card .card-result-row .result-youtube-btn {
   display: inline-flex !important;
@@ -960,13 +960,13 @@ body.theme-xports #processConfigDialog .process-wizard-step b {
   flex-shrink: 0;
 }
 body.theme-xports #processConfigDialog .process-wizard-step.is-active {
-  border-color: rgba(255, 255, 255, 0.6);
-  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(239, 68, 68, 0.7);
+  background: rgba(239, 68, 68, 0.14);
   color: #ffffff;
 }
 body.theme-xports #processConfigDialog .process-wizard-step.is-active b {
-  background: #f2f2f3;
-  color: #09090a;
+  background: #ef4444;
+  color: #ffffff;
 }
 body.theme-xports #processConfigDialog .process-wizard-step.is-done {
   border-color: rgba(255, 255, 255, 0.25);
@@ -1067,20 +1067,20 @@ body.theme-xports #videos .compact-video-card :is(.sub-btn.action-primary, .voic
   transform: translateY(-1px);
 }
 body.theme-xports #videos .compact-video-card.is-processing {
-  border: 1.5px solid #ffffff !important;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.10), rgba(16, 17, 24, 0.94)) !important;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25), 0 12px 32px rgba(0, 0, 0, 0.4) !important;
+  border: 1.5px solid #ef4444 !important;
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.12), rgba(16, 17, 24, 0.94)) !important;
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.35), 0 12px 32px rgba(239, 68, 68, 0.24) !important;
 }
 body.theme-xports .compact-video-card .mini-result {
   border: 1px solid var(--ds-border-strong) !important;
   background: var(--ds-surface-raised) !important;
   color: var(--ds-text-secondary) !important;
-  box-shadow: inset 2px 0 0 #ffffff !important;
+  box-shadow: inset 2px 0 0 #ef4444 !important;
 }
 body.theme-xports .compact-video-card .mini-result:hover {
-  border-color: rgb(255 255 255 / 45%) !important;
-  background: rgb(255 255 255 / 12%) !important;
-  color: #ffffff !important;
+  border-color: rgb(239 68 68 / 45%) !important;
+  background: rgb(220 38 38 / 14%) !important;
+  color: #fca5a5 !important;
 }
 body.theme-xports #videos .compact-video-card .more-menu > summary {
   width: var(--ds-control-h-sm) !important;
@@ -1421,14 +1421,14 @@ body.theme-xports .feedback-modal p {
   100% { background-position: -100% 0; }
 }
 
-/* ---------- 8. Monochrome White/Black Highlights ---------- */
+/* ---------- 8. Replace Remaining Green Accents With Red ---------- */
 body.theme-xports :is(.badge.ok, .status.completed, .status-chip.completed, .notice-banner, .btn.green, .green, .follow-source-btn) {
-  border-color: rgb(255 255 255 / 30%) !important;
-  background: rgb(255 255 255 / 10%) !important;
-  color: #f2f2f3 !important;
+  border-color: rgb(239 68 68 / 34%) !important;
+  background: rgb(220 38 38 / 13%) !important;
+  color: #fca5a5 !important;
 }
 body.theme-xports .gemini-project-picker {
-  box-shadow: inset 3px 0 0 #ffffff !important;
+  box-shadow: inset 3px 0 0 #ef4444 !important;
 }
 
 /* ---------- 9. Fix Modal Stacking Context Above Sidebar ---------- */

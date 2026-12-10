@@ -54,7 +54,7 @@ const PLATFORM_BADGE_STYLE = {
 };
 
 const SAFETY_STYLE = {
-  safe: { bg: "rgb(255 255 255 / 8%)", border: "rgb(255 255 255 / 26%)", color: "#f2f2f3" },
+  safe: { bg: "rgb(220 38 38 / 14%)", border: "rgb(239 68 68 / 42%)", color: "#fecaca" },
   caution: { bg: "rgb(245 158 11 / 16%)", border: "rgb(245 158 11 / 45%)", color: "#fde68a" },
   risk: { bg: "rgb(239 68 68 / 22%)", border: "rgb(239 68 68 / 60%)", color: "#fca5a5" },
 };
@@ -466,9 +466,9 @@ export function DiscoverPage() {
   const pillBtn = (active) => ({
     padding: "4px 10px",
     borderRadius: "7px 2px 7px 2px",
-    border: `1px solid ${active ? "#ffffff" : "rgb(255 255 255 / 11%)"}`,
-    background: active ? "#f2f2f3" : "rgb(255 255 255 / 4%)",
-    color: active ? "#09090a" : "#cbd5e1",
+    border: `1px solid ${active ? "rgb(239 68 68 / 62%)" : "rgb(255 255 255 / 11%)"}`,
+    background: active ? "rgb(220 38 38 / 18%)" : "rgb(255 255 255 / 4%)",
+    color: active ? "#fecaca" : "#cbd5e1",
     fontSize: "11.5px",
     fontWeight: active ? 700 : 500,
     cursor: "pointer",
@@ -491,13 +491,13 @@ export function DiscoverPage() {
                   textAlign: "left",
                   padding: "10px 12px",
                   borderRadius: "10px 3px 10px 3px",
-                  border: `1px solid ${active ? "rgb(255 255 255 / 65%)" : "rgb(255 255 255 / 9%)"}`,
-                  background: active ? "linear-gradient(135deg, rgb(255 255 255 / 12%), rgb(17 17 20 / 92%))" : "rgb(255 255 255 / 2%)",
+                  border: `1px solid ${active ? "rgb(239 68 68 / 60%)" : "rgb(255 255 255 / 9%)"}`,
+                  background: active ? "linear-gradient(135deg, rgb(220 38 38 / 16%), rgb(17 17 20 / 92%))" : "rgb(255 255 255 / 2%)",
                   color: "#f1f5f9",
                   cursor: "pointer",
                 }}
               >
-                <strong style={{ display: "block", fontSize: "12.5px", color: active ? "#ffffff" : "#f8fafc" }}>{tab.label}</strong>
+                <strong style={{ display: "block", fontSize: "12.5px", color: active ? "#fca5a5" : "#f8fafc" }}>{tab.label}</strong>
                 <small className="muted" style={{ display: "block", fontSize: "11px", marginTop: "2px", lineHeight: 1.35 }}>{tab.desc}</small>
               </button>
             );
@@ -545,7 +545,7 @@ export function DiscoverPage() {
               className="btn"
               disabled={loading || !connected}
               onClick={() => { setLicenseFilter("cc"); runSearch(null, { licenseFilter: "cc" }); }}
-              style={{ minHeight: "38px", borderColor: "rgb(255 255 255 / 35%)", color: "#f2f2f3" }}
+              style={{ minHeight: "38px", borderColor: "rgb(239 68 68 / 45%)", color: "#fca5a5" }}
             >
               Lọc CC BY sạch
             </button>
@@ -674,7 +674,7 @@ export function DiscoverPage() {
                 Tìm thấy: <strong>{videos.length}</strong> video
                 {page > 1 && <span className="muted"> (Trang 1–{page})</span>}
               </span>
-              <span>Series dài tập: <strong style={{ color: "#ffffff" }}>{seriesCount}</strong></span>
+              <span>Series dài tập: <strong style={{ color: "#fca5a5" }}>{seriesCount}</strong></span>
               {result.median_views > 0 && <span>Trung vị: <strong>{formatViews(result.median_views)} view</strong></span>}
               {outlierCount > 0 && <span>Đột biến (≥2×): <strong style={{ color: "#fcd34d" }}>{outlierCount}</strong></span>}
             </div>
@@ -719,7 +719,7 @@ export function DiscoverPage() {
                     flexDirection: "column",
                     borderRadius: "10px 3px 10px 3px",
                     overflow: "hidden",
-                    border: `1px solid ${checked ? "rgb(255 255 255 / 65%)" : "rgb(255 255 255 / 9%)"}`,
+                    border: `1px solid ${checked ? "rgb(239 68 68 / 65%)" : "rgb(255 255 255 / 9%)"}`,
                     background: "#111114",
                   }}
                 >
@@ -731,7 +731,7 @@ export function DiscoverPage() {
                     )}
                     {/* TOP-LEFT PLATFORM SOURCE BADGE + SERIES + OUTLIER */}
                     <span style={{ position: "absolute", left: "8px", top: "8px", display: "inline-flex", gap: "5px", alignItems: "center", flexWrap: "wrap", maxWidth: "calc(100% - 16px)" }}>
-                      <input type="checkbox" checked={checked} onChange={() => {}} aria-label={`Chọn ${v.title}`} style={{ width: "15px", height: "15px", cursor: "pointer", accentColor: "#ffffff" }} />
+                      <input type="checkbox" checked={checked} onChange={() => {}} aria-label={`Chọn ${v.title}`} style={{ width: "15px", height: "15px", cursor: "pointer", accentColor: "#ef4444" }} />
                       <span style={{ padding: "2px 7px", borderRadius: "6px 2px 6px 2px", background: pBadge.bg, color: pBadge.color, fontSize: "10.5px", fontWeight: 800, boxShadow: "0 2px 6px rgba(0,0,0,0.45)" }}>
                         {v.platform_label || pBadge.label}
                       </span>
@@ -740,7 +740,7 @@ export function DiscoverPage() {
                           type="button"
                           onClick={(ev) => { ev.stopPropagation(); void openSeriesList(v); }}
                           title="Bấm để mở danh sách tất cả các tập trong Series này"
-                          style={{ border: "1px solid #ffffff", padding: "2px 7px", borderRadius: "6px 2px 6px 2px", background: "#f2f2f3", color: "#09090a", fontSize: "10.5px", fontWeight: 800, cursor: "pointer" }}
+                          style={{ border: "1px solid rgba(252, 165, 165, 0.4)", padding: "2px 7px", borderRadius: "6px 2px 6px 2px", background: "rgba(220, 38, 38, 0.94)", color: "#ffffff", fontSize: "10.5px", fontWeight: 800, cursor: "pointer" }}
                         >
                           {v.episodes_count} tập ▾
                         </button>
@@ -749,7 +749,7 @@ export function DiscoverPage() {
                           type="button"
                           onClick={(ev) => { ev.stopPropagation(); void openSeriesList(v); }}
                           title="Bấm để xem toàn bộ danh sách tập / bộ Series của video này"
-                          style={{ border: "1px solid #ffffff", padding: "2px 7px", borderRadius: "6px 2px 6px 2px", background: "#f2f2f3", color: "#09090a", fontSize: "10px", fontWeight: 800, cursor: "pointer" }}
+                          style={{ border: "1px solid rgba(252, 165, 165, 0.4)", padding: "2px 7px", borderRadius: "6px 2px 6px 2px", background: "rgba(220, 38, 38, 0.92)", color: "#ffffff", fontSize: "10px", fontWeight: 800, cursor: "pointer" }}
                         >
                           Series dài tập ▾
                         </button>
@@ -760,7 +760,7 @@ export function DiscoverPage() {
                         </span>
                       )}
                       {v.is_cc && (
-                        <span style={{ padding: "2px 6px", borderRadius: "6px 2px 6px 2px", background: "#f2f2f3", color: "#09090a", fontSize: "10px", fontWeight: 800 }}>
+                        <span style={{ padding: "2px 6px", borderRadius: "6px 2px 6px 2px", background: "rgba(220, 38, 38, 0.92)", color: "#ffffff", fontSize: "10px", fontWeight: 800 }}>
                           CC BY
                         </span>
                       )}
@@ -804,7 +804,7 @@ export function DiscoverPage() {
                         <button
                           type="button"
                           className="btn"
-                          style={{ fontSize: "11px", minHeight: "30px", padding: "0 9px", borderColor: "rgb(255 255 255 / 35%)", color: "#f2f2f3" }}
+                          style={{ fontSize: "11px", minHeight: "30px", padding: "0 9px", borderColor: "rgb(239 68 68 / 48%)", color: "#fca5a5" }}
                           onClick={() => openSeriesList(v)}
                           title="Mở danh sách các tập trong Series của video này"
                         >
@@ -895,10 +895,10 @@ export function DiscoverPage() {
             padding: "18px",
           }}
         >
-          <div style={{ width: "min(860px, 100%)", maxHeight: "88vh", display: "flex", flexDirection: "column", borderRadius: "12px 4px 12px 4px", border: "1px solid rgb(255 255 255 / 22%)", background: "#101013", color: "#f8fafc", overflow: "hidden" }}>
+          <div style={{ width: "min(860px, 100%)", maxHeight: "88vh", display: "flex", flexDirection: "column", borderRadius: "12px 4px 12px 4px", border: "1px solid rgb(239 68 68 / 28%)", background: "#101013", color: "#f8fafc", overflow: "hidden" }}>
             <div style={{ padding: "14px 18px", borderBottom: "1px solid rgb(255 255 255 / 9%)", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px" }}>
               <div>
-                <span style={{ display: "inline-block", padding: "2px 8px", borderRadius: "6px 2px 6px 2px", background: "rgb(255 255 255 / 12%)", border: "1px solid rgb(255 255 255 / 28%)", color: "#ffffff", fontSize: "10.5px", fontWeight: 700, marginBottom: "4px" }}>
+                <span style={{ display: "inline-block", padding: "2px 8px", borderRadius: "6px 2px 6px 2px", background: "rgb(220 38 38 / 18%)", border: "1px solid rgb(239 68 68 / 38%)", color: "#fca5a5", fontSize: "10.5px", fontWeight: 700, marginBottom: "4px" }}>
                   DANH SÁCH SERIES / TẬP PHIM
                 </span>
                 <h3 style={{ margin: 0, fontSize: "16px" }}>{seriesModal.series_title}</h3>
@@ -931,7 +931,7 @@ export function DiscoverPage() {
                 <>
                   {seriesModal.collections?.length > 0 && (
                     <div>
-                      <strong style={{ display: "block", fontSize: "12px", color: "#f2f2f3", marginBottom: "6px" }}>
+                      <strong style={{ display: "block", fontSize: "12px", color: "#fca5a5", marginBottom: "6px" }}>
                         Các Bộ Series khác trên kênh này ({seriesModal.collections.length} bộ):
                       </strong>
                       <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
@@ -988,11 +988,11 @@ export function DiscoverPage() {
                             gap: "10px",
                             padding: "7px 10px",
                             borderRadius: "9px 3px 9px 3px",
-                            border: `1px solid ${isSel ? "rgb(255 255 255 / 55%)" : "rgb(255 255 255 / 8%)"}`,
-                            background: isSel ? "rgb(255 255 255 / 10%)" : "rgb(255 255 255 / 2%)",
+                            border: `1px solid ${isSel ? "rgb(239 68 68 / 58%)" : "rgb(255 255 255 / 8%)"}`,
+                            background: isSel ? "rgb(220 38 38 / 12%)" : "rgb(255 255 255 / 2%)",
                           }}
                         >
-                          <input type="checkbox" checked={isSel} onChange={() => toggleSeriesEp(ep.video_id)} style={{ width: "15px", height: "15px", cursor: "pointer", accentColor: "#ffffff" }} />
+                          <input type="checkbox" checked={isSel} onChange={() => toggleSeriesEp(ep.video_id)} style={{ width: "15px", height: "15px", cursor: "pointer", accentColor: "#ef4444" }} />
                           <span style={{ padding: "2px 7px", borderRadius: "6px 2px 6px 2px", background: "#00aeec", color: "#041b26", fontSize: "10.5px", fontWeight: 800, flexShrink: 0 }}>
                             Tập {ep.episode}
                           </span>
