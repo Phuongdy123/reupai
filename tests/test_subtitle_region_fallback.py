@@ -25,6 +25,73 @@ class SubtitleRegionFallbackTests(unittest.TestCase):
         self.assertEqual(region["blur"]["width"], 360)
         self.assertLess(region["blur"]["height"], 60)
 
+    def test_fast_paced_lower_subtitle_with_brief_pause_leak_passes_confidence(self):
+        # Fast narration (9/10 positive, 2/3 negative gaps with lingering caption) on 360x640
+        obs = [
+            {
+                "sample_type": "positive",
+                "sample_index": i,
+                "time": float(i * 6 + 1),
+                "center_y": 500.0,
+                "center_x": 180.0,
+                "width": float(140 + (i % 4) * 35),
+                "height": 26.0,
+                "x1": 90.0,
+                "x2": float(230 + (i % 4) * 35),
+                "score": 0.90,
+            }
+            for i in range(9)
+        ] + [
+            {
+                "sample_type": "negative",
+                "sample_index": 100 + j,
+                "time": float(j * 20 + 18),
+                "center_y": 500.0,
+                "center_x": 180.0,
+                "width": 160.0,
+                "height": 26.0,
+                "x1": 100.0,
+                "x2": 260.0,
+                "score": 0.88,
+            }
+            for j in range(2)
+        ]
+        metrics = subtitle_detector.score_cluster(
+            obs,
+            positive_frame_count=10,
+            negative_frame_count=3,
+            frame_width=360,
+            frame_height=640,
+            duration=73.0,
+        )
+        self.assertGreaterEqual(metrics["score"], subtitle_detector.MIN_FINAL_CONFIDENCE)
+
+        # Static top-corner UI watermark across all frames stays suppressed
+        corner_obs = [
+            {
+                "sample_type": "positive" if i < 9 else "negative",
+                "sample_index": i,
+                "time": float(i * 6 + 1),
+                "center_y": 40.0,
+                "center_x": 310.0,
+                "width": 65.0,
+                "height": 20.0,
+                "x1": 277.0,
+                "x2": 342.0,
+                "score": 0.92,
+            }
+            for i in range(12)
+        ]
+        corner_metrics = subtitle_detector.score_cluster(
+            corner_obs,
+            positive_frame_count=9,
+            negative_frame_count=3,
+            frame_width=360,
+            frame_height=640,
+            duration=73.0,
+        )
+        self.assertLess(corner_metrics["score"], subtitle_detector.MIN_FINAL_CONFIDENCE)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

@@ -1576,14 +1576,26 @@ def score_cluster(
         * 0.06
     )
 
-    # Chữ UI/logo cố định thường xuất hiện
-    # cả lúc có và không có lời thoại.
+    width_std_ratio = float(np.std(widths) / max(1.0, frame_width))
+    is_dynamic_subtitle = (
+        pos_rate >= 0.65
+        and horizontal_center_score >= 0.60
+        and median_y_ratio >= 0.45
+        and (width_std_ratio >= 0.035 or pos_hits >= 5)
+    )
+
+    # Chữ UI/logo cố định thường xuất hiện cả lúc có và không có lời thoại
+    # với độ rộng gần như không đổi; tránh phạt oan sub video thoại liên tục ít khoảng lặng.
     if (
         negative_frame_count > 0
         and neg_rate >= 0.58
     ):
-
-        final_score *= 0.58
+        if negative_frame_count >= 4 and neg_rate >= 0.78 and not (width_std_ratio >= 0.045 and median_y_ratio >= 0.50):
+            final_score *= 0.58
+        elif not is_dynamic_subtitle and negative_frame_count >= 3:
+            final_score *= 0.58
+        else:
+            final_score *= 0.88
 
     x_std_ratio = float(np.std(centers_x) / max(1.0, frame_width))
     # Nhãn/watermark góc hẹp ép sát và đứng im cố định ở mép trái/phải không phải subtitle hội thoại.
