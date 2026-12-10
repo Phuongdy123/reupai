@@ -602,13 +602,15 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     <small>File SRT được tải riêng trong Thành phẩm hoặc ngay trên thẻ video.</small>
                 </label>
 
-                <label class="process-source-language-field">Ngôn ngữ file SRT xuất ra
+                <label class="process-source-language-field">Định dạng file SRT xuất ra
                     <select id="processSrtLanguageMode">
+                        <option value="script">Tiếng Việt có chủ ngữ / nhân vật (Tôi: &quot;...&quot;)</option>
                         <option value="bilingual">Song ngữ (Trung / gốc + Tiếng Việt)</option>
-                        <option value="vi">Chỉ Tiếng Việt</option>
+                        <option value="bilingual_script">Song ngữ + Chủ ngữ / nhân vật</option>
+                        <option value="vi">Chỉ Tiếng Việt (thuần thoại)</option>
                         <option value="source">Chỉ Tiếng Trung / gốc</option>
                     </select>
-                    <small>Hỗ trợ UTF-8 BOM mở chuẩn trên Notepad, CapCut, Premiere &amp; VLC.</small>
+                    <small>Tự gắn chủ ngữ nhân vật cho lời thoại (giữ lời dẫn tự nhiên), hỗ trợ UTF-8 BOM mở chuẩn trên Notepad &amp; CapCut.</small>
                 </label>
 
                 <label class="process-source-language-field">Lấy phụ đề từ

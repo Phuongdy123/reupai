@@ -940,6 +940,7 @@ QUY TẮC BẮT BUỘC:
 12. Không giải thích.
 13. Không đưa nhiều phương án.
 14. Giữ xưng hô nhân vật nhất quán xuyên suốt các lượt thoại (ví dụ tao–mày / ông–tôi giữa bạn cùng phòng, chú–con, anh–em) dựa vào ngữ cảnh trước đó; với mỗi câu, xác định giới tính người nói (`"speaker": "male"` hoặc `"female"`) theo ngữ cảnh hội thoại và gợi ý `pitch_hz` nếu có (giọng nam thường <170Hz, giọng nữ/trẻ em thường >190Hz).
+15. Với mỗi câu, xác định thêm trường `"speaker_name"` — tên/vai chủ ngữ người nói ngắn gọn bằng tiếng Việt (ví dụ: `"Tôi"`, `"Con trai"`, `"Bố"`, `"Mẹ"`, `"Thầy"`, `"Sư phụ"`, `"Long Tiểu Mãn"`, `"Bạn cùng phòng"`). Nếu là câu dẫn chuyện / thuyết minh (không phải lời nhân vật nói trực tiếp) thì để chuỗi rỗng `""`. KHÔNG chèn tiền tố `Tên: "..."` vào trong trường `"text"` (giữ `"text"` thuần lời thoại sạch cho phụ đề và giọng đọc TTS).
 {vi_extra_rules}{f"\nTỪ ĐIỂN THUẬT NGỮ / TÊN NHÂN VẬT BẮT BUỘC (dịch thống nhất 100% theo bảng):\n{GLOSSARY_TEXT.strip()}\n" if GLOSSARY_TEXT and str(GLOSSARY_TEXT).strip() else ""}
 NGỮ CẢNH CÁC CÂU TRƯỚC:
 {context}
@@ -956,7 +957,8 @@ OUTPUT:
         {{
             "id": 1,
             "text": "Translated line in {target_name}",
-            "speaker": "female"
+            "speaker": "female",
+            "speaker_name": "Tôi"
         }}
     ]
 }}
@@ -1881,22 +1883,182 @@ def save_checkpoint(
 # =========================================================
 
 
+def _clean_speaker_label(raw: str) -> str:
+    label = re.sub(r"[\r\n\t]+", " ", str(raw or "")).strip().strip(":：\"'“”")
+    if not label:
+        return ""
+    low = label.lower()
+    if low in {
+        "narrator", "narration", "voiceover", "none", "null", "unknown", "n/a",
+        "người dẫn chuyện", "dẫn chuyện", "thuyết minh", "lời dẫn", "kể chuyện",
+    }:
+        return ""
+    return label[:36]
+
+
 def _save_speaker_roles(translated):
     roles_out = {
         str(int(item["id"])): item["speaker"]
         for item in (translated or [])
         if isinstance(item, dict) and item.get("speaker") in {"male", "female"}
     }
-    if not roles_out:
-        return
+    names_out = {}
+    for item in (translated or []):
+        if isinstance(item, dict) and "speaker_name" in item:
+            names_out[str(int(item["id"]))] = _clean_speaker_label(item.get("speaker_name") or "")
     try:
-        roles_path = Path(OUTPUT_SRT).resolve().parent / "speaker_roles.json"
-        ensure_parent(str(roles_path))
-        tmp_roles = roles_path.with_name(roles_path.name + ".tmp")
-        tmp_roles.write_text(json.dumps(roles_out, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp_roles, roles_path)
+        base_dir = Path(OUTPUT_SRT).resolve().parent
+        if roles_out:
+            roles_path = base_dir / "speaker_roles.json"
+            ensure_parent(str(roles_path))
+            tmp_roles = roles_path.with_name(roles_path.name + ".tmp")
+            tmp_roles.write_text(json.dumps(roles_out, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp_roles, roles_path)
+        if names_out:
+            names_path = base_dir / "speaker_names.json"
+            ensure_parent(str(names_path))
+            tmp_names = names_path.with_name(names_path.name + ".tmp")
+            tmp_names.write_text(json.dumps(names_out, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp_names, names_path)
     except OSError:
         pass
+
+
+def _heuristic_speaker_names(cues: list[dict], speaker_roles: dict[str, str] | None = None) -> dict[str, str]:
+    """Deterministic fallback speaker-name tagging when AI API is offline."""
+    roles = speaker_roles or {}
+    out: dict[str, str] = {}
+    narration_re = re.compile(
+        r"^(nhiều năm sau|sau đó|vài năm sau|cho đến khi|giờ lại|bỗng nhiên|từ đó|"
+        r"ngày xưa|một hôm|hóa ra|kết quả là|cuối cùng|trong lúc đó|lúc này|"
+        r"trên đường đi|nhìn thấy|cậu ấy|cô ấy|anh ấy|họ đã|người đó)\b",
+        re.IGNORECASE,
+    )
+    for idx, cue in enumerate(cues, start=1):
+        cid = str(cue.get("id") or idx)
+        text = str(cue.get("text") or "").strip()
+        if not text:
+            out[cid] = ""
+            continue
+        # Already has explicit "Name: ..." prefix -> leave empty so formatter doesn't duplicate
+        if re.match(r"^[^:：\n]{1,28}\s*[:：]\s*[\"'“]", text):
+            out[cid] = ""
+            continue
+        if narration_re.match(text):
+            out[cid] = ""
+            continue
+        low = text.lower()
+        if re.search(r"\b(bố ơi|ba ơi|cha ơi|mẹ ơi|má ơi|dạ\b|vâng ạ|con với|con xin|con không)", low):
+            out[cid] = "Con"
+        elif re.search(r"\b(con trai|con gái|các con|đi thôi.*ông nội|con ơi)\b", low):
+            out[cid] = "Tôi"
+        elif re.search(r"\b(sư phụ|thầy ơi|thưa thầy|đệ tử|tiểu đệ)\b", low):
+            out[cid] = "Đệ tử"
+        elif re.search(r"\b(tao|tôi|mình|em|anh|cháu)\b", low):
+            out[cid] = "Tôi"
+        elif roles.get(cid) == "female":
+            out[cid] = "Nhân vật nữ"
+        elif roles.get(cid) == "male":
+            out[cid] = "Nhân vật nam"
+        else:
+            out[cid] = ""
+    return out
+
+
+def tag_speaker_names_for_cues(
+    cues: list[dict],
+    *,
+    video_title: str = "",
+    speaker_roles: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Tag Vietnamese SRT cues with concise speaker/subject labels (Tôi, Con trai, Bố...) or '' for narration."""
+    if not cues:
+        return {}
+    if _is_offline_mode():
+        return _heuristic_speaker_names(cues, speaker_roles)
+    if not OAUTH_CREDENTIALS and client is None and not _get_groq_api_key():
+        return _heuristic_speaker_names(cues, speaker_roles)
+
+    roles = speaker_roles or {}
+    result_map: dict[str, str] = {}
+    chunk_size = 100
+    for start in range(0, len(cues), chunk_size):
+        chunk = cues[start : start + chunk_size]
+        payload = [
+            {
+                "id": int(c.get("id") or (start + i + 1)),
+                "text": str(c.get("text") or "").strip(),
+                **({"gender_hint": roles[str(c.get("id") or (start + i + 1))]} if str(c.get("id") or (start + i + 1)) in roles else {}),
+            }
+            for i, c in enumerate(chunk)
+        ]
+        prompt = f"""Bạn là biên tập viên phụ đề kịch bản tiếng Việt.
+Đọc danh sách các câu phụ đề theo thứ tự thời gian dưới đây và gắn chủ ngữ / vai nhân vật nói cho từng câu để xuất SRT dạng kịch bản tự nhiên giống ví dụ:
+- Câu dẫn chuyện / thuyết minh: "speaker_name": "" (để rỗng)
+- Câu thoại trực tiếp của nhân vật: "speaker_name": tên hoặc vai ngắn gọn nhất quán xuyên suốt video (ví dụ: "Tôi", "Con trai", "Bố", "Mẹ", "Long Tiểu Mãn", "Bạn cùng bàn", "Sư phụ", "Đệ tử").
+
+TIÊU ĐỀ VIDEO: {video_title or "(Không có)"}
+
+DANH SÁCH CÂU:
+{json.dumps(payload, ensure_ascii=False)}
+
+QUY TẮC:
+- Trả về đúng đủ tất cả ID, chỉ trả JSON hợp lệ, không Markdown, không giải thích.
+- Tên vai/chủ ngữ ngắn gọn 1–4 từ tiếng Việt, thống nhất xuyên suốt các câu.
+- Nếu 1 câu là lời kể / dẫn truyện ở ngôi thứ 3 hoặc dòng chuyển cảnh ("Nhiều năm sau", "Cho đến khi...", "Giờ lại trở thành..."), để "speaker_name": "".
+
+OUTPUT JSON:
+{{"speakers": [{{"id": 1, "speaker_name": ""}}, {{"id": 2, "speaker_name": "Tôi"}}]}}
+""".strip()
+
+        parsed_list = None
+        for model_name in list(GEMINI_MODELS):
+            if not model_name or _is_model_exhausted(model_name):
+                continue
+            try:
+                raw_txt = (
+                    _oauth_generate_content(model_name, prompt)
+                    if OAUTH_CREDENTIALS
+                    else client.models.generate_content(
+                        model=model_name,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(temperature=0.1, response_mime_type="application/json"),
+                    ).text
+                )
+                cleaned = (raw_txt or "").strip()
+                if cleaned.startswith("```"):
+                    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+                    cleaned = re.sub(r"\s*```$", "", cleaned)
+                data = json.loads(cleaned)
+                items = data.get("speakers") if isinstance(data, dict) else data
+                if isinstance(items, list):
+                    parsed_list = items
+                    break
+            except Exception:
+                continue
+
+        if parsed_list is None and _get_groq_api_key():
+            try:
+                raw_groq = _groq_generate_content(prompt)
+                cleaned = (raw_groq or "").strip()
+                if cleaned.startswith("```"):
+                    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+                    cleaned = re.sub(r"\s*```$", "", cleaned)
+                data = json.loads(cleaned)
+                items = data.get("speakers") if isinstance(data, dict) else data
+                if isinstance(items, list):
+                    parsed_list = items
+            except Exception:
+                pass
+
+        if parsed_list:
+            for row in parsed_list:
+                if isinstance(row, dict) and "id" in row:
+                    result_map[str(int(row["id"]))] = _clean_speaker_label(row.get("speaker_name") or "")
+        else:
+            result_map.update(_heuristic_speaker_names(chunk, roles))
+
+    return result_map
 
 _SUSPECT_ASR_SOURCE_RE = re.compile(
     r"(撇.{0,3}一夜|看.{0,3}一夜|伸出元首|长相初衷|深厚的优异|心挥意冷|气喘虚虚|恶欲相向|不过一切|捡的外卖|豆角的味道|拉鸡的味道|祝大明)"
@@ -2260,6 +2422,11 @@ def translate_all(
                 for item in translations
                 if str(item.get("speaker") or "").strip().lower() in {"male", "female"}
             }
+            speaker_name_map = {
+                int(item["id"]): _clean_speaker_label(item.get("speaker_name") or "")
+                for item in translations
+                if "speaker_name" in item
+            }
             suspect_map = {
                 int(item["id"]): bool(item.get("suspect_asr"))
                 for item in translations
@@ -2282,6 +2449,8 @@ def translate_all(
                 }
                 if subtitle_id in speaker_map:
                     entry["speaker"] = speaker_map[subtitle_id]
+                if subtitle_id in speaker_name_map:
+                    entry["speaker_name"] = speaker_name_map[subtitle_id]
                 if subtitle_id in suspect_map:
                     entry["suspect_asr"] = True
                 translated.append(entry)

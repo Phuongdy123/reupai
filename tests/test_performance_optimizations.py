@@ -463,6 +463,41 @@ class PerformanceOptimizationsTests(unittest.TestCase):
                 self.assertEqual(out_probe["width"], 720)
                 self.assertEqual(out_probe["height"], 1280)
 
+    def test_script_srt_export_with_speaker_subjects_and_narration(self):
+        import json as _json
+        from services.subtitle_export import export_subtitle_file, format_script_cue
+        from web.server import ProcessRequest
+
+        self.assertEqual(format_script_cue("Nhiều năm sau", ""), "Nhiều năm sau")
+        self.assertEqual(format_script_cue("Nhiều năm sau", "Người dẫn chuyện"), "Nhiều năm sau")
+        self.assertEqual(
+            format_script_cue("Đi thôi, đi tảo mộ cho ông nội nào", "Tôi"),
+            'Tôi: "Đi thôi, đi tảo mộ cho ông nội nào"',
+        )
+        self.assertEqual(format_script_cue('Tôi: "Dạ"', "Tôi"), 'Tôi: "Dạ"')
+
+        req = ProcessRequest(url="https://www.bilibili.com/video/BV1TEST", video_id="BV1TEST", srt_language_mode="script")
+        self.assertEqual(req.srt_language_mode, "script")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            jdir = Path(tmp)
+            vi_srt = jdir / "vietnamese.srt"
+            vi_srt.write_text(
+                "1\n00:00:16,800 --> 00:00:18,800\nCho đến khi người từng dẫn tôi đi tảo mộ năm xưa\n\n"
+                "2\n00:00:18,800 --> 00:00:21,000\nĐi thôi, đi tảo mộ cho ông nội nào\n\n"
+                "3\n00:00:21,000 --> 00:00:22,500\nDạ\n",
+                encoding="utf-8",
+            )
+            (jdir / "speaker_names.json").write_text(
+                _json.dumps({"1": "", "2": "Tôi", "3": "Con trai"}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            out_path = export_subtitle_file(vi_srt, jdir, srt_mode="script", output_stem="final_sub_script")
+            content = out_path.read_text(encoding="utf-8-sig")
+            self.assertIn("Cho đến khi người từng dẫn tôi đi tảo mộ năm xưa", content)
+            self.assertIn('Tôi: "Đi thôi, đi tảo mộ cho ông nội nào"', content)
+            self.assertIn('Con trai: "Dạ"', content)
+
 
 if __name__ == "__main__":
     unittest.main()

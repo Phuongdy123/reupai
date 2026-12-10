@@ -523,7 +523,7 @@ class ProcessRequest(BaseModel):
     # the pipeline uses it as the source SRT and skips a second recognition pass.
     manual_transcript: Optional[list[ManualTranscriptLine]] = Field(default=None, max_length=100000)
     output_format: Literal["video", "srt"] = "video"
-    srt_language_mode: Literal["bilingual", "vi", "source"] = "bilingual"
+    srt_language_mode: Literal["bilingual", "script", "bilingual_script", "vi", "source"] = "bilingual"
     ocr_region: Optional[dict[str, float]] = None
     ocr_language: Literal["auto", "zh", "en", "ja", "ko", "vi", "th"] = "auto"
     ocr_fps: float = Field(default=2.0, ge=0.5, le=10.0)
@@ -6223,43 +6223,63 @@ def api_result(
         )
     )
 
-    if output_format not in {"video", "srt", "txt"}:
+    if output_format not in {"video", "srt", "txt", "script"}:
         raise HTTPException(status_code=400, detail="Định dạng kết quả không hợp lệ.")
-    if output_format in {"srt", "txt"}:
+    if output_format in {"srt", "txt", "script"}:
         jdir = job_dir_for(channel, video_id)
         srt_file = jdir / "final_sub.srt"
         txt_file = jdir / "final_sub.txt"
+        script_file = jdir / "final_sub_script.srt"
         vi_p = jdir / "vietnamese.srt"
         zh_p = jdir / "chinese.srt"
         job_meta = read_json_file(jdir / "job.json") or {}
         srt_mode = str(job_meta.get("srt_language_mode") or "bilingual").strip().lower()
-        needs_export = (not file_ok(srt_file)) or (not file_ok(txt_file))
-        if not needs_export and srt_mode == "bilingual" and file_ok(zh_p) and file_ok(vi_p):
-            try:
-                from services.subtitle_export import _parse_srt_blocks
-                zh_blocks = _parse_srt_blocks(zh_p.read_text(encoding="utf-8-sig"))
-                cur_blocks = _parse_srt_blocks(srt_file.read_text(encoding="utf-8-sig"))
-                if zh_blocks and cur_blocks and zh_blocks[0]["text"] not in cur_blocks[0]["text"]:
+        video_title_meta = str(job_meta.get("title") or "")
+        if output_format == "script":
+            if file_ok(vi_p) or file_ok(zh_p):
+                try:
+                    from services.subtitle_export import export_subtitle_file
+                    src_p = vi_p if file_ok(vi_p) else zh_p
+                    export_subtitle_file(
+                        src_p,
+                        jdir,
+                        bilingual_source=zh_p if file_ok(zh_p) else None,
+                        srt_mode="script",
+                        video_title=video_title_meta,
+                        output_stem="final_sub_script",
+                    )
+                except Exception:
+                    pass
+            result_file = script_file if file_ok(script_file) else (srt_file if file_ok(srt_file) else (vi_p if file_ok(vi_p) else None))
+        else:
+            needs_export = (not file_ok(srt_file)) or (not file_ok(txt_file))
+            if not needs_export and srt_mode == "bilingual" and file_ok(zh_p) and file_ok(vi_p):
+                try:
+                    from services.subtitle_export import _parse_srt_blocks
+                    zh_blocks = _parse_srt_blocks(zh_p.read_text(encoding="utf-8-sig"))
+                    cur_blocks = _parse_srt_blocks(srt_file.read_text(encoding="utf-8-sig"))
+                    if zh_blocks and cur_blocks and zh_blocks[0]["text"] not in cur_blocks[0]["text"]:
+                        needs_export = True
+                except Exception:
                     needs_export = True
-            except Exception:
-                needs_export = True
-        if needs_export and (file_ok(vi_p) or file_ok(zh_p)):
-            try:
-                from services.subtitle_export import export_subtitle_file
-                src_p = vi_p if file_ok(vi_p) else zh_p
-                export_subtitle_file(
-                    src_p,
-                    jdir,
-                    bilingual_source=zh_p if file_ok(zh_p) else None,
-                    srt_mode=srt_mode,
-                )
-            except Exception:
-                pass
-        result_file = (
-            (srt_file if file_ok(srt_file) else (vi_p if file_ok(vi_p) else (zh_p if file_ok(zh_p) else None)))
-            if output_format == "srt"
-            else (txt_file if file_ok(txt_file) else None)
-        )
+            if needs_export and (file_ok(vi_p) or file_ok(zh_p)):
+                try:
+                    from services.subtitle_export import export_subtitle_file
+                    src_p = vi_p if file_ok(vi_p) else zh_p
+                    export_subtitle_file(
+                        src_p,
+                        jdir,
+                        bilingual_source=zh_p if file_ok(zh_p) else None,
+                        srt_mode=srt_mode,
+                        video_title=video_title_meta,
+                    )
+                except Exception:
+                    pass
+            result_file = (
+                (srt_file if file_ok(srt_file) else (vi_p if file_ok(vi_p) else (zh_p if file_ok(zh_p) else None)))
+                if output_format == "srt"
+                else (txt_file if file_ok(txt_file) else None)
+            )
 
     if not result_file:
 
@@ -6282,6 +6302,8 @@ def api_result(
 
     if output_format == "srt":
         filename = f"{video_id}_vi.srt"
+    elif output_format == "script":
+        filename = f"{video_id}_chu_ngu.srt"
     elif output_format == "txt":
         filename = f"{video_id}_text.txt"
 
@@ -6290,7 +6312,7 @@ def api_result(
             result_file
         ),
         media_type=
-            "text/plain; charset=utf-8" if output_format in {"srt", "txt"} else "video/mp4",
+            "text/plain; charset=utf-8" if output_format in {"srt", "txt", "script"} else "video/mp4",
         filename=
             filename,
         headers={

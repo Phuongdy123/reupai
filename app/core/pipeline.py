@@ -4329,6 +4329,7 @@ def pipeline(
                 job_dir,
                 bilingual_source=chinese_srt,
                 srt_mode=srt_mode,
+                video_title=str(config.get("title") or ""),
             )
             save_job_info(job_dir, {
                 **base_job, "status": "completed", "output_format": "srt",
@@ -4337,7 +4338,11 @@ def pipeline(
                 "vietnamese_srt": rel(vietnamese_srt), "final_srt": rel(subtitle_output),
             })
             done_msg = (
-                "Đã xuất file SRT Song ngữ (Trung + Việt). Không render video."
+                "Đã xuất file SRT tiếng Việt kèm chủ ngữ / nhân vật thoại. Không render video."
+                if srt_mode == "script"
+                else "Đã xuất file SRT Song ngữ kèm chủ ngữ / nhân vật thoại. Không render video."
+                if srt_mode == "bilingual_script"
+                else "Đã xuất file SRT Song ngữ (Trung + Việt). Không render video."
                 if srt_mode == "bilingual"
                 else "Đã xuất file SRT tiếng Việt. Không render video."
             )
