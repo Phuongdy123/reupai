@@ -69,6 +69,7 @@ class DesktopBatchQueue:
         self._worker: threading.Thread | None = None
         self._throttle_note: str = ""
         self._recovered_count: int = 0
+        self._wiped_ids: set[str] = set()
         self._load_state()
 
     def _load_state(self) -> None:
@@ -178,6 +179,8 @@ class DesktopBatchQueue:
         if not target:
             return False
         with self._lock:
+            if target in self._wiped_ids:
+                return True
             for item in self._items:
                 if item.get("id") == target:
                     return bool(item.get("cancel_requested")) or item.get("status") == "cancelled"
@@ -384,6 +387,17 @@ class DesktopBatchQueue:
                 self._recent_completed = []
             elif action == "clear_all":
                 self._items = [i for i in self._items if i.get("status") == "running"]
+            elif action == "wipe":
+                for i in self._items:
+                    if i.get("status") == "running":
+                        i["cancel_requested"] = True
+                        if i.get("id"):
+                            self._wiped_ids.add(str(i["id"]))
+                        running_to_stop.append(dict(i))
+                self._items = []
+                self._recent_completed = []
+                self._throttle_note = ""
+                self._paused = False
             elif action == "remove_video" and video_id:
                 vid = str(video_id).strip()
                 self._items = [
@@ -545,7 +559,12 @@ class DesktopBatchQueue:
 
                     should_sleep_after = False
                     batch_finished = False
+                    was_wiped = False
                     with self._lock:
+                        if item_copy["id"] in self._wiped_ids:
+                            self._wiped_ids.discard(item_copy["id"])
+                            was_wiped = True
+                            was_cancelled = True
                         finished_entry: dict[str, Any] | None = None
                         for it in self._items:
                             if it.get("id") == item_copy["id"]:
@@ -573,14 +592,16 @@ class DesktopBatchQueue:
                         remaining = [
                             i for i in self._items if i.get("status") in {"queued", "scheduled", "running"}
                         ]
-                        if not remaining:
+                        if not remaining and not was_wiped:
                             batch_finished = True
                             if not failed_err and not was_cancelled and item_copy.get("post_action") == "sleep":
                                 should_sleep_after = True
                         self._save_state_locked()
 
                     self._sync_sleep_guard()
-                    if was_cancelled:
+                    if was_wiped:
+                        pass
+                    elif was_cancelled:
                         notify_desktop("ReupAI — Đã dừng xử lý", f"Đã dừng: {item_copy['title']}")
                     elif failed_err:
                         notify_desktop("ReupAI — Lỗi xử lý video", f"{item_copy['title']}: {failed_err}")

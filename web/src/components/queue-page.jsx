@@ -193,10 +193,68 @@ export function QueuePage() {
       if (action === "pause") setNotice("Đã tạm dừng tự động xử lý hàng đợi sau video hiện tại.");
       else if (action === "resume") setNotice("Hàng đợi đang tự động xử lý lần lượt các video đang chờ.");
       else if (action === "stop_batch") setNotice("Đã ngừng xử lý hàng loạt và gửi lệnh dừng video đang chạy.");
+      else if (action === "wipe") setNotice("Đã xóa sạch toàn bộ hàng đợi.");
       else if (action === "clear_done") setNotice("Đã dọn các mục lỗi / đã hủy / lịch sử vừa xong.");
       else if (action === "clear_all") setNotice("Đã xóa các video đang chờ khỏi hàng đợi.");
     } catch (err) {
       setError(err?.message || "Thao tác hàng đợi thất bại.");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const wipeQueue = async () => {
+    if (!client) return;
+    const currentRunning = (queue?.items || []).find((it) => it.status === "running") || null;
+    setBusyAction("wipe");
+    setError("");
+    setNotice("");
+    try {
+      window.dispatchEvent(new CustomEvent("reupai:queue-stop-batch"));
+    } catch {}
+    try {
+      if (currentRunning?.video_id) {
+        const channel = currentRunning.channel || "default";
+        const mode = currentRunning.mode || "auto";
+        const q = new URLSearchParams({ channel, mode });
+        await client.json(`/api/jobs/${encodeURIComponent(currentRunning.video_id)}/stop?${q}`, { method: "POST" }).catch(() => {});
+      }
+      let nextSnapshot = null;
+      try {
+        nextSnapshot = await client.json("/api/desktop/queue/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "wipe" }),
+        });
+      } catch (err) {
+        if (err?.status === 400) {
+          for (const it of (queue?.items || [])) {
+            await client.json("/api/desktop/queue/control", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: it.status === "running" ? "cancel" : "remove", item_id: it.id, video_id: it.video_id }),
+            }).catch(() => {});
+          }
+          await client.json("/api/desktop/queue/control", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "clear_all" }),
+          }).catch(() => {});
+          nextSnapshot = await client.json("/api/desktop/queue/control", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "clear_done" }),
+          }).catch(() => null);
+        } else {
+          throw err;
+        }
+      }
+      if (nextSnapshot) setQueue(nextSnapshot);
+      else await fetchQueue({ silent: true });
+      notifyQueueChanged();
+      setNotice("Đã xóa sạch toàn bộ hàng đợi.");
+    } catch (err) {
+      setError(err?.message || "Không thể xóa sạch hàng đợi.");
     } finally {
       setBusyAction("");
     }
@@ -474,7 +532,7 @@ export function QueuePage() {
 
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
             {(failedOrCancelled > 0 || recentCompleted.length > 0) && (
-              <button type="button" className="btn" style={{ minHeight: "28px", padding: "3px 10px", fontSize: "11.5px" }} onClick={() => controlQueue("clear_done")}>
+              <button type="button" className="btn" disabled={Boolean(busyAction)} style={{ minHeight: "28px", padding: "3px 10px", fontSize: "11.5px" }} onClick={() => controlQueue("clear_done")}>
                 Dọn mục lỗi / vừa xong
               </button>
             )}
@@ -482,10 +540,31 @@ export function QueuePage() {
               <button
                 type="button"
                 className="btn"
+                disabled={Boolean(busyAction)}
                 style={{ minHeight: "28px", padding: "3px 10px", fontSize: "11.5px", borderColor: "rgb(239 68 68 / 40%)", color: "#fca5a5" }}
                 onClick={() => controlQueue("clear_all")}
               >
                 Xóa tất cả video chờ ({pendingCount})
+              </button>
+            )}
+            {(items.length > 0 || recentCompleted.length > 0) && (
+              <button
+                type="button"
+                className="btn"
+                disabled={Boolean(busyAction)}
+                style={{
+                  minHeight: "28px",
+                  padding: "3px 11px",
+                  fontSize: "11.5px",
+                  fontWeight: 700,
+                  borderColor: "rgb(239 68 68 / 65%)",
+                  background: "rgb(220 38 38 / 22%)",
+                  color: "#fee2e2",
+                }}
+                onClick={wipeQueue}
+                title="Dừng hết tiến trình và xóa sạch 100% toàn bộ video, lỗi và lịch sử khỏi hàng đợi"
+              >
+                {busyAction === "wipe" ? "Đang xóa…" : `Xóa sạch hàng đợi (${items.length})`}
               </button>
             )}
           </div>

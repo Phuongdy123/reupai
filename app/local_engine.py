@@ -2508,7 +2508,7 @@ def desktop_queue_enqueue(payload: dict[str, Any], _: bool = Depends(require_tok
 @app.post("/api/desktop/queue/control")
 def desktop_queue_control(payload: dict[str, Any], _: bool = Depends(require_token)):
     action = str(payload.get("action") or "").strip().lower()
-    if action not in {"pause", "resume", "stop_batch", "clear_done", "clear_all", "cancel", "remove", "remove_video", "retry", "run_now"}:
+    if action not in {"pause", "resume", "stop_batch", "wipe", "clear_done", "clear_all", "cancel", "remove", "remove_video", "retry", "run_now"}:
         raise HTTPException(status_code=400, detail="Thao tác hàng đợi không hợp lệ.")
     return desktop_batch_queue.control(
         action,
