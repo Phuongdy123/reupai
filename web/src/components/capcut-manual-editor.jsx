@@ -186,8 +186,10 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
 
   const [viewMode, setViewMode] = useState("windowed"); // windowed | fullscreen | minimized
   const [showTimeline, setShowTimeline] = useState(true);
-  const [timelineHeight, setTimelineHeight] = useState(266);
+  const [timelineHeight, setTimelineHeight] = useState(278);
   const [showExportSettings, setShowExportSettings] = useState(false);
+  const [selectedSrtIdx, setSelectedSrtIdx] = useState(null);
+  const [srtCues, setSrtCues] = useState([]);
 
   const [rendering, setRendering] = useState(false);
   const [renderTask, setRenderTask] = useState(null);
@@ -261,6 +263,27 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
         setReplaceOutput(Boolean(res.has_output));
         const dur = Number((startWithSource ? res.source_probe?.duration : res.probe?.duration) || 10);
         const initial = makeDefaultProject(dur);
+        const rawSubs = Array.isArray(res.subtitles) ? res.subtitles : [];
+        setSrtCues(rawSubs);
+        setSelectedSrtIdx(null);
+        // Auto-load subtitles onto the editable Văn bản track when editing raw source
+        if (startWithSource && rawSubs.length > 0) {
+          initial.texts = rawSubs.slice(0, 250).map((s, idx) => ({
+            id: `sub_${idx}_${Date.now().toString(36).slice(-3)}`,
+            text: s.text,
+            start: Math.max(0, Math.min(dur, Number(s.start || 0))),
+            end: Math.max(0.2, Math.min(dur, Number(s.end || 1))),
+            x: 50,
+            y: 84,
+            font_size: 38,
+            color: "#ffffff",
+            outline_color: "#000000",
+            outline_width: 3,
+            bg_color: "#000000",
+            bg_opacity: 0,
+            bold: true,
+          }));
+        }
         setProject(initial);
         setSelected({ type: "segment", id: initial.segments[0].id });
         historyRef.current = { past: [], future: [] };
@@ -295,12 +318,31 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
       setPlayhead(0);
       const dur = Number((nextUseSource ? inspectData.source_probe?.duration : inspectData.probe?.duration) || 10);
       const segId = `seg_${Date.now()}`;
+      const shouldAutoSub = nextUseSource && srtCues.length > 0 && project.texts.length === 0;
+      const autoTexts = shouldAutoSub
+        ? srtCues.slice(0, 250).map((s, idx) => ({
+            id: `sub_${idx}_${Date.now().toString(36).slice(-3)}`,
+            text: s.text,
+            start: Math.max(0, Math.min(dur, Number(s.start || 0))),
+            end: Math.max(0.2, Math.min(dur, Number(s.end || 1))),
+            x: 50,
+            y: 84,
+            font_size: 38,
+            color: "#ffffff",
+            outline_color: "#000000",
+            outline_width: 3,
+            bg_color: "#000000",
+            bg_opacity: 0,
+            bold: true,
+          }))
+        : null;
       commitProject((prev) => ({
         ...prev,
         segments: [{ id: segId, start: 0, end: dur, speed: 1.0, deleted: false }],
+        ...(autoTexts ? { texts: autoTexts } : {}),
       }));
       setSelected({ type: "segment", id: segId });
-      setNotice(nextUseSource ? "Đang chỉnh Video gốc." : "Đang chỉnh Thành phẩm AI.");
+      setNotice(nextUseSource ? (shouldAutoSub ? `Đã chuyển sang Video gốc & nạp ${autoTexts.length} sub để chỉnh.` : "Đang chỉnh Video gốc.") : "Đang chỉnh Thành phẩm AI.");
     } catch (err) {
       setError(err?.message || "Không đổi được nguồn xem trước.");
     }
@@ -678,7 +720,39 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
     if (!drag || !track) return;
     const rect = track.getBoundingClientRect();
     if (!rect.width) return;
+
+    // 1. Smooth playhead scrubbing across the entire timeline
+    if (drag.trackType === "playhead") {
+      const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+      seekOutputTime(ratio * totalDur);
+      return;
+    }
+
     const deltaSec = ((event.clientX - drag.startX) / rect.width) * totalDur;
+
+    // 2. Direct left/right trim handles on Video segments
+    if (drag.trackType === "segment") {
+      const srcDelta = deltaSec * (drag.origSpeed || 1);
+      setProject((prev) => ({
+        ...prev,
+        segments: prev.segments.map((seg) => {
+          if (seg.id !== drag.id) return seg;
+          if (drag.mode === "left") {
+            const ns = Math.max(0, Math.min(drag.origEnd - 0.3, drag.origStart + srcDelta));
+            return { ...seg, start: Number(ns.toFixed(2)) };
+          }
+          if (drag.mode === "right") {
+            const maxEnd = drag.maxEnd || (drag.origEnd + 60);
+            const ne = Math.max(drag.origStart + 0.3, Math.min(maxEnd, drag.origEnd + srcDelta));
+            return { ...seg, end: Number(ne.toFixed(2)) };
+          }
+          return seg;
+        }),
+      }));
+      return;
+    }
+
+    // 3. Text / Blur / Sticker move & edge resize with magnetic snap
     const snapPoints = magnetSnap ? [0, playhead, totalDur, ...activeSegments.flatMap((s) => [s.outStart, s.outEnd])] : [];
     const snapThreshold = Math.max(0.12, totalDur * 0.012);
     const snapTime = (val) => {
@@ -836,12 +910,12 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
     commitProject((prev) => ({ ...prev, stickers: prev.stickers.map((s) => (s.id === selectedSticker.id ? { ...s, ...patch } : s)) }));
   };
 
-  // Pure Monochrome Pill Style (Black & White only)
+  // Pure Monochrome Pill Style with generous creative rounding
   const pill = (active) => ({
-    padding: "4px 8px",
-    borderRadius: "5px",
+    padding: "4px 10px",
+    borderRadius: "999px",
     border: `1px solid ${active ? "#ffffff" : "rgba(255,255,255,0.12)"}`,
-    background: active ? "#ffffff" : "rgba(255,255,255,0.03)",
+    background: active ? "#ffffff" : "rgba(255,255,255,0.04)",
     color: active ? "#09090b" : "#d4d4d8",
     fontSize: "11px",
     fontWeight: active ? 700 : 500,
@@ -951,36 +1025,42 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
         .cc-bw .cc-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 999px; }
         .cc-bw .cc-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.34); }
         .cc-bw .cc-btn {
-          height: 26px; min-width: 26px; padding: 0 8px; border-radius: 5px;
-          border: 1px solid rgba(255,255,255,0.11); background: transparent;
+          height: 27px; min-width: 27px; padding: 0 10px; border-radius: 999px;
+          border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.03);
           color: #d4d4d8; font-size: 11px; font-weight: 500; cursor: pointer;
           display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-          white-space: nowrap; transition: background 0.12s, border-color 0.12s, color 0.12s;
+          white-space: nowrap; transition: background 0.14s, border-color 0.14s, color 0.14s;
         }
-        .cc-bw .cc-btn:hover:not(:disabled) { background: rgba(255,255,255,0.09); color: #ffffff; border-color: rgba(255,255,255,0.25); }
+        .cc-bw .cc-btn:hover:not(:disabled) { background: rgba(255,255,255,0.1); color: #ffffff; border-color: rgba(255,255,255,0.28); }
         .cc-bw .cc-btn:disabled { opacity: 0.3; cursor: not-allowed; }
         .cc-bw .cc-btn.active { background: #ffffff; border-color: #ffffff; color: #09090b; font-weight: 700; }
         .cc-bw .cc-export {
-          height: 26px; padding: 0 12px; border-radius: 5px; border: 1px solid #ffffff;
+          height: 27px; padding: 0 14px; border-radius: 999px; border: 1px solid #ffffff;
           background: #ffffff; color: #09090b; font-size: 11.5px; font-weight: 700;
           cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;
         }
         .cc-bw .cc-export:hover:not(:disabled) { background: #e4e4e7; }
         .cc-bw .cc-export:disabled { opacity: 0.45; cursor: not-allowed; }
         .cc-bw .cc-tile {
-          border-radius: 6px; border: 1px solid rgba(255,255,255,0.09);
-          background: #141417; color: #e4e4e7; cursor: pointer; padding: 8px 6px;
+          border-radius: 11px; border: 1px solid rgba(255,255,255,0.09);
+          background: #16161b; color: #e4e4e7; cursor: pointer; padding: 9px 7px;
           display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
-          font-size: 11px; text-align: center; transition: border-color 0.12s, background 0.12s;
+          font-size: 11px; text-align: center; transition: border-color 0.14s, background 0.14s, transform 0.12s;
         }
-        .cc-bw .cc-tile:hover { border-color: rgba(255,255,255,0.45); background: #1c1c21; }
+        .cc-bw .cc-tile:hover { border-color: rgba(255,255,255,0.45); background: #1e1e24; }
         .cc-bw .cc-tile.active { border-color: #ffffff; background: #ffffff; color: #09090b; font-weight: 700; }
         .cc-bw .cc-split {
-          height: 5px; background: #0c0c0e; border-top: 1px solid rgba(255,255,255,0.08);
-          border-bottom: 1px solid rgba(255,255,255,0.08); cursor: row-resize; flex-shrink: 0;
+          height: 10px; background: transparent; cursor: row-resize; flex-shrink: 0;
           display: flex; align-items: center; justify-content: center;
+          user-select: none; touch-action: none;
         }
-        .cc-bw .cc-split:hover { background: rgba(255,255,255,0.14); }
+        .cc-bw .cc-split:hover > span { background: rgba(255,255,255,0.55); width: 64px; }
+        .cc-bw .cc-trim-handle {
+          position: absolute; top: 3px; bottom: 3px; width: 8px; border-radius: 999px;
+          background: rgba(255,255,255,0.22); cursor: ew-resize; z-index: 4;
+          transition: background 0.12s, width 0.12s;
+        }
+        .cc-bw .cc-trim-handle:hover { background: #ffffff; width: 10px; }
       `}</style>
 
       <div
@@ -994,10 +1074,12 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
           position: "relative",
           width: isFullscreen ? "100vw" : "min(1440px, 100%)",
           height: isFullscreen ? "100vh" : "min(880px, 100%)",
-          borderRadius: isFullscreen ? 0 : "10px",
+          borderRadius: isFullscreen ? 0 : "18px",
           border: isFullscreen ? "none" : "1px solid rgba(255,255,255,0.14)",
-          boxShadow: isFullscreen ? "none" : "0 24px 70px rgba(0,0,0,0.82)",
-          background: "#09090b",
+          boxShadow: isFullscreen ? "none" : "0 24px 70px rgba(0,0,0,0.85)",
+          background: "#060608",
+          padding: "8px",
+          gap: "6px",
           color: "#fafafa",
           display: "flex",
           flexDirection: "column",
@@ -1005,13 +1087,14 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
           fontFamily: "Inter, 'Segoe UI', system-ui, sans-serif",
         }}
       >
-        {/* 1. MINIMAL MONOCHROME HEADER (40px) */}
+        {/* 1. ROUNDED FLOATING HEADER BAR */}
         <header
           style={{
-            height: "40px",
-            padding: "0 10px",
-            borderBottom: "1px solid rgba(255,255,255,0.09)",
-            background: "#111114",
+            height: "44px",
+            padding: "0 12px",
+            borderRadius: "13px",
+            border: "1px solid rgba(255,255,255,0.09)",
+            background: "#111115",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
@@ -1143,10 +1226,10 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
           </div>
         ) : (
           <>
-            {/* 2. UPPER 3-PANE WORKSPACE (244px Assets | Compact Player | 254px Inspector) */}
-            <div style={{ flex: 1, minHeight: "210px", display: "grid", gridTemplateColumns: "244px minmax(0, 1fr) 254px", overflow: "hidden", background: "#09090b" }}>
-              {/* LEFT: CLEAN 6-TAB MONOCHROME ASSET LIBRARY */}
-              <aside style={{ borderRight: "1px solid rgba(255,255,255,0.08)", background: "#101013", display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
+            {/* 2. UPPER 3-PANE FLOATING ROUNDED WORKSPACE */}
+            <div style={{ flex: 1, minHeight: "200px", display: "grid", gridTemplateColumns: "248px minmax(0, 1fr) 260px", gap: "8px", overflow: "hidden" }}>
+              {/* LEFT: CLEAN 6-TAB ROUNDED ASSET LIBRARY */}
+              <aside style={{ borderRadius: "14px", border: "1px solid rgba(255,255,255,0.09)", background: "#111115", display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", borderBottom: "1px solid rgba(255,255,255,0.08)", background: "#0c0c0f", flexShrink: 0 }}>
                   {[
                     ["media", "Media"],
@@ -1314,8 +1397,8 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                 </div>
               </aside>
 
-              {/* CENTER: PURE CLEAN COMPACT VIDEO PLAYER */}
-              <main style={{ display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, background: "#060608" }}>
+              {/* CENTER: ROUNDED FLOATING COMPACT VIDEO PLAYER */}
+              <main style={{ borderRadius: "14px", border: "1px solid rgba(255,255,255,0.09)", display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, background: "#0c0c0f", overflow: "hidden" }}>
                 <div style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: "10px 14px", overflow: "hidden" }}>
                   {showRenderedResult && renderedPreviewUrl ? (
                     <video src={renderedPreviewUrl} controls autoPlay playsInline style={{ maxWidth: `${previewScale}%`, maxHeight: `${previewScale}%`, borderRadius: "6px", border: "1px solid rgba(255,255,255,0.22)" }} />
@@ -1486,9 +1569,14 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                 </div>
               </main>
 
-              {/* RIGHT: CLEAN MONOCHROME CONTEXT INSPECTOR (254px) */}
-              <aside style={{ borderLeft: "1px solid rgba(255,255,255,0.08)", background: "#101013", display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
-                {selectedText || selectedBlur || selectedSticker ? (
+              {/* RIGHT: ROUNDED CONTEXT INSPECTOR */}
+              <aside style={{ borderRadius: "14px", border: "1px solid rgba(255,255,255,0.09)", background: "#111115", display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
+                {selectedSrtIdx !== null && srtCues[selectedSrtIdx] && project.texts.length === 0 ? (
+                  <div style={{ height: "34px", padding: "0 12px", borderBottom: "1px solid rgba(255,255,255,0.08)", background: "#0e0e12", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
+                    <strong style={{ fontSize: "11px", color: "#ffffff" }}>Phụ đề #{selectedSrtIdx + 1}</strong>
+                    <button type="button" className="cc-btn" style={{ height: "22px", fontSize: "10px" }} onClick={() => setSelectedSrtIdx(null)}>Về Video</button>
+                  </div>
+                ) : selectedText || selectedBlur || selectedSticker ? (
                   <div style={{ height: "32px", padding: "0 10px", borderBottom: "1px solid rgba(255,255,255,0.08)", background: "#0c0c0f", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
                     <strong style={{ fontSize: "11px", color: "#ffffff" }}>
                       {selectedText ? "Văn bản" : selectedBlur ? "Vùng che" : "Nhãn dán"}
@@ -1520,7 +1608,70 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                 )}
 
                 <div className="cc-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "10px", display: "flex", flexDirection: "column", gap: "9px", fontSize: "11px" }}>
-                  {selectedText ? (
+                  {selectedSrtIdx !== null && srtCues[selectedSrtIdx] && project.texts.length === 0 ? (
+                    <>
+                      <div style={{ fontSize: "10.5px", color: "#a1a1aa", display: "flex", justifyContent: "space-between" }}>
+                        <span>Câu #{selectedSrtIdx + 1}</span>
+                        <span>{fmtTime(srtCues[selectedSrtIdx].start)} – {fmtTime(srtCues[selectedSrtIdx].end)}</span>
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={srtCues[selectedSrtIdx].text}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setSrtCues((prev) => prev.map((c, idx) => (idx === selectedSrtIdx ? { ...c, text: val } : c)));
+                        }}
+                        style={{ width: "100%", padding: "8px", borderRadius: "9px", border: "1px solid rgba(255,255,255,0.14)", background: "#09090b", color: "#fff", fontSize: "11.5px", resize: "vertical" }}
+                      />
+                      {inspectData?.has_source && !useSource && (
+                        <button
+                          type="button"
+                          className="cc-export"
+                          style={{ width: "100%", justifyContent: "center", height: "30px" }}
+                          onClick={async () => {
+                            await switchSourceMode(true);
+                            setSelectedSrtIdx(null);
+                          }}
+                        >
+                          Sửa toàn bộ sub trên Video gốc
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="cc-btn"
+                        style={{ width: "100%" }}
+                        onClick={() => {
+                          const cue = srtCues[selectedSrtIdx];
+                          const id = `sub_ov_${Date.now().toString(36)}`;
+                          commitProject((prev) => ({
+                            ...prev,
+                            texts: [
+                              ...prev.texts,
+                              {
+                                id,
+                                text: cue.text,
+                                start: Math.max(0, Number(cue.start || 0)),
+                                end: Math.max(0.4, Number(cue.end || 1)),
+                                x: 50,
+                                y: 84,
+                                font_size: 38,
+                                color: "#ffffff",
+                                outline_color: "#000000",
+                                outline_width: 3,
+                                bg_color: "#000000",
+                                bg_opacity: 0.72,
+                                bold: true,
+                              },
+                            ],
+                          }));
+                          setSelected({ type: "text", id });
+                          setSelectedSrtIdx(null);
+                        }}
+                      >
+                        + Chèn câu này lên video
+                      </button>
+                    </>
+                  ) : selectedText ? (
                     <>
                       <textarea rows={2} value={selectedText.text} onChange={(e) => updateSelectedText({ text: e.target.value })} style={{ width: "100%", padding: "6px 8px", borderRadius: "5px", border: "1px solid rgba(255,255,255,0.14)", background: "#09090b", color: "#fff", fontSize: "11.5px", resize: "vertical" }} />
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "4px" }}>
@@ -1652,16 +1803,16 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
 
             {/* DRAGGABLE SPLIT DIVIDER */}
             {showTimeline && (
-              <div className="cc-split" title="Kéo lên/xuống chỉnh chiều cao Timeline" onPointerDown={(e) => { e.preventDefault(); dragSplitRef.current = { startY: e.clientY, startHeight: timelineHeight }; }}>
-                <span style={{ width: "32px", height: "2px", borderRadius: "999px", background: "rgba(255,255,255,0.22)" }} />
+              <div className="cc-split" title="Kéo lên / xuống chỉnh chiều cao Timeline" onPointerDown={(e) => { e.preventDefault(); dragSplitRef.current = { startY: e.clientY, startHeight: timelineHeight }; }}>
+                <span style={{ width: "44px", height: "4px", borderRadius: "999px", background: "rgba(255,255,255,0.24)", transition: "all 0.14s" }} />
               </div>
             )}
 
-            {/* 3. CLEAN MONOCHROME BOTTOM TIMELINE */}
-            <section style={{ height: showTimeline ? `${timelineHeight}px` : "34px", background: "#0c0c0f", display: "flex", flexDirection: "column", flexShrink: 0 }}>
-              {/* Minimal Timeline Action Bar (34px) */}
-              <div style={{ height: "34px", padding: "0 10px", borderBottom: showTimeline ? "1px solid rgba(255,255,255,0.08)" : "none", background: "#111114", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexShrink: 0 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "4px", overflow: "hidden" }}>
+            {/* 3. ROUNDED FLOATING CAPCUT MULTI-TRACK TIMELINE */}
+            <section style={{ height: showTimeline ? `${timelineHeight}px` : "38px", borderRadius: "14px", border: "1px solid rgba(255,255,255,0.09)", background: "#111115", display: "flex", flexDirection: "column", flexShrink: 0, overflow: "hidden" }}>
+              {/* Minimal Timeline Action Bar (36px) */}
+              <div style={{ height: "36px", padding: "0 12px", borderBottom: showTimeline ? "1px solid rgba(255,255,255,0.07)" : "none", background: "#141419", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexShrink: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "5px", overflow: "hidden" }}>
                   <button type="button" className="cc-btn" disabled={!canUndo} onClick={undo} title="Hoàn tác (Ctrl+Z)">↶</button>
                   <button type="button" className="cc-btn" disabled={!canRedo} onClick={redo} title="Làm lại (Ctrl+Y)">↷</button>
                   <span style={{ width: "1px", height: "14px", background: "rgba(255,255,255,0.1)", margin: "0 2px" }} />
@@ -1681,9 +1832,9 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                   <button type="button" className={`cc-btn ${magnetSnap ? "active" : ""}`} onClick={() => setMagnetSnap((v) => !v)} title="Tự hít mép clip">Hít</button>
                   {showTimeline && (
                     <>
-                      <button type="button" className="cc-btn" style={{ padding: "0 6px" }} onClick={() => setTimelineZoom((z) => Math.max(1, Number((z - 0.4).toFixed(1))))}>−</button>
+                      <button type="button" className="cc-btn" style={{ padding: "0 7px" }} onClick={() => setTimelineZoom((z) => Math.max(1, Number((z - 0.4).toFixed(1))))}>−</button>
                       <input type="range" min="1" max="5" step="0.2" value={timelineZoom} onChange={(e) => setTimelineZoom(Number(e.target.value))} style={{ width: "74px", margin: 0 }} />
-                      <button type="button" className="cc-btn" style={{ padding: "0 6px" }} onClick={() => setTimelineZoom((z) => Math.min(5, Number((z + 0.4).toFixed(1))))}>+</button>
+                      <button type="button" className="cc-btn" style={{ padding: "0 7px" }} onClick={() => setTimelineZoom((z) => Math.min(5, Number((z + 0.4).toFixed(1))))}>+</button>
                       <button type="button" className="cc-btn" style={{ fontSize: "10.5px" }} onClick={() => setTimelineZoom(1.0)}>Vừa</button>
                     </>
                   )}
@@ -1694,62 +1845,114 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
               </div>
 
               {showTimeline && (
-                <div className="cc-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "grid", gridTemplateColumns: "108px minmax(0, 1fr)" }}>
-                  {/* Monochrome Track Labels */}
-                  <div style={{ borderRight: "1px solid rgba(255,255,255,0.08)", background: "#101013", display: "flex", flexDirection: "column", fontSize: "10.5px", color: "#a1a1aa", userSelect: "none" }}>
-                    <div style={{ height: "24px", padding: "0 10px", display: "flex", alignItems: "center", borderBottom: "1px solid rgba(255,255,255,0.06)", fontSize: "9.5px", fontWeight: 600, color: "#71717a", lineHeight: 1, flexShrink: 0 }}>TIMELINE</div>
-                    <div style={{ height: "32px", padding: "0 10px", display: "flex", alignItems: "center", borderBottom: "1px solid rgba(255,255,255,0.05)", whiteSpace: "nowrap", flexShrink: 0 }}>Văn bản ({project.texts.length})</div>
-                    <div style={{ height: "30px", padding: "0 10px", display: "flex", alignItems: "center", borderBottom: "1px solid rgba(255,255,255,0.05)", whiteSpace: "nowrap", flexShrink: 0 }}>Che / Nhãn ({project.blurs.length + project.stickers.length})</div>
-                    <div style={{ height: "48px", padding: "0 10px", display: "flex", alignItems: "center", borderBottom: "1px solid rgba(255,255,255,0.07)", color: "#ffffff", fontWeight: 600, background: "rgba(255,255,255,0.025)", whiteSpace: "nowrap", flexShrink: 0 }}>Video ({activeSegments.length})</div>
-                    <div style={{ height: "32px", padding: "0 10px", display: "flex", alignItems: "center", borderBottom: hasBgmTrack ? "1px solid rgba(255,255,255,0.05)" : "none", whiteSpace: "nowrap", flexShrink: 0 }}>Âm thanh</div>
+                <div className="cc-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", display: "grid", gridTemplateColumns: "114px minmax(0, 1fr)" }}>
+                  {/* Monochrome Rounded Track Labels */}
+                  <div style={{ borderRight: "1px solid rgba(255,255,255,0.08)", background: "#111115", display: "flex", flexDirection: "column", fontSize: "10.5px", color: "#a1a1aa", userSelect: "none" }}>
+                    <div style={{ height: "26px", padding: "0 12px", display: "flex", alignItems: "center", borderBottom: "1px solid rgba(255,255,255,0.06)", fontSize: "9.5px", fontWeight: 700, color: "#71717a", lineHeight: 1, flexShrink: 0 }}>TIMELINE</div>
+                    <div style={{ height: "34px", padding: "0 12px", display: "flex", alignItems: "center", borderBottom: "1px solid rgba(255,255,255,0.05)", whiteSpace: "nowrap", flexShrink: 0 }}>
+                      {project.texts.length > 0 ? `Văn bản (${project.texts.length})` : srtCues.length > 0 ? `Phụ đề (${srtCues.length})` : "Văn bản (0)"}
+                    </div>
+                    <div style={{ height: "30px", padding: "0 12px", display: "flex", alignItems: "center", borderBottom: "1px solid rgba(255,255,255,0.05)", whiteSpace: "nowrap", flexShrink: 0 }}>Che / Nhãn ({project.blurs.length + project.stickers.length})</div>
+                    <div style={{ height: "50px", padding: "0 12px", display: "flex", alignItems: "center", borderBottom: "1px solid rgba(255,255,255,0.07)", color: "#ffffff", fontWeight: 700, background: "rgba(255,255,255,0.03)", whiteSpace: "nowrap", flexShrink: 0 }}>Video ({activeSegments.length})</div>
+                    <div style={{ height: "34px", padding: "0 12px", display: "flex", alignItems: "center", borderBottom: hasBgmTrack ? "1px solid rgba(255,255,255,0.05)" : "none", whiteSpace: "nowrap", flexShrink: 0 }}>Âm thanh</div>
                     {hasBgmTrack && (
-                      <div style={{ height: "28px", padding: "0 10px", display: "flex", alignItems: "center", whiteSpace: "nowrap", flexShrink: 0 }}>Nhạc nền</div>
+                      <div style={{ height: "28px", padding: "0 12px", display: "flex", alignItems: "center", whiteSpace: "nowrap", flexShrink: 0 }}>Nhạc nền</div>
                     )}
                   </div>
 
-                  {/* Monochrome Track Lanes */}
-                  <div className="cc-scroll" style={{ overflowX: "auto", overflowY: "hidden", position: "relative" }}>
-                    <div ref={timelineRef} style={{ position: "relative", width: `${Math.max(100, Math.round(timelineZoom * 100))}%`, minWidth: "100%", height: `${tracksTotalHeight}px`, userSelect: "none" }}>
-                      {/* Ruler */}
+                  {/* Monochrome Scrollable & Scrubbable Track Lanes */}
+                  <div
+                    className="cc-scroll"
+                    style={{ overflowX: "auto", overflowY: "hidden", position: "relative" }}
+                    onWheel={(e) => {
+                      if (e.ctrlKey) {
+                        e.preventDefault();
+                        setTimelineZoom((z) => Math.max(1, Math.min(5, Number((z + (e.deltaY < 0 ? 0.25 : -0.25)).toFixed(2)))));
+                      }
+                    }}
+                  >
+                    <div ref={timelineRef} style={{ position: "relative", width: `${Math.max(100, Math.round(timelineZoom * 100))}%`, minWidth: "100%", height: `${26 + 34 + 30 + 50 + 34 + (hasBgmTrack ? 28 : 0)}px`, userSelect: "none" }}>
+                      {/* Scrubbable Ruler (26px) */}
                       <div
                         onPointerDown={(e) => {
+                          e.preventDefault();
                           const rect = e.currentTarget.getBoundingClientRect();
                           seekOutputTime(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * totalDur);
+                          dragTimelineRef.current = { trackType: "playhead", mode: "scrub" };
                         }}
-                        style={{ height: "24px", borderBottom: "1px solid rgba(255,255,255,0.08)", position: "relative", cursor: "pointer", background: "#09090b" }}
+                        style={{ height: "26px", borderBottom: "1px solid rgba(255,255,255,0.08)", position: "relative", cursor: "ew-resize", background: "#0b0b0e" }}
                       >
                         {Array.from({ length: 9 }, (_, idx) => {
                           const pct = idx * 12.5;
                           const t = (totalDur * idx) / 8;
                           return (
-                            <span key={idx} style={{ position: "absolute", left: `${pct}%`, top: "5px", transform: idx === 8 ? "translateX(-100%)" : "none", fontSize: "9.5px", color: "#71717a", paddingLeft: idx === 0 ? "10px" : "4px", paddingRight: idx === 8 ? "6px" : 0, borderLeft: idx === 0 ? "none" : "1px solid rgba(255,255,255,0.1)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", lineHeight: 1 }}>
+                            <span key={idx} style={{ position: "absolute", left: `${pct}%`, top: "6px", transform: idx === 8 ? "translateX(-100%)" : "none", fontSize: "9.5px", color: "#71717a", paddingLeft: idx === 0 ? "10px" : "4px", paddingRight: idx === 8 ? "6px" : 0, borderLeft: idx === 0 ? "none" : "1px solid rgba(255,255,255,0.1)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", lineHeight: 1 }}>
                               {fmtTime(t)}
                             </span>
                           );
                         })}
                       </div>
 
-                      {/* Track 1: Text (32px) */}
-                      <div style={{ height: "32px", borderBottom: "1px solid rgba(255,255,255,0.05)", position: "relative" }} onDoubleClick={() => addTextOverlay(null)}>
-                        {project.texts.map((txt) => {
-                          const isSel = selected.type === "text" && selected.id === txt.id;
-                          return (
-                            <div
-                              key={txt.id}
-                              onPointerDown={(e) => {
-                                e.stopPropagation();
-                                setSelected({ type: "text", id: txt.id });
-                                seekOutputTime(txt.start);
-                                dragTimelineRef.current = { trackType: "text", mode: "move", id: txt.id, startX: e.clientX, origStart: txt.start, origEnd: txt.end };
-                              }}
-                              style={{ position: "absolute", left: `${(txt.start / totalDur) * 100}%`, width: `${Math.max(1.2, ((txt.end - txt.start) / totalDur) * 100)}%`, top: "4px", height: "24px", borderRadius: "4px", background: isSel ? "#ffffff" : "#27272a", border: `1px solid ${isSel ? "#ffffff" : "rgba(255,255,255,0.22)"}`, padding: "0 7px", display: "flex", alignItems: "center", fontSize: "10.5px", color: isSel ? "#09090b" : "#f4f4f5", fontWeight: isSel ? 700 : 500, overflow: "hidden", cursor: "grab" }}
-                            >
-                              <div onPointerDown={(e) => { e.stopPropagation(); dragTimelineRef.current = { trackType: "text", mode: "left", id: txt.id, startX: e.clientX, origStart: txt.start, origEnd: txt.end }; }} style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "6px", cursor: "ew-resize" }} />
-                              <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{txt.text}</span>
-                              <div onPointerDown={(e) => { e.stopPropagation(); dragTimelineRef.current = { trackType: "text", mode: "right", id: txt.id, startX: e.clientX, origStart: txt.start, origEnd: txt.end }; }} style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: "6px", cursor: "ew-resize" }} />
-                            </div>
-                          );
-                        })}
+                      {/* Track 1: Editable Text OR Auto-loaded SRT Subtitle Cues (34px) */}
+                      <div style={{ height: "34px", borderBottom: "1px solid rgba(255,255,255,0.05)", position: "relative" }} onDoubleClick={() => addTextOverlay(null)}>
+                        {project.texts.length > 0 ? (
+                          project.texts.map((txt) => {
+                            const isSel = selected.type === "text" && selected.id === txt.id;
+                            return (
+                              <div
+                                key={txt.id}
+                                onPointerDown={(e) => {
+                                  e.stopPropagation();
+                                  setSelected({ type: "text", id: txt.id });
+                                  setSelectedSrtIdx(null);
+                                  seekOutputTime(txt.start);
+                                  dragTimelineRef.current = { trackType: "text", mode: "move", id: txt.id, startX: e.clientX, origStart: txt.start, origEnd: txt.end };
+                                }}
+                                style={{ position: "absolute", left: `${(txt.start / totalDur) * 100}%`, width: `${Math.max(1.2, ((txt.end - txt.start) / totalDur) * 100)}%`, top: "4px", height: "26px", borderRadius: "8px", background: isSel ? "#ffffff" : "#27272c", border: `1px solid ${isSel ? "#ffffff" : "rgba(255,255,255,0.22)"}`, padding: "0 9px", display: "flex", alignItems: "center", fontSize: "10.5px", color: isSel ? "#09090b" : "#f4f4f5", fontWeight: isSel ? 700 : 500, overflow: "hidden", cursor: "grab" }}
+                              >
+                                <div onPointerDown={(e) => { e.stopPropagation(); dragTimelineRef.current = { trackType: "text", mode: "left", id: txt.id, startX: e.clientX, origStart: txt.start, origEnd: txt.end }; }} style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "7px", cursor: "ew-resize" }} />
+                                <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{txt.text}</span>
+                                <div onPointerDown={(e) => { e.stopPropagation(); dragTimelineRef.current = { trackType: "text", mode: "right", id: txt.id, startX: e.clientX, origStart: txt.start, origEnd: txt.end }; }} style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: "7px", cursor: "ew-resize" }} />
+                              </div>
+                            );
+                          })
+                        ) : (
+                          srtCues.slice(0, 250).map((cue, idx) => {
+                            const isSel = selectedSrtIdx === idx;
+                            const leftPct = (Math.max(0, Number(cue.start || 0)) / totalDur) * 100;
+                            const widthPct = Math.max(1.0, ((Math.max(0.2, Number(cue.end || 1) - Number(cue.start || 0))) / totalDur) * 100);
+                            return (
+                              <div
+                                key={`srt_${idx}`}
+                                title={cue.text}
+                                onClick={() => {
+                                  setSelectedSrtIdx(idx);
+                                  seekOutputTime(Number(cue.start || 0));
+                                }}
+                                style={{
+                                  position: "absolute",
+                                  left: `${leftPct}%`,
+                                  width: `${widthPct}%`,
+                                  top: "4px",
+                                  height: "26px",
+                                  borderRadius: "8px",
+                                  background: isSel ? "#ffffff" : "#1d1d22",
+                                  border: `1px solid ${isSel ? "#ffffff" : "rgba(255,255,255,0.18)"}`,
+                                  padding: "0 7px",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  fontSize: "10px",
+                                  color: isSel ? "#09090b" : "#e4e4e7",
+                                  fontWeight: isSel ? 700 : 500,
+                                  overflow: "hidden",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{cue.text}</span>
+                              </div>
+                            );
+                          })
+                        )}
                       </div>
 
                       {/* Track 2: Blur / Stickers (30px) */}
@@ -1765,34 +1968,37 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                               onPointerDown={(e) => {
                                 e.stopPropagation();
                                 setSelected({ type: ov._t, id: ov.id });
+                                setSelectedSrtIdx(null);
                                 seekOutputTime(ov.start);
                                 dragTimelineRef.current = { trackType: ov._t, mode: "move", id: ov.id, startX: e.clientX, origStart: ov.start, origEnd: ov.end };
                               }}
-                              style={{ position: "absolute", left: `${(ov.start / totalDur) * 100}%`, width: `${Math.max(1.5, ((ov.end - ov.start) / totalDur) * 100)}%`, top: "4px", height: "22px", borderRadius: "4px", background: isSel ? "#ffffff" : "#222226", border: `1px solid ${isSel ? "#ffffff" : "rgba(255,255,255,0.2)"}`, padding: "0 7px", display: "flex", alignItems: "center", fontSize: "10px", color: isSel ? "#09090b" : "#e4e4e7", fontWeight: isSel ? 700 : 500, overflow: "hidden", cursor: "grab" }}
+                              style={{ position: "absolute", left: `${(ov.start / totalDur) * 100}%`, width: `${Math.max(1.5, ((ov.end - ov.start) / totalDur) * 100)}%`, top: "3px", height: "24px", borderRadius: "8px", background: isSel ? "#ffffff" : "#222227", border: `1px solid ${isSel ? "#ffffff" : "rgba(255,255,255,0.2)"}`, padding: "0 8px", display: "flex", alignItems: "center", fontSize: "10px", color: isSel ? "#09090b" : "#e4e4e7", fontWeight: isSel ? 700 : 500, overflow: "hidden", cursor: "grab" }}
                             >
-                              <div onPointerDown={(e) => { e.stopPropagation(); dragTimelineRef.current = { trackType: ov._t, mode: "left", id: ov.id, startX: e.clientX, origStart: ov.start, origEnd: ov.end }; }} style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "6px", cursor: "ew-resize" }} />
+                              <div onPointerDown={(e) => { e.stopPropagation(); dragTimelineRef.current = { trackType: ov._t, mode: "left", id: ov.id, startX: e.clientX, origStart: ov.start, origEnd: ov.end }; }} style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "7px", cursor: "ew-resize" }} />
                               <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{ov._label}</span>
-                              <div onPointerDown={(e) => { e.stopPropagation(); dragTimelineRef.current = { trackType: ov._t, mode: "right", id: ov.id, startX: e.clientX, origStart: ov.start, origEnd: ov.end }; }} style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: "6px", cursor: "ew-resize" }} />
+                              <div onPointerDown={(e) => { e.stopPropagation(); dragTimelineRef.current = { trackType: ov._t, mode: "right", id: ov.id, startX: e.clientX, origStart: ov.start, origEnd: ov.end }; }} style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: "7px", cursor: "ew-resize" }} />
                             </div>
                           );
                         })}
                       </div>
 
-                      {/* Track 3: Main Video Track (48px) */}
-                      <div style={{ height: "48px", borderBottom: "1px solid rgba(255,255,255,0.07)", background: "rgba(255,255,255,0.02)", position: "relative", display: "flex", alignItems: "center", padding: "5px 4px", gap: "3px" }}>
+                      {/* Track 3: Main Video Track with Rounded Left/Right Trim Handles (50px) */}
+                      <div style={{ height: "50px", borderBottom: "1px solid rgba(255,255,255,0.07)", background: "rgba(255,255,255,0.02)", position: "relative", display: "flex", alignItems: "center", padding: "5px 4px", gap: "4px" }}>
                         {activeSegments.map((seg, idx) => {
                           const isSel = selected.type === "segment" && selected.id === seg.id;
+                          const maxSrcDur = Number((useSource ? inspectData?.source_probe?.duration : inspectData?.probe?.duration) || (seg.end + 10));
                           return (
                             <div
                               key={seg.id}
-                              onClick={() => { setSelected({ type: "segment", id: seg.id }); seekOutputTime(seg.outStart); }}
+                              onClick={() => { setSelected({ type: "segment", id: seg.id }); setSelectedSrtIdx(null); seekOutputTime(seg.outStart); }}
                               style={{
+                                position: "relative",
                                 width: `${(seg.outDur / totalDur) * 100}%`,
-                                height: "38px",
-                                borderRadius: "5px",
-                                background: isSel ? "#27272c" : "#18181c",
+                                height: "40px",
+                                borderRadius: "10px",
+                                background: isSel ? "#24242a" : "#18181d",
                                 border: isSel ? "1.5px solid #ffffff" : "1px solid rgba(255,255,255,0.16)",
-                                padding: "0 10px",
+                                padding: "0 14px",
                                 display: "flex",
                                 alignItems: "center",
                                 justifyContent: "space-between",
@@ -1802,32 +2008,54 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                                 overflow: "hidden",
                               }}
                             >
+                              {/* Left Trim Handle */}
+                              <div
+                                className="cc-trim-handle"
+                                title="Kéo để cắt đầu đoạn video"
+                                style={{ left: "3px" }}
+                                onPointerDown={(e) => {
+                                  e.stopPropagation();
+                                  setSelected({ type: "segment", id: seg.id });
+                                  dragTimelineRef.current = { trackType: "segment", mode: "left", id: seg.id, startX: e.clientX, origStart: seg.start, origEnd: seg.end, origSpeed: seg.speed, maxEnd: maxSrcDur };
+                                }}
+                              />
                               <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
                                 <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontWeight: 600 }}>Đoạn {idx + 1} · {fmtTime(seg.start)}–{fmtTime(seg.end)}</span>
                                 <span style={{ fontSize: "9.5px", color: "#a1a1aa" }}>{((seg.end - seg.start) / seg.speed).toFixed(1)}s</span>
                               </div>
                               {Math.abs(seg.speed - 1) > 0.01 && (
-                                <span style={{ padding: "1px 5px", borderRadius: "4px", background: "#ffffff", color: "#09090b", fontSize: "9.5px", fontWeight: 700, flexShrink: 0 }}>
+                                <span style={{ padding: "2px 7px", borderRadius: "999px", background: "#ffffff", color: "#09090b", fontSize: "9.5px", fontWeight: 700, flexShrink: 0 }}>
                                   {seg.speed.toFixed(2)}x
                                 </span>
                               )}
+                              {/* Right Trim Handle */}
+                              <div
+                                className="cc-trim-handle"
+                                title="Kéo để cắt đuôi đoạn video"
+                                style={{ right: "3px" }}
+                                onPointerDown={(e) => {
+                                  e.stopPropagation();
+                                  setSelected({ type: "segment", id: seg.id });
+                                  dragTimelineRef.current = { trackType: "segment", mode: "right", id: seg.id, startX: e.clientX, origStart: seg.start, origEnd: seg.end, origSpeed: seg.speed, maxEnd: maxSrcDur };
+                                }}
+                              />
                             </div>
                           );
                         })}
                       </div>
 
-                      {/* Track 4: Audio Track (32px, subtle monochrome waveform) */}
-                      <div style={{ height: "32px", borderBottom: hasBgmTrack ? "1px solid rgba(255,255,255,0.05)" : "none", position: "relative", display: "flex", alignItems: "center", padding: "0 4px" }} onClick={() => { setSelected({ type: "segment", id: activeSegments[0]?.id || "" }); setInspectorTab("audio"); }}>
+                      {/* Track 4: Audio Track (34px, rounded monochrome waveform) */}
+                      <div style={{ height: "34px", borderBottom: hasBgmTrack ? "1px solid rgba(255,255,255,0.05)" : "none", position: "relative", display: "flex", alignItems: "center", padding: "0 4px" }} onClick={() => { setSelected({ type: "segment", id: activeSegments[0]?.id || "" }); setSelectedSrtIdx(null); setInspectorTab("audio"); }}>
                         <div
                           style={{
                             flex: 1,
-                            height: "22px",
-                            borderRadius: "4px",
+                            height: "24px",
+                            borderRadius: "8px",
                             background: project.audio.muted
                               ? "rgba(255,255,255,0.03)"
                               : "repeating-linear-gradient(90deg, rgba(255,255,255,0.12) 0px, rgba(255,255,255,0.12) 2px, rgba(255,255,255,0.04) 2px, rgba(255,255,255,0.04) 6px)",
                             border: "1px solid rgba(255,255,255,0.14)",
-                            padding: "0 9px",
+                            padding: "0 10px",
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "space-between",
@@ -1843,19 +2071,27 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                         </div>
                       </div>
 
-                      {/* Track 5: Optional BGM Track (only shown when active to keep UI minimal!) */}
+                      {/* Track 5: Optional BGM Track */}
                       {hasBgmTrack && (
                         <div style={{ height: "28px", position: "relative", display: "flex", alignItems: "center", padding: "0 4px" }} onClick={() => { setAssetTab("audio"); setInspectorTab("audio"); }}>
-                          <div style={{ flex: 1, height: "20px", borderRadius: "4px", background: "#1c1c21", border: "1px solid rgba(255,255,255,0.18)", padding: "0 9px", display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "10px", color: "#e4e4e7", cursor: "pointer", whiteSpace: "nowrap", overflow: "hidden" }}>
+                          <div style={{ flex: 1, height: "20px", borderRadius: "7px", background: "#1c1c21", border: "1px solid rgba(255,255,255,0.18)", padding: "0 10px", display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "10px", color: "#e4e4e7", cursor: "pointer", whiteSpace: "nowrap", overflow: "hidden" }}>
                             <span>Nhạc nền · {project.bgm.custom_name || project.bgm.preset} ({Math.round(project.bgm.volume * 100)}%)</span>
                             <span style={{ color: "#a1a1aa" }}>{project.bgm.loop ? "Lặp" : "1 lần"}</span>
                           </div>
                         </div>
                       )}
 
-                      {/* Crisp White Playhead */}
-                      <div style={{ position: "absolute", top: 0, bottom: 0, left: `${Math.max(0, Math.min(100, (playhead / totalDur) * 100))}%`, width: "1.5px", background: "#ffffff", pointerEvents: "none", zIndex: 15 }}>
-                        <div style={{ position: "absolute", top: 0, left: "-4px", width: "9px", height: "8px", borderRadius: "1px 1px 4px 4px", background: "#ffffff" }} />
+                      {/* Draggable White Playhead Cap & Line */}
+                      <div style={{ position: "absolute", top: 0, bottom: 0, left: `${Math.max(0, Math.min(100, (playhead / totalDur) * 100))}%`, width: "2px", background: "#ffffff", pointerEvents: "none", zIndex: 15 }}>
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            e.preventDefault();
+                            dragTimelineRef.current = { trackType: "playhead", mode: "scrub" };
+                          }}
+                          title="Kéo kim phát tua video"
+                          style={{ position: "absolute", top: "2px", left: "-6px", width: "14px", height: "14px", borderRadius: "999px", background: "#ffffff", boxShadow: "0 2px 8px rgba(0,0,0,0.65)", pointerEvents: "auto", cursor: "ew-resize" }}
+                        />
                       </div>
                     </div>
                   </div>
