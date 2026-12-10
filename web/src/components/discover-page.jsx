@@ -59,6 +59,9 @@ const SAFETY_STYLE = {
   risk: { bg: "rgb(239 68 68 / 22%)", border: "rgb(239 68 68 / 60%)", color: "#fca5a5" },
 };
 
+const DISCOVER_SESSION_KEY = "reupai:discover-session:v1";
+const DISCOVER_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 export function DiscoverPage() {
   const router = useRouter();
   const { status, client } = useEngine();
@@ -88,16 +91,104 @@ export function DiscoverPage() {
   const coverObjectUrls = useRef(new Set());
   const coverSearchId = useRef(0);
   const lastSearchPayload = useRef(null);
+  const sessionHydrated = useRef(false);
+  const needsRestoredCovers = useRef(false);
   const [seriesModal, setSeriesModal] = useState(null);
   const [seriesLoading, setSeriesLoading] = useState(false);
   const [seriesError, setSeriesError] = useState("");
   const [seriesSourceItem, setSeriesSourceItem] = useState(null);
   const [seriesSelected, setSeriesSelected] = useState(() => new Set());
 
-  useEffect(() => () => {
-    coverObjectUrls.current.forEach((url) => URL.revokeObjectURL(url));
-    coverObjectUrls.current.clear();
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(DISCOVER_SESSION_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved && (!saved.savedAt || (Date.now() - Number(saved.savedAt)) < DISCOVER_SESSION_TTL_MS)) {
+          if (typeof saved.source === "string") setSource(saved.source);
+          if (typeof saved.query === "string" && saved.query.trim()) setQuery(saved.query);
+          if (Array.isArray(saved.cnPlatforms) && saved.cnPlatforms.length) setCnPlatforms(saved.cnPlatforms);
+          if (typeof saved.preferSeries === "boolean") setPreferSeries(saved.preferSeries);
+          if (typeof saved.searchLang === "string") setSearchLang(saved.searchLang);
+          if (typeof saved.sort === "string") setSort(saved.sort);
+          if (typeof saved.timeFilter === "string") setTimeFilter(saved.timeFilter);
+          if (typeof saved.licenseFilter === "string") setLicenseFilter(saved.licenseFilter);
+          if (typeof saved.durationFilter === "string") setDurationFilter(saved.durationFilter);
+          if (Number(saved.page) > 0) setPage(Number(saved.page));
+          if (typeof saved.hasMore === "boolean") setHasMore(saved.hasMore);
+          if (saved.lastSearchPayload && typeof saved.lastSearchPayload === "object") {
+            lastSearchPayload.current = saved.lastSearchPayload;
+          }
+          if (saved.verifiedMap && typeof saved.verifiedMap === "object") setVerifiedMap(saved.verifiedMap);
+          if (Array.isArray(saved.selectedIds)) setSelectedIds(new Set(saved.selectedIds));
+          if (saved.result && Array.isArray(saved.result.videos)) {
+            setResult(saved.result);
+            needsRestoredCovers.current = true;
+          }
+        } else {
+          window.localStorage.removeItem(DISCOVER_SESSION_KEY);
+        }
+      }
+    } catch {
+      // Ignore malformed stored discovery session
+    } finally {
+      sessionHydrated.current = true;
+    }
+    return () => {
+      coverObjectUrls.current.forEach((url) => URL.revokeObjectURL(url));
+      coverObjectUrls.current.clear();
+    };
   }, []);
+
+  useEffect(() => {
+    if (!sessionHydrated.current) return;
+    try {
+      const videosToSave = Array.isArray(result?.videos) ? result.videos.slice(0, 150) : null;
+      const trimmedResult = result ? { ...result, videos: videosToSave || [] } : null;
+      window.localStorage.setItem(DISCOVER_SESSION_KEY, JSON.stringify({
+        savedAt: Date.now(),
+        source,
+        query,
+        cnPlatforms,
+        preferSeries,
+        searchLang,
+        sort,
+        timeFilter,
+        licenseFilter,
+        durationFilter,
+        page,
+        hasMore,
+        result: trimmedResult,
+        verifiedMap,
+        selectedIds: [...selectedIds],
+        lastSearchPayload: lastSearchPayload.current,
+      }));
+    } catch {
+      // Ignore localStorage quota failures cleanly
+    }
+  }, [
+    source,
+    query,
+    cnPlatforms,
+    preferSeries,
+    searchLang,
+    sort,
+    timeFilter,
+    licenseFilter,
+    durationFilter,
+    page,
+    hasMore,
+    result,
+    verifiedMap,
+    selectedIds,
+  ]);
+
+  useEffect(() => {
+    if (!connected || !client || !needsRestoredCovers.current || !result?.videos?.length) return;
+    needsRestoredCovers.current = false;
+    const searchId = ++coverSearchId.current;
+    void resolveCovers(result.videos, searchId);
+  }, [connected, client, result]);
 
   const toggleCnPlatform = (plat) => {
     setCnPlatforms((prev) => {
@@ -281,6 +372,21 @@ export function DiscoverPage() {
       else next.add(vid);
       return next;
     });
+  };
+
+  const clearSession = () => {
+    coverObjectUrls.current.forEach((url) => URL.revokeObjectURL(url));
+    coverObjectUrls.current.clear();
+    setCoverMap({});
+    setResult(null);
+    setPage(1);
+    setHasMore(false);
+    setSelectedIds(new Set());
+    setVerifiedMap({});
+    lastSearchPayload.current = null;
+    setError("");
+    setNotice("Đã xóa phiên tìm kiếm trước.");
+    try { window.localStorage.removeItem(DISCOVER_SESSION_KEY); } catch {}
   };
 
   const toggleSelectAll = () => {
@@ -686,6 +792,9 @@ export function DiscoverPage() {
               )}
               <button type="button" className="btn" onClick={toggleSelectAll} disabled={!videos.length}>
                 {selectedIds.size === videos.length && videos.length > 0 ? "Bỏ chọn hết" : "Chọn hết"}
+              </button>
+              <button type="button" className="btn" onClick={clearSession} title="Xóa danh sách kết quả hiện tại để tìm mới">
+                Xóa kết quả
               </button>
               <button type="button" className="btn" onClick={() => sendToStudio("/studio/youtube")} disabled={!videos.length} title="Đẩy video đã chọn (hoặc top kết quả) sang YouTube Studio 16:9">
                 → YouTube Studio
