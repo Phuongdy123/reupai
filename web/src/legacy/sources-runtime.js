@@ -78,6 +78,7 @@ let serverStateTimer = null;
 
 const selectedVideoIds = new Set();
 let batchRunning = false;
+let batchStopRequested = false;
 const isQueueWorkspace = Boolean(document.body?.dataset?.productRuntime === 'queue');
 const queuedVideoIds = new Set();
 let lastQueueSignature = '';
@@ -2163,6 +2164,15 @@ function buildCard(
                     ${uiIcon('play', 14)}
                     Chạy ngay
                 </button>` : ''}
+                ${video.queue_status === 'running' || video.processing ? `
+                <button
+                    class="queue-stop-btn action-danger"
+                    type="button"
+                    title="Ngừng xử lý video này"
+                >
+                    ${uiIcon('stop', 14)}
+                    Dừng xử lý
+                </button>` : ''}
                 ${video.queue_status !== 'running' && video.queue_status !== 'manual_running' ? `
                 <button
                     class="queue-remove-btn action-secondary"
@@ -2406,6 +2416,24 @@ function buildCard(
             } catch (err) {
                 alert(err?.message || 'Không kích hoạt chạy ngay được.');
                 queueRunNowBtn.disabled = false;
+            }
+        };
+    }
+
+    const queueStopBtn = card.querySelector('.queue-stop-btn');
+    if (queueStopBtn) {
+        queueStopBtn.onclick = async () => {
+            queueStopBtn.disabled = true;
+            queueStopBtn.textContent = 'Đang dừng…';
+            try {
+                await stopVideoProcess(video, card);
+                if (video.queue_item_id) {
+                    await controlQueueFromCard('cancel', video.queue_item_id, video.video_id).catch(() => {});
+                }
+            } catch (err) {
+                alert(err?.message || 'Không dừng được video đang xử lý.');
+                queueStopBtn.disabled = false;
+                queueStopBtn.innerHTML = `${uiIcon('stop', 14)} Dừng xử lý`;
             }
         };
     }
@@ -3308,7 +3336,11 @@ async function performProcessVideo(
             channel;
 
         if (queuedVideoIds.delete(String(video.video_id)) || isQueueWorkspace) {
-            if (isQueueWorkspace) {
+            window.addEventListener('reupai:queue-stop-batch', () => {
+        void stopAllBatchProcessing();
+    }, signal ? { signal } : undefined);
+
+    if (isQueueWorkspace) {
                 video.queue_status = 'manual_running';
             }
             const qBtn = card.querySelector('.queue-add-btn');
@@ -3707,7 +3739,11 @@ async function pollProcess(
                 );
             }
 
-            if (isQueueWorkspace) {
+            window.addEventListener('reupai:queue-stop-batch', () => {
+        void stopAllBatchProcessing();
+    }, signal ? { signal } : undefined);
+
+    if (isQueueWorkspace) {
                 dispatchQueueUpdated({ showToast: false });
             }
 
@@ -3747,7 +3783,11 @@ async function pollProcess(
         ) {
 
             applyStoppedCardState(liveVideo, liveCard, `${percent}%`);
-            if (isQueueWorkspace) {
+            window.addEventListener('reupai:queue-stop-batch', () => {
+        void stopAllBatchProcessing();
+    }, signal ? { signal } : undefined);
+
+    if (isQueueWorkspace) {
                 dispatchQueueUpdated({ showToast: false });
             }
 
@@ -4989,6 +5029,25 @@ function injectV13Styles() {
             opacity: .52;
         }
 
+        .batch-bar #batchStop {
+            display: none;
+            border-color: rgba(239, 68, 68, .58) !important;
+            background: rgba(220, 38, 38, .24) !important;
+            color: #fecaca !important;
+        }
+
+        .batch-bar.running #batchStop {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            pointer-events: auto;
+            opacity: 1;
+        }
+
+        .batch-bar #batchStop:hover {
+            background: rgba(220, 38, 38, .38) !important;
+        }
+
         /* =====================================================
            RESPONSIVE
            ===================================================== */
@@ -5344,7 +5403,8 @@ function injectV13Styles() {
         }
 
         .action-primary,
-        .action-secondary {
+        .action-secondary,
+        .action-danger {
             min-height: 34px !important;
             padding: 0 13px !important;
             border-radius: 9px !important;
@@ -5363,6 +5423,15 @@ function injectV13Styles() {
             background: #172234 !important;
             color: #ecf1f7 !important;
             border: 1px solid #304058 !important;
+        }
+
+        .action-danger {
+            background: rgba(220, 38, 38, .22) !important;
+            color: #fecaca !important;
+            border: 1px solid rgba(239, 68, 68, .55) !important;
+            display: inline-flex !important;
+            align-items: center;
+            gap: 5px;
         }
 
         .result-chip-group {
@@ -8460,6 +8529,14 @@ function ensureBatchBar() {
 
         <button
             type="button"
+            id="batchStop"
+            title="Ngừng xử lý hàng loạt và dừng video đang chạy"
+        >
+            ■ Dừng hàng loạt
+        </button>
+
+        <button
+            type="button"
             class="green batch-action"
             id="batchSubtitle"
         >
@@ -8655,7 +8732,31 @@ function ensureBatchBar() {
         clearSelectedVideos();
     };
 
+    const batchStopBtn = document.getElementById('batchStop');
+    if (batchStopBtn) {
+        batchStopBtn.onclick = () => {
+            void stopAllBatchProcessing();
+        };
+    }
+
     renderBatchBar();
+}
+
+async function stopAllBatchProcessing() {
+    batchStopRequested = true;
+    batchAutoPublishStopRequested = true;
+    const stopBtn = document.getElementById('batchStop');
+    if (stopBtn) stopBtn.disabled = true;
+    if (batchRunning) {
+        renderBatchBar('Đang dừng hàng loạt…');
+    }
+    const runningTargets = currentVideos.filter(
+        (v) => v?.processing || v?.queue_status === 'running',
+    );
+    for (const target of runningTargets) {
+        const card = resolveLiveCard(target.video_id, null);
+        await stopVideoProcess(target, card).catch(() => {});
+    }
 }
 
 
@@ -8824,6 +8925,15 @@ function renderBatchBar(
         batchRunning
     );
 
+    const stopBtnEl = document.getElementById('batchStop');
+    if (stopBtnEl && !batchRunning) {
+        stopBtnEl.disabled = false;
+    }
+
+    try {
+        window.dispatchEvent(new CustomEvent('reupai:batch-state', { detail: { running: batchRunning } }));
+    } catch {}
+
     const countElement = (
         document.getElementById(
             'batchCount'
@@ -8930,6 +9040,7 @@ async function runSelectedQueue(
 
     batchRunning =
         true;
+    batchStopRequested = false;
 
     renderBatchBar(
         `0/${videos.length}`
@@ -8947,6 +9058,9 @@ async function runSelectedQueue(
             index < videos.length;
             index += 1
         ) {
+            if (batchStopRequested || signal?.aborted) {
+                break;
+            }
 
             const video = (
                 videos[
@@ -9001,6 +9115,9 @@ async function runSelectedQueue(
                     error
                 );
             }
+            if (batchStopRequested || signal?.aborted) {
+                break;
+            }
         }
 
     } finally {
@@ -9009,7 +9126,7 @@ async function runSelectedQueue(
             false;
 
         renderBatchBar(
-            'Hoàn tất'
+            batchStopRequested ? 'Đã dừng hàng loạt' : 'Hoàn tất'
         );
 
         setTimeout(
@@ -10820,6 +10937,7 @@ async function downloadSelectedVideos() {
 
     batchRunning =
         true;
+    batchStopRequested = false;
 
     renderBatchBar(
         `0/${videos.length}`
@@ -10832,6 +10950,9 @@ async function downloadSelectedVideos() {
             index < videos.length;
             index += 1
         ) {
+            if (batchStopRequested || signal?.aborted) {
+                break;
+            }
 
             const video = (
                 videos[
@@ -10860,6 +10981,10 @@ async function downloadSelectedVideos() {
                 video,
                 card
             );
+
+            if (batchStopRequested || signal?.aborted) {
+                break;
+            }
 
             // Nghi ngan de browser xu ly lan download truoc.
             await new Promise(
@@ -14339,6 +14464,10 @@ document.addEventListener(
 // =========================================================
 
 async function initializeV13() {
+
+    window.addEventListener('reupai:queue-stop-batch', () => {
+        void stopAllBatchProcessing();
+    }, signal ? { signal } : undefined);
 
     if (isQueueWorkspace) {
         ensureBatchBar();

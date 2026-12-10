@@ -49,6 +49,7 @@ export function QueuePage() {
 
   const [publishTarget, setPublishTarget] = useState(null);
   const [editor, setEditor] = useState(null);
+  const [manualBatchActive, setManualBatchActive] = useState(false);
 
   const isConnected = status === "connected";
 
@@ -78,13 +79,18 @@ export function QueuePage() {
     const onEdit = (event) => {
       if (event.detail?.video_id) setEditor(event.detail);
     };
+    const onBatchState = (event) => {
+      setManualBatchActive(Boolean(event.detail?.running));
+    };
     window.addEventListener("reupai:social-output", onSocial);
     window.addEventListener("reupai:publish-output", onPublish);
     window.addEventListener("reupai:edit-output", onEdit);
+    window.addEventListener("reupai:batch-state", onBatchState);
     return () => {
       window.removeEventListener("reupai:social-output", onSocial);
       window.removeEventListener("reupai:publish-output", onPublish);
       window.removeEventListener("reupai:edit-output", onEdit);
+      window.removeEventListener("reupai:batch-state", onBatchState);
     };
   }, []);
 
@@ -184,12 +190,65 @@ export function QueuePage() {
       });
       setQueue(res);
       notifyQueueChanged();
-      if (action === "pause") setNotice("Đã tạm dừng tự động xử lý hàng đợi. Bạn vẫn có thể bấm Vietsub / Voice thủ công từng video bên dưới.");
+      if (action === "pause") setNotice("Đã tạm dừng tự động xử lý hàng đợi sau video hiện tại.");
       else if (action === "resume") setNotice("Hàng đợi đang tự động xử lý lần lượt các video đang chờ.");
+      else if (action === "stop_batch") setNotice("Đã ngừng xử lý hàng loạt và gửi lệnh dừng video đang chạy.");
       else if (action === "clear_done") setNotice("Đã dọn các mục lỗi / đã hủy / lịch sử vừa xong.");
       else if (action === "clear_all") setNotice("Đã xóa các video đang chờ khỏi hàng đợi.");
     } catch (err) {
       setError(err?.message || "Thao tác hàng đợi thất bại.");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const stopBatchQueue = async () => {
+    if (!client) return;
+    const currentRunning = (queue?.items || []).find((it) => it.status === "running") || null;
+    setBusyAction("stop_batch");
+    setError("");
+    setNotice("");
+    try {
+      window.dispatchEvent(new CustomEvent("reupai:queue-stop-batch"));
+    } catch {}
+    try {
+      let nextSnapshot = null;
+      try {
+        nextSnapshot = await client.json("/api/desktop/queue/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "stop_batch" }),
+        });
+      } catch (err) {
+        if (err?.status === 400) {
+          nextSnapshot = await client.json("/api/desktop/queue/control", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "pause" }),
+          });
+          if (currentRunning?.id) {
+            await client.json("/api/desktop/queue/control", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "cancel", item_id: currentRunning.id, video_id: currentRunning.video_id }),
+            }).catch(() => {});
+          }
+        } else {
+          throw err;
+        }
+      }
+      if (currentRunning?.video_id) {
+        const channel = currentRunning.channel || "default";
+        const mode = currentRunning.mode || "auto";
+        const q = new URLSearchParams({ channel, mode });
+        await client.json(`/api/jobs/${encodeURIComponent(currentRunning.video_id)}/stop?${q}`, { method: "POST" }).catch(() => {});
+      }
+      if (nextSnapshot) setQueue(nextSnapshot);
+      else await fetchQueue({ silent: true });
+      notifyQueueChanged();
+      setNotice("Đã ngừng xử lý hàng loạt (tạm dừng hàng đợi & dừng tiến trình đang chạy).");
+    } catch (err) {
+      setError(err?.message || "Không thể ngừng xử lý hàng loạt.");
     } finally {
       setBusyAction("");
     }
@@ -337,8 +396,25 @@ export function QueuePage() {
               disabled={Boolean(busyAction)}
               onClick={() => controlQueue(queue?.paused ? "resume" : "pause")}
             >
-              {queue?.paused ? "▶ Bắt đầu tự xử lý hàng đợi" : "⏸ Tạm dừng tự xử lý"}
+              {queue?.paused ? "▶ Bắt đầu tự xử lý hàng đợi" : "⏸ Tạm dừng sau video này"}
             </button>
+            {(runningItem || manualBatchActive || (!queue?.paused && pendingCount > 0)) && (
+              <button
+                type="button"
+                className="btn"
+                disabled={Boolean(busyAction)}
+                onClick={stopBatchQueue}
+                style={{
+                  borderColor: "rgb(248 113 113 / 58%)",
+                  background: "rgb(220 38 38 / 22%)",
+                  color: "#fecaca",
+                  fontWeight: 700,
+                }}
+                title="Dừng ngay video đang chạy và tạm dừng toàn bộ hàng đợi"
+              >
+                {busyAction === "stop_batch" ? "Đang ngừng…" : "⏹ Ngừng xử lý hàng loạt"}
+              </button>
+            )}
             <button type="button" className="btn" disabled={loadingQueue} onClick={() => fetchQueue()}>
               {loadingQueue ? "Đang tải…" : "Làm mới"}
             </button>
@@ -434,7 +510,7 @@ export function QueuePage() {
                 <button
                   type="button"
                   className="btn"
-                  disabled={busyAction === `stop:${runningItem.id || runningItem.video_id}`}
+                  disabled={Boolean(busyAction)}
                   onClick={() => stopRunningItem(runningItem)}
                   style={{
                     minHeight: "30px",
@@ -445,8 +521,27 @@ export function QueuePage() {
                     background: "rgb(220 38 38 / 22%)",
                     color: "#fecaca",
                   }}
+                  title="Dừng riêng video đang chạy này (hàng đợi vẫn chuyển sang video tiếp theo)"
                 >
-                  {busyAction === `stop:${runningItem.id || runningItem.video_id}` ? "Đang dừng…" : "■ Dừng xử lý"}
+                  {busyAction === `stop:${runningItem.id || runningItem.video_id}` ? "Đang dừng…" : "■ Dừng video này"}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={Boolean(busyAction)}
+                  onClick={stopBatchQueue}
+                  style={{
+                    minHeight: "30px",
+                    padding: "4px 11px",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                    borderColor: "rgb(239 68 68 / 70%)",
+                    background: "rgb(185 28 28 / 36%)",
+                    color: "#fee2e2",
+                  }}
+                  title="Dừng ngay video đang chạy và tạm ngừng toàn bộ hàng đợi"
+                >
+                  {busyAction === "stop_batch" ? "Đang ngừng…" : "⏹ Ngừng hàng loạt"}
                 </button>
               </div>
             </div>

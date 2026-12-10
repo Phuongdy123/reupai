@@ -171,6 +171,18 @@ class DesktopBatchQueue:
                 if i.get("status") in {"queued", "scheduled", "running"} and i.get("video_id")
             }
 
+    def is_cancel_requested(self, item_id: str) -> bool:
+        if self._stop.is_set():
+            return True
+        target = str(item_id or "").strip()
+        if not target:
+            return False
+        with self._lock:
+            for item in self._items:
+                if item.get("id") == target:
+                    return bool(item.get("cancel_requested")) or item.get("status") == "cancelled"
+        return False
+
     def enqueue(
         self,
         items: list[dict[str, Any]],
@@ -358,6 +370,13 @@ class DesktopBatchQueue:
                 self._paused = True
             elif action == "resume":
                 self._paused = False
+            elif action == "stop_batch":
+                self._paused = True
+                for i in self._items:
+                    if i.get("status") == "running":
+                        i["cancel_requested"] = True
+                        i["stage"] = "Đang dừng hàng loạt..."
+                        running_to_stop.append(dict(i))
             elif action == "clear_done":
                 self._items = [
                     i for i in self._items if i.get("status") not in {"completed", "failed", "cancelled"}

@@ -2367,6 +2367,9 @@ def _ensure_source_ready(video_id: str, channel: str, raw_url: str = "") -> str:
 
 
 def _run_queued_batch_item(item: dict[str, Any]) -> None:
+    item_id = str(item.get("id") or "")
+    if desktop_batch_queue.is_cancel_requested(item_id):
+        raise QueueItemCancelled("Đã dừng xử lý theo yêu cầu.")
     video_id = str(item.get("video_id") or "").strip()
     channel = str(item.get("channel") or "default")
     cfg = dict(item.get("config") or {})
@@ -2374,10 +2377,13 @@ def _run_queued_batch_item(item: dict[str, Any]) -> None:
         cfg["offline_mode"] = True
     raw_url = str(item.get("url") or cfg.get("url") or "").strip()
     resolved_url = _ensure_source_ready(video_id, channel, raw_url)
+    if desktop_batch_queue.is_cancel_requested(item_id):
+        raise QueueItemCancelled("Đã dừng xử lý theo yêu cầu.")
     modes = _normalize_process_modes(str(item.get("mode") or "subtitle"))
     proc_kwargs = {k: v for k, v in cfg.items() if k in ProcessRequest.model_fields and k not in {"video_id", "channel", "mode", "url"}}
-    item_id = str(item.get("id") or "")
     for mode_idx, mode in enumerate(modes):
+        if desktop_batch_queue.is_cancel_requested(item_id):
+            raise QueueItemCancelled("Đã dừng xử lý theo yêu cầu.")
         body = ProcessRequest(
             url=resolved_url,
             video_id=video_id,
@@ -2390,7 +2396,10 @@ def _run_queued_batch_item(item: dict[str, Any]) -> None:
         deadline = time.time() + 6 * 3600
         finished = False
         while time.time() < deadline:
-            time.sleep(1.0)
+            time.sleep(0.75)
+            if desktop_batch_queue.is_cancel_requested(item_id):
+                _cancel_queued_batch_item(item)
+                raise QueueItemCancelled("Đã dừng xử lý theo yêu cầu.")
             st = api_process_status(video_id=video_id, channel=channel, mode=mode)
             status = str((st or {}).get("status") or "").lower()
             raw_pct = int((st or {}).get("percent") or (st or {}).get("progress") or 0)
@@ -2499,7 +2508,7 @@ def desktop_queue_enqueue(payload: dict[str, Any], _: bool = Depends(require_tok
 @app.post("/api/desktop/queue/control")
 def desktop_queue_control(payload: dict[str, Any], _: bool = Depends(require_token)):
     action = str(payload.get("action") or "").strip().lower()
-    if action not in {"pause", "resume", "clear_done", "clear_all", "cancel", "remove", "remove_video", "retry", "run_now"}:
+    if action not in {"pause", "resume", "stop_batch", "clear_done", "clear_all", "cancel", "remove", "remove_video", "retry", "run_now"}:
         raise HTTPException(status_code=400, detail="Thao tác hàng đợi không hợp lệ.")
     return desktop_batch_queue.control(
         action,
