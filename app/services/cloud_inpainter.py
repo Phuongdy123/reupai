@@ -5,6 +5,7 @@ import base64
 from bisect import bisect_right
 import json
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -17,10 +18,23 @@ from urllib.request import Request, urlopen
 import numpy as np
 
 
-_MAX_RAW_UPLOAD_BYTES = 13_500_000  # ~18 MB base64 combined payload limit
+# Vercel Serverless Functions reject JSON request bodies above ~4.5 MB with HTTP 413.
+_MAX_RAW_UPLOAD_BYTES = 2_550_000  # ~3.4 MB base64 combined payload limit (Vercel proxy-safe)
+_MAX_PROXY_JSON_BYTES = 3_500_000
+_MAX_DIRECT_JSON_BYTES = 8_500_000
 _CLOUD_CHUNK_SECONDS = 45.0
+_CLOUD_PROXY_CHUNK_SECONDS = 18.0
+_MIN_CLOUD_SPLIT_SECONDS = 2.0
 _POLL_INTERVAL_SECONDS = 3.0
 _POLL_TIMEOUT_SECONDS = 600.0
+
+
+class _PayloadTooLargeError(RuntimeError):
+    """Raised when uploaded chunk exceeds remote endpoint body size limits (HTTP 413)."""
+
+
+class CloudInpaintUnavailableError(RuntimeError):
+    """Raised when Cloud ProPainter API is unconfigured or unavailable (HTTP 503)."""
 
 
 def compute_strip_box(
@@ -97,6 +111,8 @@ def extract_inpaint_strip_and_mask(
     stroke_aware: bool = True,
     start_sec: float = 0.0,
     end_sec: float | None = None,
+    video_crf: int = 20,
+    mask_crf: int = 22,
 ) -> dict:
     """Export cropped H.264 strip video + synchronized mask video for cloud ProPainter."""
     import av
@@ -111,6 +127,7 @@ def extract_inpaint_strip_and_mask(
     times, groups = _build_zone_timeline(zones)
 
     frame_count = 0
+    has_mask = False
     fps_val = 25.0
     last_active: tuple[int, ...] = ()
     cached_strip_mask = np.zeros((sh, sw), dtype=np.uint8)
@@ -129,13 +146,13 @@ def extract_inpaint_strip_and_mask(
         v_out.width = sw
         v_out.height = sh
         v_out.pix_fmt = "yuv420p"
-        v_out.options = {"preset": "veryfast", "crf": "18"}
+        v_out.options = {"preset": "veryfast", "crf": str(int(video_crf))}
 
         m_out = m_dst.add_stream("libx264", rate=rate)
         m_out.width = sw
         m_out.height = sh
         m_out.pix_fmt = "yuv420p"
-        m_out.options = {"preset": "veryfast", "crf": "12"}
+        m_out.options = {"preset": "veryfast", "crf": str(int(mask_crf))}
 
         stream_start = (
             float(video.start_time) * float(video.time_base)
@@ -192,6 +209,8 @@ def extract_inpaint_strip_and_mask(
                     cached_strip_mask = np.ascontiguousarray(full_mask[sy:sy + sh, sx:sx + sw])
 
             mask_rgb = np.repeat(cached_strip_mask[:, :, None], 3, axis=2)
+            if not has_mask and np.any(cached_strip_mask):
+                has_mask = True
             vf = av.VideoFrame.from_ndarray(strip_rgb, format="rgb24")
             vf.pts = frame_count
             mf = av.VideoFrame.from_ndarray(mask_rgb, format="rgb24")
@@ -213,6 +232,7 @@ def extract_inpaint_strip_and_mask(
         "strip_box": (sx, sy, sw, sh),
         "fps": fps_val,
         "frame_count": frame_count,
+        "has_mask": has_mask,
     }
 
 
@@ -268,6 +288,12 @@ def composite_clean_strip(
     return output_video
 
 
+def _estimate_proxy_json_bytes(strip_video: Path, strip_mask: Path) -> int:
+    v_b64 = ((strip_video.stat().st_size + 2) // 3) * 4
+    m_b64 = ((strip_mask.stat().st_size + 2) // 3) * 4
+    return v_b64 + m_b64 + 256
+
+
 def _to_mp4_data_url(path: Path) -> str:
     encoded = base64.b64encode(path.read_bytes()).decode("ascii")
     return f"data:video/mp4;base64,{encoded}"
@@ -279,11 +305,16 @@ def _json_request(
     payload: dict | None = None,
     headers: dict[str, str] | None = None,
     timeout: float = 35.0,
+    max_body_bytes: int | None = None,
 ) -> dict:
     req_headers = {"Content-Type": "application/json", "User-Agent": "ReupAI-Local-Engine"}
     if headers:
         req_headers.update(headers)
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    if body is not None and max_body_bytes is not None and len(body) > max_body_bytes:
+        raise _PayloadTooLargeError(
+            f"Gói dữ liệu gửi Cloud ProPainter ({len(body) / 1_000_000:.2f} MB) vượt ngưỡng {max_body_bytes / 1_000_000:.2f} MB."
+        )
     request = Request(url, data=body, headers=req_headers, method="POST" if body is not None else "GET")
     try:
         with urlopen(request, timeout=timeout) as response:
@@ -295,9 +326,26 @@ def _json_request(
             detail = str(err_json.get("error") or err_json.get("detail") or "")
         except Exception:
             detail = ""
-        raise RuntimeError(detail or f"Cloud Inpaint HTTP {error.code}") from error
+        msg = detail or f"Cloud Inpaint HTTP {error.code}"
+        if int(error.code) == 413:
+            raise _PayloadTooLargeError(msg) from error
+        if int(error.code) == 503:
+            raise CloudInpaintUnavailableError(msg) from error
+        raise RuntimeError(msg) from error
     except URLError as error:
         raise RuntimeError(f"Không kết nối được tới máy chủ Cloud Inpaint: {error.reason}") from error
+
+
+def check_cloud_proxy_available(timeout: float = 5.0) -> tuple[bool, str | None]:
+    """Preflight GET /api/inpaint/cloud to verify server has ProPainter Cloud keys configured."""
+    base_url = (os.environ.get("REUP_CLOUD_API_BASE") or "https://www.reupai.cloud").strip().rstrip("/")
+    try:
+        data = _json_request(f"{base_url}/api/inpaint/cloud", timeout=timeout)
+    except Exception:
+        return True, None
+    if isinstance(data, dict) and data.get("configured") is False:
+        return False, None
+    return True, str(data.get("provider") or "") or None
 
 
 def _validate_https_url(url: str) -> str:
@@ -415,6 +463,8 @@ def _call_reup_cloud_proxy(
     strip_box: tuple[int, int, int, int],
     fps: float,
     on_progress: Callable[[int, str], None] | None,
+    *,
+    max_body_bytes: int = _MAX_PROXY_JSON_BYTES,
 ) -> str:
     base_url = (os.environ.get("REUP_CLOUD_API_BASE") or "https://www.reupai.cloud").strip().rstrip("/")
     endpoint = f"{base_url}/api/inpaint/cloud"
@@ -431,6 +481,7 @@ def _call_reup_cloud_proxy(
             "fps": max(1, min(60, int(round(fps)))),
         },
         headers=headers,
+        max_body_bytes=max_body_bytes,
     )
     job_id = str(res.get("job_id") or "")
     provider = str(res.get("provider") or "")
@@ -586,10 +637,21 @@ def render_cloud_propainter_video(
             "Hãy đăng nhập tài khoản ReupAI Pro để dùng ProPainter Cloud API (hoặc dùng LaMa AI HD miễn phí trên máy)."
         )
 
+    if not has_direct:
+        configured, _provider = check_cloud_proxy_available()
+        if not configured:
+            raise CloudInpaintUnavailableError(
+                "ProPainter Cloud API chưa được bật khóa GPU trên máy chủ (REPLICATE_API_TOKEN/RUNPOD_API_KEY). Vui lòng dùng LaMa AI HD trên máy."
+            )
+
+    initial_chunk_secs = _CLOUD_CHUNK_SECONDS if has_direct else _CLOUD_PROXY_CHUNK_SECONDS
+    effective_chunk_secs = initial_chunk_secs
+    max_json_bytes = _MAX_DIRECT_JSON_BYTES if has_direct else _MAX_PROXY_JSON_BYTES
     total_dur = max(0.1, float(duration or 0.1))
+
     with TemporaryDirectory(prefix=".cloud-inpaint-", dir=output_video.parent) as scratch:
         scratch_dir = Path(scratch)
-        if total_dur <= _CLOUD_CHUNK_SECONDS:
+        if total_dur <= initial_chunk_secs:
             if on_progress:
                 on_progress(68, "Đang trích xuất dải chữ tối ưu để gửi ProPainter Cloud…")
             extracted = extract_inpaint_strip_and_mask(
@@ -597,28 +659,36 @@ def render_cloud_propainter_video(
             )
             strip_video: Path = extracted["strip_video"]
             strip_mask: Path = extracted["strip_mask"]
-            total_raw = strip_video.stat().st_size + strip_mask.stat().st_size
-            if total_raw <= _MAX_RAW_UPLOAD_BYTES:
-                if on_progress:
-                    on_progress(74, "Đang gửi dải video lên ProPainter Cloud API…")
-                clean_strip = _submit_cloud_strip_job(
-                    strip_video,
-                    strip_mask,
-                    extracted["strip_box"],
-                    extracted["fps"],
-                    scratch_dir / "clean_strip.mp4",
-                    replicate_token=replicate_token,
-                    runpod_key=runpod_key,
-                    runpod_endpoint=runpod_endpoint,
-                    cloud_auth_token=cloud_auth_token,
-                    on_progress=on_progress,
-                )
-                if on_progress:
-                    on_progress(92, "Đang tải dải nền sạch từ Cloud và ghép lại vào video…")
-                composite_clean_strip(
-                    source_video, clean_strip, extracted["strip_box"], output_video, use_nvenc=use_nvenc,
-                )
+            if not extracted.get("has_mask", True):
+                shutil.copy2(source_video, output_video)
                 return output_video
+            if _estimate_proxy_json_bytes(strip_video, strip_mask) <= max_json_bytes:
+                try:
+                    if on_progress:
+                        on_progress(74, "Đang gửi dải video lên ProPainter Cloud API…")
+                    clean_strip = _submit_cloud_strip_job(
+                        strip_video,
+                        strip_mask,
+                        extracted["strip_box"],
+                        extracted["fps"],
+                        scratch_dir / "clean_strip.mp4",
+                        replicate_token=replicate_token,
+                        runpod_key=runpod_key,
+                        runpod_endpoint=runpod_endpoint,
+                        cloud_auth_token=cloud_auth_token,
+                        on_progress=on_progress,
+                    )
+                    if on_progress:
+                        on_progress(92, "Đang tải dải nền sạch từ Cloud và ghép lại vào video…")
+                    composite_clean_strip(
+                        source_video, clean_strip, extracted["strip_box"], output_video, use_nvenc=use_nvenc,
+                    )
+                    return output_video
+                except _PayloadTooLargeError:
+                    if on_progress:
+                        on_progress(70, "Dải video hơi lớn, tự động chia nhỏ đoạn để tránh lỗi HTTP 413…")
+            if total_dur > _MIN_CLOUD_SPLIT_SECONDS * 1.2:
+                effective_chunk_secs = max(_MIN_CLOUD_SPLIT_SECONDS, round(total_dur * 0.5, 2))
 
         ckpt_dir = Path(checkpoint_dir) if checkpoint_dir is not None else (output_video.parent / ".clean_checkpoint")
         ckpt_dir.mkdir(parents=True, exist_ok=True)
@@ -633,17 +703,18 @@ def render_cloud_propainter_video(
             )
 
         strip_box = compute_strip_box(zones, width, height)
-        pending_spans: list[tuple[float, float]] = []
+        pending_spans: list[tuple[float, float, int]] = []
         cursor = max(0.0, resume_ts)
         while cursor < total_dur - 1e-3:
-            end_s = min(total_dur, cursor + _CLOUD_CHUNK_SECONDS)
-            pending_spans.append((cursor, end_s))
+            end_s = min(total_dur, cursor + effective_chunk_secs)
+            pending_spans.append((cursor, end_s, 20))
             cursor = end_s
 
         while pending_spans:
-            seg_start, seg_end = pending_spans.pop(0)
+            seg_start, seg_end, video_crf = pending_spans.pop(0)
             seg_idx = len(segments)
-            chunk_work = scratch_dir / f"chunk_{seg_idx:04d}"
+            chunk_work = scratch_dir / f"chunk_{seg_idx:04d}_{int(round(seg_start * 10))}"
+            shutil.rmtree(chunk_work, ignore_errors=True)
             if on_progress:
                 pct = min(90, 68 + int(22 * seg_start / total_dur))
                 on_progress(pct, f"ProPainter Cloud · đang tách dải chữ ({seg_start:.0f}–{seg_end:.0f}/{total_dur:.0f}s)…")
@@ -656,41 +727,57 @@ def render_cloud_propainter_video(
                 stroke_aware=stroke_aware,
                 start_sec=seg_start,
                 end_sec=seg_end,
+                video_crf=video_crf,
+                mask_crf=22,
             )
-            strip_video = extracted["strip_video"]
-            strip_mask = extracted["strip_mask"]
-            total_raw = strip_video.stat().st_size + strip_mask.stat().st_size
-            if total_raw > _MAX_RAW_UPLOAD_BYTES:
-                if (seg_end - seg_start) > 8.0:
-                    mid = round((seg_start + seg_end) * 0.5, 2)
-                    pending_spans.insert(0, (mid, seg_end))
-                    pending_spans.insert(0, (seg_start, mid))
-                    continue
-                raise RuntimeError(
-                    "Dải video vượt quá giới hạn 18 MB của ProPainter Cloud. Vui lòng chọn LaMa AI HD trên máy."
-                )
             if extracted["frame_count"] <= 0:
                 continue
-
-            if on_progress:
-                pct = min(90, 68 + int(22 * seg_start / total_dur))
-                on_progress(pct, f"ProPainter Cloud · đang xử lý đoạn {seg_start:.0f}–{seg_end:.0f}/{total_dur:.0f}s…")
+            strip_video = extracted["strip_video"]
+            strip_mask = extracted["strip_mask"]
 
             seg_name = f"cloud_seg_{seg_idx:04d}.mp4"
             seg_tmp = ckpt_dir / f"cloud_seg_{seg_idx:04d}.tmp.mp4"
             seg_final = ckpt_dir / seg_name
-            _submit_cloud_strip_job(
-                strip_video,
-                strip_mask,
-                extracted["strip_box"],
-                extracted["fps"],
-                seg_tmp,
-                replicate_token=replicate_token,
-                runpod_key=runpod_key,
-                runpod_endpoint=runpod_endpoint,
-                cloud_auth_token=cloud_auth_token,
-                on_progress=on_progress,
-            )
+
+            if not extracted.get("has_mask", True):
+                shutil.copy2(strip_video, seg_tmp)
+            else:
+                try:
+                    if _estimate_proxy_json_bytes(strip_video, strip_mask) > max_json_bytes:
+                        raise _PayloadTooLargeError("Đoạn dải video vượt ngưỡng tải lên Cloud Proxy.")
+                    if on_progress:
+                        pct = min(90, 68 + int(22 * seg_start / total_dur))
+                        on_progress(pct, f"ProPainter Cloud · đang xử lý đoạn {seg_start:.0f}–{seg_end:.0f}/{total_dur:.0f}s…")
+                    _submit_cloud_strip_job(
+                        strip_video,
+                        strip_mask,
+                        extracted["strip_box"],
+                        extracted["fps"],
+                        seg_tmp,
+                        replicate_token=replicate_token,
+                        runpod_key=runpod_key,
+                        runpod_endpoint=runpod_endpoint,
+                        cloud_auth_token=cloud_auth_token,
+                        on_progress=on_progress,
+                    )
+                except _PayloadTooLargeError:
+                    seg_tmp.unlink(missing_ok=True)
+                    span_dur = seg_end - seg_start
+                    if span_dur > _MIN_CLOUD_SPLIT_SECONDS:
+                        mid = round((seg_start + seg_end) * 0.5, 2)
+                        pending_spans.insert(0, (mid, seg_end, video_crf))
+                        pending_spans.insert(0, (seg_start, mid, video_crf))
+                        if on_progress:
+                            pct = min(90, 68 + int(22 * seg_start / total_dur))
+                            on_progress(pct, f"Đoạn {seg_start:.0f}–{seg_end:.0f}s lớn — tự chia đôi để tránh HTTP 413…")
+                        continue
+                    if video_crf < 24:
+                        pending_spans.insert(0, (seg_start, seg_end, 24))
+                        continue
+                    raise RuntimeError(
+                        "Đoạn dải video vượt quá giới hạn tải lên của ProPainter Cloud. Vui lòng dùng LaMa AI HD trên máy."
+                    )
+
             os.replace(seg_tmp, seg_final)
             segments.append({
                 "index": seg_idx,

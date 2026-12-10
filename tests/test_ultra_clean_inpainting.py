@@ -191,8 +191,9 @@ class UltraCleanInpaintingTests(unittest.TestCase):
         ):
             _create_lama_ort_session(dummy_path)
             providers_cuda = session_cls.call_args.kwargs["providers"]
-            self.assertEqual(providers_cuda, ["CUDAExecutionProvider", "CPUExecutionProvider"])
-            self.assertNotIn("DmlExecutionProvider", providers_cuda)
+            provider_names = [p[0] if isinstance(p, tuple) else p for p in providers_cuda]
+            self.assertEqual(provider_names, ["CUDAExecutionProvider", "CPUExecutionProvider"])
+            self.assertNotIn("DmlExecutionProvider", provider_names)
 
     def test_resolve_local_inpaint_model_auto_prefers_lama_on_cuda_and_migan_on_dml(self):
         from services.video_inpainter import resolve_local_inpaint_model
@@ -467,6 +468,119 @@ class UltraCleanInpaintingTests(unittest.TestCase):
         # High boost skips moderate mid-caption motion refreshes compared to 0% stability mode
         self.assertGreater(session_low.run.call_count, session_high.run.call_count)
         self.assertGreaterEqual(session_high.run.call_count, 1)
+
+    def test_cloud_propainter_splits_chunk_on_http_413_and_falls_back_when_unconfigured(self):
+        import io
+        import shutil
+        from urllib.error import HTTPError
+        import av
+        from services import video_cleaner
+        from services import cloud_inpainter as ci
+        from services.cloud_inpainter import (
+            CloudInpaintUnavailableError,
+            render_cloud_propainter_video,
+        )
+
+        # Verify _json_request maps HTTP 413 -> _PayloadTooLargeError and oversize guard -> _PayloadTooLargeError
+        err_413 = HTTPError(
+            "https://www.reupai.cloud/api/inpaint/cloud",
+            413,
+            "Content Too Large",
+            hdrs=None,
+            fp=io.BytesIO(b"Request Entity Too Large"),
+        )
+        with patch("services.cloud_inpainter.urlopen", side_effect=err_413):
+            with self.assertRaises(ci._PayloadTooLargeError):
+                ci._json_request("https://www.reupai.cloud/api/inpaint/cloud", payload={"action": "submit"})
+        with self.assertRaises(ci._PayloadTooLargeError):
+            ci._json_request("https://www.reupai.cloud/api/inpaint/cloud", payload={"x": "a" * 500}, max_body_bytes=100)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            src = tmp_dir / "source.mp4"
+            out = tmp_dir / "out.mp4"
+            ckpt_dir = tmp_dir / ".clean_checkpoint"
+
+            w, h, fps, total_frames = 128, 96, 10, 60
+            with av.open(str(src), mode="w") as container:
+                stream = container.add_stream("libx264", rate=fps)
+                stream.width = w
+                stream.height = h
+                stream.pix_fmt = "yuv420p"
+                for idx in range(total_frames):
+                    img = np.full((h, w, 3), 50, dtype=np.uint8)
+                    img[60:84, 16:112] = 235
+                    frame = av.VideoFrame.from_ndarray(img, format="rgb24")
+                    frame.pts = idx
+                    for pkt in stream.encode(frame):
+                        container.mux(pkt)
+                for pkt in stream.encode(None):
+                    container.mux(pkt)
+
+            zones = [{"x": 16, "y": 60, "width": 96, "height": 24, "static": False, "intervals": [[0.0, 6.0]]}]
+            submit_attempts = {"n": 0}
+
+            def mock_json_req(_url, *, payload=None, **_kw):
+                if payload is None:
+                    return {"configured": True, "provider": "replicate"}
+                if payload.get("action") == "submit":
+                    submit_attempts["n"] += 1
+                    if submit_attempts["n"] == 1:
+                        raise ci._PayloadTooLargeError("HTTP 413 split test")
+                    return {"status": "succeeded", "output_url": "https://cdn.example/clean.mp4"}
+                return {"status": "succeeded", "output_url": "https://cdn.example/clean.mp4"}
+
+            with (
+                patch.dict("os.environ", {"REPLICATE_API_TOKEN": "", "RUNPOD_API_KEY": "", "RUNPOD_PROPAINTER_ENDPOINT_ID": ""}),
+                patch("services.cloud_inpainter._json_request", side_effect=mock_json_req),
+                patch("services.cloud_inpainter._download_clean_strip", side_effect=lambda _u, dst: shutil.copy2(src, dst) or Path(dst)),
+                patch("services.cloud_inpainter.composite_clean_strip", side_effect=lambda _s, _c, _b, out_p, **_kw: shutil.copy2(src, out_p) or Path(out_p)),
+            ):
+                res = render_cloud_propainter_video(
+                    src,
+                    out,
+                    zones,
+                    width=w,
+                    height=h,
+                    duration=6.0,
+                    cloud_auth_token="tok-pro",
+                    checkpoint_dir=ckpt_dir,
+                )
+            self.assertTrue(res.is_file())
+            self.assertGreaterEqual(submit_attempts["n"], 3)
+
+            # Part B: When Cloud API returns configured=False (503/unconfigured), video_cleaner falls back seamlessly to LaMa
+            with (
+                patch.dict("os.environ", {"REPLICATE_API_TOKEN": "", "RUNPOD_API_KEY": "", "RUNPOD_PROPAINTER_ENDPOINT_ID": ""}),
+                patch("services.cloud_inpainter.check_cloud_proxy_available", return_value=(False, None)),
+            ):
+                with self.assertRaises(CloudInpaintUnavailableError):
+                    render_cloud_propainter_video(
+                        src, out, zones, width=w, height=h, duration=2.0, cloud_auth_token="tok-pro",
+                    )
+
+            clean_dir = tmp_dir / "job_fallback"
+            clean_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, clean_dir / "source.mp4")
+            with (
+                patch("cv2.VideoCapture") as cap_cls,
+                patch("services.video_cleaner._scan_neural_zones", return_value=(zones, 1)),
+                patch("services.watermark_detector.detect_watermark_regions", return_value={"boxes": []}),
+                patch("services.cloud_inpainter.render_cloud_propainter_video", side_effect=CloudInpaintUnavailableError("503")),
+                patch("services.video_inpainter.render_ai_inpaint_video", side_effect=lambda _s, dst, *_a, **_k: Path(dst).write_bytes(b"lama" * 400)) as lama_mock,
+            ):
+                cap = cap_cls.return_value
+                cap.isOpened.return_value = True
+                cap.get.side_effect = [float(fps), float(total_frames), float(w), float(h)]
+                manifest = video_cleaner.clean_video_all_text_ai(
+                    clean_dir / "source.mp4",
+                    clean_dir,
+                    mode="inpaint",
+                    inpaint_model="cloud_propainter",
+                    cloud_auth_token="tok-pro",
+                )
+            self.assertEqual(manifest["inpaint_model"], "lama")
+            self.assertEqual(lama_mock.call_count, 1)
 
 
 if __name__ == "__main__":

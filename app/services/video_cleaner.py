@@ -824,21 +824,47 @@ def clean_video_all_text_ai(
     try:
         if erase_mode == "inpaint":
             if selected_model == "cloud_propainter":
-                from services.cloud_inpainter import render_cloud_propainter_video
+                from services.cloud_inpainter import CloudInpaintUnavailableError, render_cloud_propainter_video
 
-                render_cloud_propainter_video(
-                    scan_source,
-                    cleaned_tmp,
-                    zones,
-                    width=width,
-                    height=height,
-                    duration=duration,
-                    use_nvenc=use_nvenc,
-                    stroke_aware=bool(stroke_aware),
-                    cloud_auth_token=cloud_auth_token,
-                    checkpoint_dir=ckpt_dir,
-                    on_progress=on_progress,
-                )
+                try:
+                    render_cloud_propainter_video(
+                        scan_source,
+                        cleaned_tmp,
+                        zones,
+                        width=width,
+                        height=height,
+                        duration=duration,
+                        use_nvenc=use_nvenc,
+                        stroke_aware=bool(stroke_aware),
+                        cloud_auth_token=cloud_auth_token,
+                        checkpoint_dir=ckpt_dir,
+                        on_progress=on_progress,
+                    )
+                except CloudInpaintUnavailableError:
+                    from services.video_inpainter import render_ai_inpaint_video
+
+                    if on_progress:
+                        on_progress(
+                            66,
+                            "ProPainter Cloud API chưa được bật trên server — tự động dùng LaMa AI HD trên máy (giữ nguyên checkpoint)…",
+                        )
+                    selected_model = "lama"
+                    cleaned_tmp.unlink(missing_ok=True)
+                    render_ai_inpaint_video(
+                        scan_source,
+                        cleaned_tmp,
+                        zones,
+                        width=width,
+                        height=height,
+                        duration=duration,
+                        use_nvenc=use_nvenc,
+                        model_name="lama",
+                        stroke_aware=bool(stroke_aware),
+                        bidirectional_donors=True,
+                        boost_level=max(0, min(100, int(boost_level if boost_level is not None else 50))),
+                        checkpoint_dir=ckpt_dir,
+                        on_progress=on_progress,
+                    )
             else:
                 from services.video_inpainter import render_ai_inpaint_video
 
