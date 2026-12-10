@@ -2075,6 +2075,10 @@ function buildCard(
                                 ${copyrightIconSvg('bolt', 15)}
                                 <span>Cắt Shorts AI (9:16)</span>
                             </button>
+                            <button type="button" class="menu-action capcut-manual-btn">
+                                <span aria-hidden="true">✂️</span>
+                                <span>Chỉnh sửa thủ công (CapCut)</span>
+                            </button>
                             <div class="menu-section">
                                 <div class="menu-section-title">Lưu vào Collections</div>
                                 <div class="collection-inline">
@@ -2303,6 +2307,21 @@ function buildCard(
         shortsHighlightBtn.onclick = () => {
             card.querySelector('.more-menu')?.removeAttribute('open');
             openShortsHighlightDialog(video, card);
+        };
+    }
+
+    const capcutManualBtn = card.querySelector('.capcut-manual-btn');
+    if (capcutManualBtn) {
+        capcutManualBtn.onclick = () => {
+            card.querySelector('.more-menu')?.removeAttribute('open');
+            const ch = card.querySelector('.channel')?.value || video.active_channel || video.channel || 'default';
+            window.dispatchEvent(new CustomEvent('reupai:open-capcut-editor', {
+                detail: {
+                    ...video,
+                    channel: ch,
+                    mode: video.has_voice_result ? 'voiceover' : 'subtitle',
+                },
+            }));
         };
     }
 
@@ -3791,7 +3810,7 @@ async function openPlayer(
         layout.appendChild(stage);
         actions = document.createElement('aside');
         actions.className = 'result-preview-actions';
-        actions.innerHTML = `<small>THÀNH PHẨM CỦA BẠN</small><h3>Hoàn thiện &amp; đăng video</h3><p>Xem lại kết quả, tải về máy, chỉnh nội dung hoặc đưa video lên kênh đã liên kết.</p><div class="result-action-card"><strong class="result-card-title"><span class="result-card-icon">${uiIcon('download', 15)}</span>Tải video thành phẩm</strong><p>Lưu file video đã xử lý về thư mục Tải xuống trên máy.</p><a class="btn primary player-download-output" href="#">${uiIcon('download', 15)}Tải xuống</a></div><div class="result-action-card"><strong class="result-card-title"><span class="result-card-icon"><svg class="ui-icon" aria-hidden="true"><use href="#ui-edit"></use></svg></span>Chỉnh sửa thành phẩm</strong><p>Sửa lời thoại tiếng Việt, giọng đọc, vùng mờ và logo.</p><button type="button" class="btn secondary player-edit-output"><svg class="ui-icon" aria-hidden="true"><use href="#ui-edit"></use></svg>Chỉnh sửa</button></div><div class="result-action-card youtube-action-card"><strong class="result-card-title"><span class="result-card-icon"><span class="three-platform-icons" aria-hidden="true">${threePlatformSvgs(14)}</span></span>Đăng lên nền tảng liên kết</strong><p>Đăng lên YouTube, Facebook Page hoặc gửi bản nháp TikTok.</p><button type="button" class="btn primary player-publish-output"><span class="three-platform-icons" aria-hidden="true">${threePlatformSvgs(13)}</span>Đăng lên nền tảng liên kết</button></div>`;
+        actions.innerHTML = `<small>THÀNH PHẨM CỦA BẠN</small><h3>Hoàn thiện &amp; đăng video</h3><p>Xem lại kết quả, tải về máy, chỉnh nội dung hoặc đưa video lên kênh đã liên kết.</p><div class="result-action-card"><strong class="result-card-title"><span class="result-card-icon">${uiIcon('download', 15)}</span>Tải video thành phẩm</strong><p>Lưu file video đã xử lý về thư mục Tải xuống trên máy.</p><a class="btn primary player-download-output" href="#">${uiIcon('download', 15)}Tải xuống</a></div><div class="result-action-card"><strong class="result-card-title"><span class="result-card-icon"><svg class="ui-icon" aria-hidden="true"><use href="#ui-edit"></use></svg></span>Chỉnh sửa thành phẩm</strong><p>Sửa lời thoại tiếng Việt, giọng đọc, vùng mờ và logo.</p><button type="button" class="btn secondary player-edit-output"><svg class="ui-icon" aria-hidden="true"><use href="#ui-edit"></use></svg>Chỉnh sửa</button></div><div class="result-action-card" style="border-color:rgba(239,68,68,0.42);background:linear-gradient(145deg,rgba(220,38,38,0.12),rgba(17,17,22,0.92));"><strong class="result-card-title"><span class="result-card-icon">✂️</span>Chỉnh sửa thủ công (Kiểu CapCut)</strong><p>Chưa ưng bản AI? Mở phòng dựng kéo thả timeline: cắt tách nhiều đoạn, chữ, màu sắc, làm mờ, logo &amp; nhạc nền.</p><button type="button" class="btn secondary player-capcut-output" style="border-color:rgba(239,68,68,0.55);color:#fecaca;">✂️ Mở chỉnh sửa kiểu CapCut</button></div><div class="result-action-card youtube-action-card"><strong class="result-card-title"><span class="result-card-icon"><span class="three-platform-icons" aria-hidden="true">${threePlatformSvgs(14)}</span></span>Đăng lên nền tảng liên kết</strong><p>Đăng lên YouTube, Facebook Page hoặc gửi bản nháp TikTok.</p><button type="button" class="btn primary player-publish-output"><span class="three-platform-icons" aria-hidden="true">${threePlatformSvgs(13)}</span>Đăng lên nền tảng liên kết</button></div>`;
         layout.appendChild(actions);
     }
     const output = { ...video, channel: channel || video.channel || 'default', mode };
@@ -3805,6 +3824,13 @@ async function openPlayer(
         closePlayer();
         window.dispatchEvent(new CustomEvent('reupai:edit-output', { detail: output }));
     };
+    const capcutBtn = actions.querySelector('.player-capcut-output');
+    if (capcutBtn) {
+        capcutBtn.onclick = () => {
+            closePlayer();
+            window.dispatchEvent(new CustomEvent('reupai:open-capcut-editor', { detail: output }));
+        };
+    }
     const socialBtn = actions.querySelector('.player-social-output');
     if (socialBtn) {
         socialBtn.onclick = () => {

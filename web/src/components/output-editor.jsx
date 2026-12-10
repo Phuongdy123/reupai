@@ -8,6 +8,7 @@ import { ErrorMessage, Loading, Notice, modeLabel } from "./library-ui";
 import { OutputTranscriptEditor } from "./output-transcript-editor";
 import { OutputYoutubeActions } from "./output-youtube-actions";
 import { VIETNAMESE_TTS_VOICES, playVoicePreview } from "../lib/tts-voices";
+import { openCapCutManualEditor } from "./capcut-manual-editor";
 
 const cleanRect = (value) => {
   if (!value || !["x", "y", "width", "height"].every((key) => Number.isFinite(Number(value[key])))) return null;
@@ -307,7 +308,22 @@ export function OutputEditor({ client, item, onClose, onQueued, onError }) {
           <strong className="modal-title">Chỉnh thành phẩm · {modeLabel(item.mode)}</strong>
           <p className="muted">{item.title || item.video_id}</p>
         </div>
-        <button className="btn secondary" onClick={onClose} disabled={submitting} aria-label="Đóng">×</button>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="btn"
+            style={{ borderColor: "rgb(239 68 68 / 55%)", background: "rgb(220 38 38 / 14%)", color: "#fecaca", fontSize: "12px", fontWeight: 700 }}
+            disabled={submitting}
+            onClick={() => {
+              onClose();
+              openCapCutManualEditor(item);
+            }}
+            title="Chưa ưng bản AI? Mở trình chỉnh sửa thủ công nhiều track kiểu CapCut"
+          >
+            ✂️ Chỉnh tay kiểu CapCut
+          </button>
+          <button className="btn secondary" onClick={onClose} disabled={submitting} aria-label="Đóng">×</button>
+        </div>
       </div>
       {loading ? <Loading label="Đang mở thành phẩm và cấu hình trước đó" /> : error && !previewUrl ? <div className="library-body"><ErrorMessage error={error} onRetry={null} /><button className="btn secondary" onClick={() => window.location.reload()}>Tải lại trang</button></div> : <>
         {error && <div className="output-editor-alerts"><ErrorMessage error={error} /></div>}

@@ -7,6 +7,7 @@ import { useYoutubeConnection } from "./youtube-connection";
 import { VideoCover } from "./library-ui";
 import { YoutubePublishDialog } from "./youtube-publish-dialog";
 import { SocialPublishDialog } from "./social-publish-dialog";
+import { openCapCutManualEditor } from "./capcut-manual-editor";
 
 const STYLE_OPTIONS = [
   ["dramatic", "Kịch tính · Gay cấn"],
@@ -608,6 +609,19 @@ export function RecapStudioPage() {
                               onClick={() => void client.downloadFile(`${applyJob.downloadPath}&output_format=txt`, `${applyJob.videoId}_srt.txt`)}
                             >
                               Tải SRT (Text)
+                            </button>
+                            <button
+                              type="button"
+                              className="btn secondary"
+                              style={{ minHeight: "32px", fontSize: "12px", borderColor: "rgb(239 68 68 / 50%)", color: "#fecaca" }}
+                              onClick={() => openCapCutManualEditor({
+                                video_id: applyJob.videoId,
+                                title: title || applyJob.videoId,
+                                channel: applyJob.channel || "default",
+                                mode: applyJob.mode || "voiceover",
+                              })}
+                            >
+                              ✂️ Chỉnh tay kiểu CapCut
                             </button>
                           </div>
                         </div>

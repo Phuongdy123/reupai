@@ -16,6 +16,7 @@ import { VIETNAMESE_TTS_VOICES, playVoicePreview } from "../lib/tts-voices";
 import { prepareSourceInput, videoUrlForIdentity } from "../lib/source-url-input";
 import { releaseBillingToken, reserveBillingToken } from "../lib/billing-reserve";
 import { notifyQueueEnqueued } from "../lib/queue-events";
+import { openCapCutManualEditor } from "./capcut-manual-editor";
 
 function isDouyinLink(value) {
   return /(?:^|\.)?(?:douyin\.com|v\.douyin\.com|iesdouyin\.com)/i.test(String(value || ""));
@@ -1967,6 +1968,24 @@ export function StudioPage({ mode = "youtube" }) {
                     <button type="button" className="btn primary" onClick={() => { setTaskPopup(null); setPreview({ ...doneOut, title: taskPopup.title }); }}>
                       <Icon name="eye" size={14} />
                       Xem thành phẩm
+                    </button>
+                  )}
+                  {isDone && (
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      style={{ borderColor: "rgb(239 68 68 / 50%)", color: "#fecaca" }}
+                      onClick={() => {
+                        setTaskPopup(null);
+                        openCapCutManualEditor({
+                          video_id: taskPopup.id,
+                          title: taskPopup.title,
+                          channel: doneOut?.channel || "default",
+                          mode: taskPopup.mode || "voiceover",
+                        });
+                      }}
+                    >
+                      ✂️ Chỉnh tay kiểu CapCut
                     </button>
                   )}
                   {(isError || isStopped) && taskPopup.video && (

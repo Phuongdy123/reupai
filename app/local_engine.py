@@ -2218,7 +2218,7 @@ def create_media_ticket(payload: dict[str, str], authorization: Annotated[str | 
         raise HTTPException(status_code=403, detail="Media yêu cầu browser session đúng origin.")
     path = str(payload.get("path", ""))
     parsed = urlsplit(path)
-    if parsed.scheme or parsed.netloc or not path.startswith(("/api/files/", "/api/cover?", "/api/preview/source/", "/api/stream/", "/api/result/", "/library/source/", "/api/shorts/file/", "/api/series/file/", "/api/music/preset/")):
+    if parsed.scheme or parsed.netloc or not path.startswith(("/api/files/", "/api/cover?", "/api/preview/source/", "/api/stream/", "/api/result/", "/library/source/", "/api/shorts/file/", "/api/series/file/", "/api/music/preset/", "/api/studio/manual-edit/file/")):
         raise HTTPException(status_code=400, detail="Media path không hợp lệ.")
     download = str(payload.get("download", "")).lower() in {"1", "true", "yes"}
     requested_name = str(payload.get("filename", "")).replace("\\", "/").rsplit("/", 1)[-1].replace("\r", "").replace("\n", "").strip()
@@ -2277,6 +2277,8 @@ def ticket_media(ticket: str, origin: Annotated[str | None, Header()] = None):
         response = _serve_series_file(parts[0], parts[1])
     elif path.startswith("/api/music/preset/"):
         response = _serve_bgm_preset(path[len("/api/music/preset/"):].strip("/"))
+    elif path.startswith("/api/studio/manual-edit/file/"):
+        response = _serve_manual_edit_file(path[len("/api/studio/manual-edit/file/"):].strip("/"))
     else:
         raise HTTPException(status_code=400, detail="Media path không hợp lệ.")
     response.headers["Cache-Control"] = "private, no-store"
@@ -3270,6 +3272,135 @@ def discovery_series_episodes(payload: dict[str, Any], _: bool = Depends(require
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc) or "Không tải được danh sách tập Series.") from exc
+
+
+def _serve_manual_edit_file(task_id: str):
+    from services.manual_editor import manual_edit_manager
+
+    task = manual_edit_manager.get_task(task_id)
+    if not task or task.get("status") != "done":
+        raise HTTPException(status_code=404, detail="Không tìm thấy file video chỉnh sửa thủ công.")
+    target = Path(str(task.get("output_path") or ""))
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="File video đã xuất không còn trên máy.")
+    return FileResponse(str(target), filename=target.name, media_type="video/mp4")
+
+
+@app.post("/api/studio/manual-edit/inspect")
+def studio_manual_edit_inspect(payload: dict[str, Any], _: bool = Depends(require_token)):
+    from services.bgm_library import list_bgm_presets
+    from services.manual_editor import probe_video_info
+
+    vid = validate_video_id(str(payload.get("video_id") or "").strip())
+    ch = validate_channel(str(payload.get("channel") or "default").strip() or "default")
+    raw_mode = str(payload.get("mode") or "voiceover").strip().lower()
+    norm_mode = "voiceover" if raw_mode in {"voiceover", "voice"} else "subtitle"
+    alt_mode = "subtitle" if norm_mode == "voiceover" else "voiceover"
+
+    result_path = find_result_file(ch, vid, norm_mode)
+    resolved_mode = norm_mode
+    if not result_path:
+        alt_path = find_result_file(ch, vid, alt_mode)
+        if alt_path:
+            result_path = alt_path
+            resolved_mode = alt_mode
+    source_path = local_source_for_process(ch, vid)
+    active_file = Path(result_path) if (result_path and Path(result_path).is_file()) else (
+        Path(source_path) if (source_path and Path(source_path).is_file()) else None
+    )
+    if active_file is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy file thành phẩm hoặc video gốc trên máy để chỉnh sửa.")
+
+    probe = probe_video_info(active_file)
+    source_probe = probe_video_info(Path(source_path)) if (source_path and Path(source_path).is_file() and str(source_path) != str(active_file)) else probe
+
+    subtitles: list[dict[str, Any]] = []
+    try:
+        edit_info = api_output_edit(video_id=vid, channel=ch, mode=resolved_mode)
+        for line in (edit_info or {}).get("subtitles") or []:
+            txt = str(line.get("text") or "").strip()
+            if txt:
+                subtitles.append({
+                    "start": round(float(line.get("start") or 0.0), 2),
+                    "end": round(float(line.get("end") or 0.0), 2),
+                    "text": txt,
+                })
+    except Exception:
+        subtitles = []
+
+    has_output = bool(result_path and Path(result_path).is_file())
+    has_source = bool(source_path and Path(source_path).is_file())
+    q_ch = quote(ch, safe="")
+    q_vid = quote(vid, safe="")
+    return {
+        "ok": True,
+        "video_id": vid,
+        "channel": ch,
+        "mode": resolved_mode,
+        "has_output": has_output,
+        "has_source": has_source,
+        "output_stream_path": f"/api/stream/{q_vid}?channel={q_ch}&mode={resolved_mode}" if has_output else "",
+        "source_stream_path": f"/api/preview/source/{q_vid}?channel={q_ch}" if has_source else "",
+        "probe": probe,
+        "source_probe": source_probe,
+        "subtitles": subtitles,
+        "bgm_presets": list_bgm_presets(),
+    }
+
+
+@app.post("/api/studio/manual-edit/render")
+def studio_manual_edit_render(payload: dict[str, Any], _: bool = Depends(require_token)):
+    from services.manual_editor import manual_edit_manager
+
+    vid = validate_video_id(str(payload.get("video_id") or "").strip())
+    ch = validate_channel(str(payload.get("channel") or "default").strip() or "default")
+    raw_mode = str(payload.get("mode") or "voiceover").strip().lower()
+    norm_mode = "voiceover" if raw_mode in {"voiceover", "voice"} else "subtitle"
+    use_source = bool(payload.get("use_source", False))
+    replace_output = bool(payload.get("replace_output", False))
+    project = payload.get("project") if isinstance(payload.get("project"), dict) else {}
+
+    result_path = find_result_file(ch, vid, norm_mode) or find_result_file(ch, vid, "subtitle" if norm_mode == "voiceover" else "voiceover")
+    source_path = local_source_for_process(ch, vid)
+
+    chosen = Path(source_path) if (use_source and source_path and Path(source_path).is_file()) else (
+        Path(result_path) if (result_path and Path(result_path).is_file()) else (
+            Path(source_path) if (source_path and Path(source_path).is_file()) else None
+        )
+    )
+    if chosen is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy file video trên máy để xuất.")
+
+    replace_target = Path(result_path) if (replace_output and result_path and Path(result_path).is_file()) else None
+    task = manual_edit_manager.start_render(
+        input_path=chosen,
+        video_id=vid,
+        channel=ch,
+        mode=norm_mode,
+        project=project,
+        replace_target=replace_target,
+    )
+    return {"ok": True, **task}
+
+
+@app.get("/api/studio/manual-edit/status/{task_id}")
+def studio_manual_edit_status(task_id: str, _: bool = Depends(require_token)):
+    from services.manual_editor import manual_edit_manager
+
+    task = manual_edit_manager.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ xuất video thủ công.")
+    if task.get("status") == "done" and task.get("replaced_output"):
+        try:
+            invalidate_library_scan_cache()
+        except Exception:
+            pass
+    return {"ok": True, **task}
+
+
+@app.get("/api/studio/manual-edit/file/{task_id}")
+def studio_manual_edit_file(task_id: str, _: bool = Depends(require_token)):
+    return _serve_manual_edit_file(task_id)
 
 
 def main():

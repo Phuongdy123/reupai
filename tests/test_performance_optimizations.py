@@ -379,6 +379,90 @@ class PerformanceOptimizationsTests(unittest.TestCase):
             self.assertEqual(len(final_snap["recent_completed"]), 1)
             self.assertEqual(final_snap["recent_completed"][0]["video_id"], "BV1AUTO00002")
 
+    def test_manual_editor_ffmpeg_filter_graph_and_real_render(self):
+        import shutil
+        import subprocess
+        from services.manual_editor import (
+            _build_atempo_chain,
+            build_manual_edit_ffmpeg_cmd,
+            probe_video_info,
+            write_ass_overlays,
+        )
+
+        self.assertEqual(_build_atempo_chain(1.0), "anull")
+        self.assertIn("atempo=0.5,atempo=0.5", _build_atempo_chain(0.25))
+        self.assertIn("atempo=2.0,atempo=2.0", _build_atempo_chain(4.0))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            ass_path = work / "test.ass"
+            ok_ass = write_ass_overlays(
+                [
+                    {"text": "Xin chào Tiếng Việt!", "start": 0.1, "end": 1.2, "x": 50, "y": 82, "font_size": 36, "color": "#fde047", "outline_color": "#000000", "outline_width": 3, "bg_opacity": 0, "bold": True},
+                    {"text": "Hộp chữ CapCut", "start": 0.5, "end": 1.5, "x": 50, "y": 20, "font_size": 32, "color": "#ffffff", "bg_color": "#000000", "bg_opacity": 0.75, "bold": True},
+                ],
+                720,
+                1280,
+                ass_path,
+            )
+            self.assertTrue(ok_ass)
+            ass_text = ass_path.read_text(encoding="utf-8")
+            self.assertIn("Xin chào Tiếng Việt!", ass_text)
+            self.assertIn("PlayResX: 720", ass_text)
+
+            ffmpeg = shutil.which("ffmpeg")
+            if ffmpeg:
+                src_mp4 = work / "src.mp4"
+                out_mp4 = work / "out.mp4"
+                gen = subprocess.run(
+                    [
+                        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                        "-f", "lavfi", "-i", "color=c=navy:s=320x180:d=2.0",
+                        "-f", "lavfi", "-i", "sine=frequency=440:duration=2.0",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                        str(src_mp4),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=False,
+                )
+                self.assertEqual(gen.returncode, 0, gen.stderr)
+                probe = probe_video_info(src_mp4)
+                self.assertEqual(probe["width"], 320)
+                self.assertTrue(probe["has_audio"])
+
+                project = {
+                    "aspect_ratio": "9:16",
+                    "bg_mode": "blur_bg",
+                    "resolution": "720p",
+                    "fade_in": 0.2,
+                    "fade_out": 0.2,
+                    "segments": [
+                        {"id": "s1", "start": 0.0, "end": 0.9, "speed": 1.0, "deleted": False},
+                        {"id": "s2", "start": 1.1, "end": 2.0, "speed": 1.25, "deleted": False},
+                    ],
+                    "transform": {"zoom": 1.1, "pan_x": 0, "pan_y": 0, "rotate": 0, "flip_h": True, "flip_v": False},
+                    "color": {"preset": "cinematic", "brightness": 0.02, "contrast": 1.05, "saturation": 1.1, "sharpen": 0.4, "vignette": 0.2},
+                    "texts": [
+                        {"id": "t1", "text": "Tiêu đề CapCut Việt", "start": 0.1, "end": 1.4, "x": 50, "y": 80, "font_size": 36, "color": "#ffffff", "outline_color": "#000000", "outline_width": 3, "bg_opacity": 0, "bold": True},
+                    ],
+                    "blurs": [
+                        {"id": "b1", "x": 10, "y": 10, "w": 30, "h": 15, "start": 0.0, "end": 1.4, "kind": "mosaic", "strength": 12},
+                    ],
+                    "stickers": [],
+                    "audio": {"original_volume": 0.8, "muted": False},
+                    "bgm": {"enabled": False},
+                }
+                cmd, exp_dur = build_manual_edit_ffmpeg_cmd(src_mp4, out_mp4, project, probe, work, video_encoder="libx264")
+                self.assertGreater(exp_dur, 1.3)
+                run_res = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+                self.assertEqual(run_res.returncode, 0, run_res.stderr)
+                self.assertTrue(out_mp4.is_file() and out_mp4.stat().st_size > 2048)
+                out_probe = probe_video_info(out_mp4)
+                self.assertEqual(out_probe["width"], 720)
+                self.assertEqual(out_probe["height"], 1280)
+
 
 if __name__ == "__main__":
     unittest.main()
