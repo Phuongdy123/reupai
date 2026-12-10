@@ -293,11 +293,77 @@ _CREATOR_DICT: dict[tuple[str, str], str] = {
     ("ngôn tình", "zh"): "甜宠 短剧",
     ("kinh dị", "zh"): "恐怖 动画",
     ("hài hước", "zh"): "搞笑 动画",
+    ("chiikawa", "zh"): "吉伊卡哇",
+    ("chiwwaka", "zh"): "吉伊卡哇",
+    ("chikawa", "zh"): "吉伊卡哇",
+    ("chiwaka", "zh"): "吉伊卡哇",
+    ("chiiwaka", "zh"): "吉伊卡哇",
+    ("ちいかわ", "zh"): "吉伊卡哇",
+    ("hachiware", "zh"): "吉伊卡哇 小八",
+    ("usagi", "zh"): "吉伊卡哇 乌萨奇",
+    ("doraemon", "zh"): "哆啦A梦",
+    ("conan", "zh"): "名侦探柯南",
+    ("naruto", "zh"): "火影忍者",
+    ("one piece", "zh"): "海贼王",
+    ("pokemon", "zh"): "宝可梦",
+    ("pikachu", "zh"): "皮卡丘",
+    ("shinchan", "zh"): "蜡笔小新",
+    ("crayon shinchan", "zh"): "蜡笔小新",
+    ("labubu", "zh"): "拉布布",
+    ("capybara", "zh"): "卡皮巴拉",
+    ("sanrio", "zh"): "三丽鸥",
+    ("kuromi", "zh"): "库洛米",
+    ("cinnamoroll", "zh"): "玉桂狗",
+    ("hello kitty", "zh"): "凯蒂猫",
+    ("tom and jerry", "zh"): "猫和老鼠",
+    ("peppa pig", "zh"): "小猪佩奇",
+    ("ultraman", "zh"): "奥特曼",
     ("kiến thức thú vị", "en"): "interesting facts documentary",
     ("lịch sử", "en"): "history documentary",
     ("vũ trụ", "en"): "space nasa documentary",
     ("thiên nhiên", "en"): "nature wildlife 4k",
 }
+
+_ZH_PROPER_NOUN_ALIASES: tuple[tuple[str, str], ...] = (
+    ("crayon shinchan", "蜡笔小新"),
+    ("tom and jerry", "猫和老鼠"),
+    ("hello kitty", "凯蒂猫"),
+    ("peppa pig", "小猪佩奇"),
+    ("one piece", "海贼王"),
+    ("chiikawa", "吉伊卡哇"),
+    ("chiwwaka", "吉伊卡哇"),
+    ("chiiwaka", "吉伊卡哇"),
+    ("chikawa", "吉伊卡哇"),
+    ("chiwaka", "吉伊卡哇"),
+    ("hachiware", "小八"),
+    ("usagi", "乌萨奇"),
+    ("momonga", "飞鼠"),
+    ("doraemon", "哆啦A梦"),
+    ("conan", "名侦探柯南"),
+    ("naruto", "火影忍者"),
+    ("pokemon", "宝可梦"),
+    ("pikachu", "皮卡丘"),
+    ("shinchan", "蜡笔小新"),
+    ("labubu", "拉布布"),
+    ("capybara", "卡皮巴拉"),
+    ("sanrio", "三丽鸥"),
+    ("kuromi", "库洛米"),
+    ("cinnamoroll", "玉桂狗"),
+    ("ultraman", "奥特曼"),
+)
+
+_ZH_PROPER_NOUN_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_])(" + "|".join(re.escape(k) for k, _ in _ZH_PROPER_NOUN_ALIASES) + r")(?![A-Za-z0-9_])",
+    re.IGNORECASE,
+)
+_ZH_PROPER_NOUN_MAP: dict[str, str] = dict(_ZH_PROPER_NOUN_ALIASES)
+
+
+def _rewrite_zh_proper_nouns(text: str) -> str:
+    return _ZH_PROPER_NOUN_PATTERN.sub(
+        lambda m: _ZH_PROPER_NOUN_MAP.get(m.group(1).lower(), m.group(1)),
+        text,
+    )
 
 
 def translate_discovery_query(query: str, target_lang: str) -> str:
@@ -309,10 +375,17 @@ def translate_discovery_query(query: str, target_lang: str) -> str:
     cached = _CREATOR_DICT.get((q.lower(), lang))
     if cached:
         return cached
+    if lang == "zh":
+        q_norm = _rewrite_zh_proper_nouns(q).strip()
+        if q_norm and not re.search(r"[A-Za-zÀ-ỹ]", q_norm):
+            return q_norm
+        q_for_mt = q_norm
+    else:
+        q_for_mt = q
     tl = "zh-CN" if lang == "zh" else lang
     url = (
         "https://translate.googleapis.com/translate_a/single?"
-        + urllib.parse.urlencode({"client": "gtx", "sl": "auto", "tl": tl, "dt": "t", "q": q})
+        + urllib.parse.urlencode({"client": "gtx", "sl": "auto", "tl": tl, "dt": "t", "q": q_for_mt})
     )
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -324,7 +397,7 @@ def translate_discovery_query(query: str, target_lang: str) -> str:
                 return translated
     except Exception:
         pass
-    return q
+    return q_for_mt
 
 
 # ---------------------------------------------------------------------------

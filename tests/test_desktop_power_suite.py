@@ -246,6 +246,9 @@ class DesktopPowerSuiteTests(unittest.TestCase):
 
         self.assertEqual(translate_discovery_query("hoạt hình tiên hiệp", "zh"), "修仙动画")
         self.assertEqual(translate_discovery_query("review phim", "en"), "movie recap")
+        self.assertEqual(translate_discovery_query("chiikawa", "zh"), "吉伊卡哇")
+        self.assertEqual(translate_discovery_query("chiwwaka", "zh"), "吉伊卡哇")
+        self.assertEqual(translate_discovery_query("chiikawa usagi", "zh"), "吉伊卡哇 乌萨奇")
 
     def test_ai_recap_studio_generates_structured_script_and_validates_input(self):
         from services.ai_recap_studio import generate_recap_script

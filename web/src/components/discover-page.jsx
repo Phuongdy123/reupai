@@ -723,11 +723,11 @@ export function DiscoverPage() {
                     background: "#111114",
                   }}
                 >
-                  <div style={{ position: "relative", aspectRatio: "16 / 9", background: "#09090b", cursor: "pointer" }} onClick={() => toggleSelect(v.video_id)}>
+                  <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", overflow: "hidden", flexShrink: 0, background: "#09090b", cursor: "pointer" }} onClick={() => toggleSelect(v.video_id)}>
                     {imgSrc ? (
-                      <img src={imgSrc} alt={v.title} loading="lazy" referrerPolicy="no-referrer" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                      <img src={imgSrc} alt={v.title} loading="lazy" referrerPolicy="no-referrer" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                     ) : (
-                      <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "#64748b", fontSize: "12px" }}>{pBadge.label}</div>
+                      <div style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "grid", placeItems: "center", color: "#64748b", fontSize: "12px" }}>{pBadge.label}</div>
                     )}
                     {/* TOP-LEFT PLATFORM SOURCE BADGE + SERIES + OUTLIER */}
                     <span style={{ position: "absolute", left: "8px", top: "8px", display: "inline-flex", gap: "5px", alignItems: "center", flexWrap: "wrap", maxWidth: "calc(100% - 16px)" }}>
@@ -774,11 +774,25 @@ export function DiscoverPage() {
                       #{idx + 1}
                     </span>
                   </div>
-                  <div style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: "6px", flex: 1 }}>
-                    <strong style={{ fontSize: "12.5px", lineHeight: 1.35, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                  <div style={{ padding: "10px 12px 12px", display: "flex", flexDirection: "column", gap: "6px", flex: 1, minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontSize: "12.5px",
+                        fontWeight: 700,
+                        lineHeight: 1.38,
+                        minHeight: "35px",
+                        maxHeight: "35px",
+                        display: "-webkit-box",
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: "vertical",
+                        overflow: "hidden",
+                        wordBreak: "break-word",
+                        flexShrink: 0,
+                      }}
+                    >
                       {v.title}
-                    </strong>
-                    <small className="muted" style={{ fontSize: "11px" }}>
+                    </div>
+                    <div className="muted" style={{ fontSize: "11px", lineHeight: 1.35, flexShrink: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {v.is_series_collection
                         ? `Trọn bộ ${v.episodes_count} tập · Kênh ${v.channel || pBadge.label}`
                         : [
@@ -787,7 +801,7 @@ export function DiscoverPage() {
                             v.upload_date ? v.upload_date : "",
                             v.channel || pBadge.label,
                           ].filter(Boolean).join(" · ")}
-                    </small>
+                    </div>
 
                     {safetyScore !== undefined && (
                       <div style={{ padding: "5px 8px", borderRadius: "7px 2px 7px 2px", background: sStyle.bg, border: `1px solid ${sStyle.border}`, color: sStyle.color, fontSize: "11px", lineHeight: 1.35 }}>
