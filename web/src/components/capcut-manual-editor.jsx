@@ -123,7 +123,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
   const [selected, setSelected] = useState({ type: "segment", id: "seg_init" });
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [timelineZoom, setTimelineZoom] = useState(1.2);
+  const [timelineZoom, setTimelineZoom] = useState(1.0);
 
   // Window & workspace layout state (windowed default, fullscreen, or minimized floating dock)
   const [viewMode, setViewMode] = useState("windowed"); // "windowed" | "fullscreen" | "minimized"
@@ -1881,48 +1881,48 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
               </div>
 
               {/* TRANSPORT BAR */}
-              <div style={{ height: "42px", padding: "0 16px", borderTop: "1px solid rgb(255 255 255 / 8%)", background: "#0e1016", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexShrink: 0 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", fontVariantNumeric: "tabular-nums" }}>
+              <div style={{ height: "38px", padding: "0 14px", borderTop: "1px solid rgb(255 255 255 / 8%)", background: "#0e1016", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexShrink: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", fontVariantNumeric: "tabular-nums" }}>
                   <strong style={{ color: "#f8fafc" }}>{fmtTime(playhead)}</strong>
                   <span className="muted">/ {fmtTime(totalDur)}</span>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                  <button type="button" className="btn" style={{ minHeight: "28px", padding: "2px 8px", fontSize: "12px" }} onClick={() => seekOutputTime(0)}>⏮</button>
-                  <button type="button" className="btn" style={{ minHeight: "28px", padding: "2px 8px", fontSize: "12px" }} onClick={() => seekOutputTime(playhead - 5)}>-5s</button>
-                  <button type="button" className="btn primary" style={{ minHeight: "30px", padding: "2px 16px", fontSize: "12.5px" }} onClick={togglePlay}>
+                  <button type="button" className="cc-icon-btn" style={{ height: "26px", padding: "0 8px", fontSize: "11.5px" }} onClick={() => seekOutputTime(0)} title="Về đầu video">⏮</button>
+                  <button type="button" className="cc-icon-btn" style={{ height: "26px", padding: "0 8px", fontSize: "11.5px" }} onClick={() => seekOutputTime(playhead - 5)}>-5s</button>
+                  <button type="button" className="btn primary" style={{ height: "28px", minHeight: "28px", padding: "0 14px", fontSize: "12px", borderRadius: "7px" }} onClick={togglePlay}>
                     {playing ? "⏸ Tạm dừng" : "▶ Phát"}
                   </button>
-                  <button type="button" className="btn" style={{ minHeight: "28px", padding: "2px 8px", fontSize: "12px" }} onClick={() => seekOutputTime(playhead + 5)}>+5s</button>
+                  <button type="button" className="cc-icon-btn" style={{ height: "26px", padding: "0 8px", fontSize: "11.5px" }} onClick={() => seekOutputTime(playhead + 5)}>+5s</button>
                 </div>
-                <div style={{ fontSize: "11px", color: "#94a3b8" }}>
-                  Phím tắt: <kbd>Space</kbd> Phát · <kbd>S</kbd> Tách · <kbd>Del</kbd> Xóa
+                <div style={{ fontSize: "11px", color: "#64748b", whiteSpace: "nowrap" }}>
+                  Space: Phát · S: Tách · Del: Xóa
                 </div>
               </div>
             </main>
           </div>
 
           {/* 3. BOTTOM MULTI-TRACK TIMELINE (COLLAPSIBLE CAPCUT STYLE) */}
-          <section style={{ height: showTimeline ? "204px" : "38px", borderTop: "1px solid rgb(255 255 255 / 12%)", background: "#0c0e13", display: "flex", flexDirection: "column", flexShrink: 0, transition: "height 0.18s ease" }}>
+          <section style={{ height: showTimeline ? "214px" : "36px", borderTop: "1px solid rgb(255 255 255 / 12%)", background: "#0b0d12", display: "flex", flexDirection: "column", flexShrink: 0, transition: "height 0.18s ease" }}>
             {/* Timeline Action Toolbar */}
-            <div style={{ height: "38px", padding: "0 12px", borderBottom: showTimeline ? "1px solid rgb(255 255 255 / 8%)" : "none", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexShrink: 0 }}>
+            <div style={{ height: "36px", padding: "0 12px", borderBottom: showTimeline ? "1px solid rgb(255 255 255 / 8%)" : "none", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexShrink: 0, background: "#0f1118" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "nowrap", overflow: "hidden" }}>
-                <button type="button" className="cc-icon-btn" style={{ height: "26px", fontSize: "11.5px" }} onClick={splitAtPlayhead} title="Tách đoạn video ngay vị trí kim đỏ (Phím S)">
+                <button type="button" className="cc-icon-btn" style={{ height: "25px", fontSize: "11.5px" }} onClick={splitAtPlayhead} title="Tách đoạn video ngay vị trí kim đỏ (Phím S)">
                   ✂️ Tách (S)
                 </button>
-                <button type="button" className="cc-icon-btn" style={{ height: "26px", fontSize: "11.5px", color: "#fda4af" }} onClick={deleteSelected} title="Xóa đoạn / lớp đang chọn (Phím Del)">
+                <button type="button" className="cc-icon-btn" style={{ height: "25px", fontSize: "11.5px", color: "#fda4af" }} onClick={deleteSelected} title="Xóa đoạn / lớp đang chọn (Phím Del)">
                   🗑 Xóa (Del)
                 </button>
-                <button type="button" className="cc-icon-btn" style={{ height: "26px", fontSize: "11.5px" }} onClick={() => { setShowInspector(true); addTextOverlay(); }}>
+                <button type="button" className="cc-icon-btn" style={{ height: "25px", fontSize: "11.5px" }} onClick={() => { setShowInspector(true); addTextOverlay(); }}>
                   + Chữ
                 </button>
-                <button type="button" className="cc-icon-btn" style={{ height: "26px", fontSize: "11.5px" }} onClick={() => { setShowInspector(true); addBlurRegion(); }}>
+                <button type="button" className="cc-icon-btn" style={{ height: "25px", fontSize: "11.5px" }} onClick={() => { setShowInspector(true); addBlurRegion(); }}>
                   + Làm mờ
                 </button>
                 {deletedSegCount > 0 && (
                   <button
                     type="button"
                     className="cc-icon-btn"
-                    style={{ height: "26px", fontSize: "11.5px", color: "#fcd34d" }}
+                    style={{ height: "25px", fontSize: "11.5px", color: "#fcd34d" }}
                     onClick={() => commitProject((p) => ({ ...p, segments: p.segments.map((s) => ({ ...s, deleted: false })) }))}
                   >
                     ↺ Khôi phục ({deletedSegCount})
@@ -1933,14 +1933,14 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                 {showTimeline && (
                   <>
                     <span className="muted">Zoom:</span>
-                    <input type="range" min="1" max="5" step="0.2" value={timelineZoom} onChange={(e) => setTimelineZoom(Number(e.target.value))} style={{ width: "86px", margin: 0 }} />
+                    <input type="range" min="1" max="5" step="0.2" value={timelineZoom} onChange={(e) => setTimelineZoom(Number(e.target.value))} style={{ width: "84px", margin: 0 }} />
                     <span style={{ minWidth: "28px", fontVariantNumeric: "tabular-nums" }}>{timelineZoom.toFixed(1)}x</span>
                   </>
                 )}
                 <button
                   type="button"
                   className="cc-icon-btn"
-                  style={{ height: "26px", fontSize: "11px" }}
+                  style={{ height: "25px", fontSize: "11px" }}
                   onClick={() => setShowTimeline((v) => !v)}
                   title={showTimeline ? "Thu gọn Timeline để xem video lớn hơn" : "Mở rộng Timeline"}
                 >
@@ -1949,23 +1949,37 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
               </div>
             </div>
 
-            {/* Scrollable Multi-Track Canvas */}
+            {/* Scrollable Multi-Track Canvas (exact row heights: 24 + 36 + 30 + 30 + 34 = 154px inside 178px viewport -> zero clipping) */}
             {showTimeline && (
-            <div style={{ flex: 1, display: "grid", gridTemplateColumns: "108px minmax(0, 1fr)", overflow: "hidden" }}>
+            <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: "126px minmax(0, 1fr)", overflow: "hidden" }}>
               {/* Track Headers */}
-              <div style={{ borderRight: "1px solid rgb(255 255 255 / 8%)", background: "#101219", display: "flex", flexDirection: "column", fontSize: "11px", color: "#94a3b8" }}>
-                <div style={{ height: "24px", padding: "0 8px", display: "flex", alignItems: "center", borderBottom: "1px solid rgb(255 255 255 / 6%)", fontSize: "10px" }}>THỜI GIAN</div>
-                <div style={{ height: "42px", padding: "0 8px", display: "flex", alignItems: "center", borderBottom: "1px solid rgb(255 255 255 / 6%)", color: "#93c5fd", fontWeight: 600 }}>🎬 Video ({activeSegments.length})</div>
-                <div style={{ height: "38px", padding: "0 8px", display: "flex", alignItems: "center", borderBottom: "1px solid rgb(255 255 255 / 6%)", color: "#fde047", fontWeight: 600 }}>📝 Chữ ({project.texts.length})</div>
-                <div style={{ height: "36px", padding: "0 8px", display: "flex", alignItems: "center", borderBottom: "1px solid rgb(255 255 255 / 6%)", color: "#d8b4fe", fontWeight: 600 }}>🟦 Che/Logo ({project.blurs.length + project.stickers.length})</div>
-                <div style={{ height: "34px", padding: "0 8px", display: "flex", alignItems: "center", color: "#6ee7b7", fontWeight: 600 }}>🔊 Âm thanh</div>
+              <div style={{ borderRight: "1px solid rgb(255 255 255 / 9%)", background: "#10121a", display: "flex", flexDirection: "column", fontSize: "11.5px", color: "#94a3b8", userSelect: "none" }}>
+                <div style={{ height: "24px", padding: "0 10px", display: "flex", alignItems: "center", borderBottom: "1px solid rgb(255 255 255 / 7%)", fontSize: "10px", fontWeight: 700, letterSpacing: "0.05em", color: "#64748b", flexShrink: 0 }}>
+                  THỜI GIAN
+                </div>
+                <div style={{ height: "36px", padding: "0 10px", display: "flex", alignItems: "center", gap: "7px", borderBottom: "1px solid rgb(255 255 255 / 6%)", color: "#bfdbfe", fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0 }}>
+                  <span style={{ width: "7px", height: "7px", borderRadius: "999px", background: "#60a5fa", flexShrink: 0 }} />
+                  <span>Video ({activeSegments.length})</span>
+                </div>
+                <div style={{ height: "30px", padding: "0 10px", display: "flex", alignItems: "center", gap: "7px", borderBottom: "1px solid rgb(255 255 255 / 6%)", color: "#fef08a", fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0 }}>
+                  <span style={{ width: "7px", height: "7px", borderRadius: "999px", background: "#facc15", flexShrink: 0 }} />
+                  <span>Chữ ({project.texts.length})</span>
+                </div>
+                <div style={{ height: "30px", padding: "0 10px", display: "flex", alignItems: "center", gap: "7px", borderBottom: "1px solid rgb(255 255 255 / 6%)", color: "#e9d5ff", fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0 }}>
+                  <span style={{ width: "7px", height: "7px", borderRadius: "999px", background: "#c084fc", flexShrink: 0 }} />
+                  <span>Che/Logo ({project.blurs.length + project.stickers.length})</span>
+                </div>
+                <div style={{ height: "34px", padding: "0 10px", display: "flex", alignItems: "center", gap: "7px", color: "#a7f3d0", fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0 }}>
+                  <span style={{ width: "7px", height: "7px", borderRadius: "999px", background: "#34d399", flexShrink: 0 }} />
+                  <span>Âm thanh</span>
+                </div>
               </div>
 
               {/* Tracks Container */}
-              <div style={{ overflowX: "auto", overflowY: "hidden", position: "relative" }}>
+              <div className="cc-scroll" style={{ overflowX: "auto", overflowY: "hidden", position: "relative" }}>
                 <div
                   ref={timelineRef}
-                  style={{ position: "relative", width: `${Math.max(100, Math.round(timelineZoom * 100))}%`, minWidth: "100%", height: "100%", userSelect: "none" }}
+                  style={{ position: "relative", width: `${Math.max(100, Math.round(timelineZoom * 100))}%`, minWidth: "100%", height: "154px", userSelect: "none" }}
                 >
                   {/* Ruler (Click to scrub playhead) */}
                   <div
@@ -1974,13 +1988,28 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                       const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
                       seekOutputTime(ratio * totalDur);
                     }}
-                    style={{ height: "24px", borderBottom: "1px solid rgb(255 255 255 / 8%)", position: "relative", cursor: "pointer", background: "#0b0d12" }}
+                    style={{ height: "24px", borderBottom: "1px solid rgb(255 255 255 / 8%)", position: "relative", cursor: "pointer", background: "#0a0c11" }}
                   >
-                    {Array.from({ length: 11 }, (_, idx) => {
-                      const pct = idx * 10;
-                      const t = (totalDur * idx) / 10;
+                    {Array.from({ length: 9 }, (_, idx) => {
+                      const pct = idx * 12.5;
+                      const t = (totalDur * idx) / 8;
                       return (
-                        <span key={idx} style={{ position: "absolute", left: `${pct}%`, top: "4px", transform: idx === 10 ? "translateX(-100%)" : "none", fontSize: "10px", color: "#64748b", paddingLeft: "3px", borderLeft: "1px solid rgb(255 255 255 / 12%)" }}>
+                        <span
+                          key={idx}
+                          style={{
+                            position: "absolute",
+                            left: `${pct}%`,
+                            top: "4px",
+                            transform: idx === 8 ? "translateX(-100%)" : "none",
+                            fontSize: "10px",
+                            color: "#64748b",
+                            paddingLeft: idx === 0 ? "10px" : "4px",
+                            paddingRight: idx === 8 ? "6px" : 0,
+                            borderLeft: idx === 0 ? "none" : "1px solid rgb(255 255 255 / 12%)",
+                            fontVariantNumeric: "tabular-nums",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
                           {fmtTime(t)}
                         </span>
                       );
@@ -1988,7 +2017,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                   </div>
 
                   {/* TRACK 1: VIDEO SEGMENTS */}
-                  <div style={{ height: "42px", borderBottom: "1px solid rgb(255 255 255 / 6%)", position: "relative", display: "flex", alignItems: "center", padding: "4px 0", gap: "2px" }}>
+                  <div style={{ height: "36px", borderBottom: "1px solid rgb(255 255 255 / 6%)", position: "relative", display: "flex", alignItems: "center", padding: "3px 4px", gap: "3px" }}>
                     {activeSegments.map((seg, idx) => {
                       const isSel = selected.type === "segment" && selected.id === seg.id;
                       const widthPct = (seg.outDur / totalDur) * 100;
@@ -2002,15 +2031,16 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                           }}
                           style={{
                             width: `${widthPct}%`,
-                            height: "34px",
-                            borderRadius: "5px",
-                            background: isSel ? "linear-gradient(135deg, rgba(239,68,68,0.42), rgba(59,130,246,0.38))" : "linear-gradient(135deg, rgba(59,130,246,0.28), rgba(30,41,59,0.7))",
-                            border: isSel ? "2px solid #ef4444" : "1px solid rgba(147,197,253,0.35)",
-                            padding: "0 8px",
+                            height: "28px",
+                            borderRadius: "6px",
+                            background: isSel ? "linear-gradient(135deg, rgba(239,68,68,0.42), rgba(59,130,246,0.34))" : "linear-gradient(135deg, rgba(59,130,246,0.26), rgba(30,41,59,0.72))",
+                            border: isSel ? "1.5px solid #ef4444" : "1px solid rgba(147,197,253,0.35)",
+                            padding: "0 10px",
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "space-between",
                             fontSize: "11px",
+                            color: "#f1f5f9",
                             cursor: "pointer",
                             overflow: "hidden",
                             boxSizing: "border-box",
@@ -2030,7 +2060,15 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                   </div>
 
                   {/* TRACK 2: TEXT & SUBTITLES */}
-                  <div style={{ height: "38px", borderBottom: "1px solid rgb(255 255 255 / 6%)", position: "relative" }}>
+                  <div
+                    style={{ height: "30px", borderBottom: "1px solid rgb(255 255 255 / 6%)", position: "relative", display: "flex", alignItems: "center" }}
+                    onDoubleClick={() => { setShowInspector(true); addTextOverlay(); }}
+                  >
+                    {project.texts.length === 0 && (
+                      <span style={{ paddingLeft: "10px", fontSize: "10.5px", color: "#475569", pointerEvents: "none" }}>
+                        Chưa có chữ — bấm “+ Chữ” hoặc nhấp đúp để thêm
+                      </span>
+                    )}
                     {project.texts.map((txt) => {
                       const isSel = selected.type === "text" && selected.id === txt.id;
                       const leftPct = (txt.start / totalDur) * 100;
@@ -2049,11 +2087,11 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                             position: "absolute",
                             left: `${leftPct}%`,
                             width: `${widthPct}%`,
-                            top: "5px",
-                            height: "28px",
+                            top: "4px",
+                            height: "22px",
                             borderRadius: "5px",
                             background: isSel ? "rgba(250,204,21,0.34)" : "rgba(234,179,8,0.2)",
-                            border: isSel ? "2px solid #facc15" : "1px solid rgba(250,204,21,0.45)",
+                            border: isSel ? "1.5px solid #facc15" : "1px solid rgba(250,204,21,0.45)",
                             padding: "0 8px",
                             display: "flex",
                             alignItems: "center",
@@ -2079,7 +2117,15 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                   </div>
 
                   {/* TRACK 3: BLUR / MOSAIC & STICKERS */}
-                  <div style={{ height: "36px", borderBottom: "1px solid rgb(255 255 255 / 6%)", position: "relative" }}>
+                  <div
+                    style={{ height: "30px", borderBottom: "1px solid rgb(255 255 255 / 6%)", position: "relative", display: "flex", alignItems: "center" }}
+                    onDoubleClick={() => { setShowInspector(true); addBlurRegion(); }}
+                  >
+                    {project.blurs.length + project.stickers.length === 0 && (
+                      <span style={{ paddingLeft: "10px", fontSize: "10.5px", color: "#475569", pointerEvents: "none" }}>
+                        Chưa có vùng che/logo — bấm “+ Làm mờ” hoặc tab Che để thêm
+                      </span>
+                    )}
                     {[
                       ...project.blurs.map((b) => ({ ...b, _t: "blur", _label: b.kind === "solid" ? "Che đen" : b.kind === "mosaic" ? "Mosaic" : "Làm mờ" })),
                       ...project.stickers.map((s) => ({ ...s, _t: "sticker", _label: s.name || "Logo" })),
@@ -2102,10 +2148,10 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                             left: `${leftPct}%`,
                             width: `${widthPct}%`,
                             top: "4px",
-                            height: "26px",
+                            height: "22px",
                             borderRadius: "5px",
                             background: ov._t === "blur" ? "rgba(168,85,247,0.28)" : "rgba(56,189,248,0.28)",
-                            border: isSel ? "2px solid #e9d5ff" : "1px solid rgba(192,132,252,0.5)",
+                            border: isSel ? "1.5px solid #e9d5ff" : "1px solid rgba(192,132,252,0.5)",
                             padding: "0 8px",
                             display: "flex",
                             alignItems: "center",
@@ -2125,11 +2171,11 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                   </div>
 
                   {/* TRACK 4: AUDIO & BGM */}
-                  <div style={{ height: "34px", position: "relative", display: "flex", alignItems: "center", gap: "6px", padding: "0 4px" }} onClick={() => setActiveTab("audio")}>
-                    <div style={{ flex: 1, height: "24px", borderRadius: "5px", background: project.audio.muted ? "rgba(148,163,184,0.14)" : "rgba(16,185,129,0.22)", border: "1px solid rgba(52,211,153,0.4)", padding: "0 8px", display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "10.5px", color: "#a7f3d0", cursor: "pointer" }}>
+                  <div style={{ height: "34px", position: "relative", display: "flex", alignItems: "center", gap: "6px", padding: "0 4px" }} onClick={() => { setShowInspector(true); setActiveTab("audio"); }}>
+                    <div style={{ flex: 1, height: "24px", borderRadius: "6px", background: project.audio.muted ? "rgba(148,163,184,0.14)" : "rgba(16,185,129,0.2)", border: "1px solid rgba(52,211,153,0.4)", padding: "0 10px", display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "11px", color: "#a7f3d0", cursor: "pointer", overflow: "hidden", whiteSpace: "nowrap" }}>
                       <span>{project.audio.muted ? "🔇 Âm thanh gốc đã tắt" : `🔊 Âm thanh gốc (${Math.round(project.audio.original_volume * 100)}%)`}</span>
                       {project.bgm.enabled && (project.bgm.preset || project.bgm.custom_name) && (
-                        <span style={{ color: "#fde047" }}>♪ Nhạc nền: {project.bgm.custom_name || project.bgm.preset} ({Math.round(project.bgm.volume * 100)}%)</span>
+                        <span style={{ color: "#fde047", marginLeft: "10px" }}>♪ Nhạc nền: {project.bgm.custom_name || project.bgm.preset} ({Math.round(project.bgm.volume * 100)}%)</span>
                       )}
                     </div>
                   </div>
@@ -2147,7 +2193,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                       zIndex: 10,
                     }}
                   >
-                    <div style={{ position: "absolute", top: 0, left: "-5px", width: "12px", height: "12px", borderRadius: "2px 2px 6px 6px", background: "#ef4444" }} />
+                    <div style={{ position: "absolute", top: 0, left: "-4px", width: "10px", height: "8px", borderRadius: "2px 2px 5px 5px", background: "#ef4444" }} />
                   </div>
                 </div>
               </div>
