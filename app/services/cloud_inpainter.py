@@ -18,6 +18,7 @@ import numpy as np
 
 
 _MAX_RAW_UPLOAD_BYTES = 13_500_000  # ~18 MB base64 combined payload limit
+_CLOUD_CHUNK_SECONDS = 45.0
 _POLL_INTERVAL_SECONDS = 3.0
 _POLL_TIMEOUT_SECONDS = 600.0
 
@@ -94,6 +95,8 @@ def extract_inpaint_strip_and_mask(
     work_dir: Path,
     *,
     stroke_aware: bool = True,
+    start_sec: float = 0.0,
+    end_sec: float | None = None,
 ) -> dict:
     """Export cropped H.264 strip video + synchronized mask video for cloud ProPainter."""
     import av
@@ -134,16 +137,36 @@ def extract_inpaint_strip_and_mask(
         m_out.pix_fmt = "yuv420p"
         m_out.options = {"preset": "veryfast", "crf": "12"}
 
-        presentation_start = 0.0
+        stream_start = (
+            float(video.start_time) * float(video.time_base)
+            if (video.start_time is not None and video.time_base)
+            else 0.0
+        )
+        if start_sec > 0.0:
+            try:
+                src.seek(int(max(0.0, start_sec - 0.5) * 1_000_000), any_frame=False, backward=True)
+            except Exception:
+                pass
+
+        presentation_start = stream_start
+        first_seen = False
+        decoded_idx = 0
         rotation = 0
         for frame in src.decode(video):
-            if frame_count == 0:
-                presentation_start = frame.time or 0.0
+            if not first_seen:
+                first_seen = True
                 rotation = round(frame.rotation / 90) % 4
+                if start_sec <= 0.0 and frame.time is not None:
+                    presentation_start = frame.time
             timestamp = max(
                 0.0,
-                (frame.time - presentation_start) if frame.time is not None else frame_count / max(1.0, fps_val),
+                (frame.time - presentation_start) if frame.time is not None else decoded_idx / max(1.0, fps_val),
             )
+            decoded_idx += 1
+            if start_sec > 0.0 and timestamp < (start_sec - 1e-4):
+                continue
+            if end_sec is not None and timestamp >= (end_sec - 1e-4):
+                break
             pixels = frame.to_ndarray(format="rgb24")
             visual = np.rot90(pixels, rotation).copy() if rotation else pixels
             strip_rgb = np.ascontiguousarray(visual[sy:sy + sh, sx:sx + sw])
@@ -436,6 +459,107 @@ def _call_reup_cloud_proxy(
     raise RuntimeError("ProPainter Cloud API quá thời gian chờ.")
 
 
+def _submit_cloud_strip_job(
+    strip_video: Path,
+    strip_mask: Path,
+    strip_box: tuple[int, int, int, int],
+    fps: float,
+    dst_path: Path,
+    *,
+    replicate_token: str,
+    runpod_key: str,
+    runpod_endpoint: str,
+    cloud_auth_token: str | None,
+    on_progress: Callable[[int, str], None] | None,
+) -> Path:
+    video_data_url = _to_mp4_data_url(strip_video)
+    mask_data_url = _to_mp4_data_url(strip_mask)
+    if replicate_token:
+        output_url = _call_replicate_direct(
+            replicate_token, video_data_url, mask_data_url, fps, on_progress,
+        )
+    elif runpod_key and runpod_endpoint:
+        output_url = _call_runpod_direct(
+            runpod_key, runpod_endpoint, video_data_url, mask_data_url, fps, on_progress,
+        )
+    else:
+        output_url = _call_reup_cloud_proxy(
+            str(cloud_auth_token or "").strip(),
+            video_data_url,
+            mask_data_url,
+            strip_box,
+            fps,
+            on_progress,
+        )
+    return _download_clean_strip(output_url, dst_path)
+
+
+def _load_cloud_segments_checkpoint(ckpt_dir: Path, signature: str) -> tuple[list[dict], float]:
+    ckpt_path = ckpt_dir / "inpaint_ckpt.json"
+    if not ckpt_path.is_file():
+        return [], 0.0
+    try:
+        data = json.loads(ckpt_path.read_text(encoding="utf-8"))
+    except Exception:
+        data = None
+    if not isinstance(data, dict) or data.get("signature") != signature:
+        for stale in ckpt_dir.glob("cloud_seg_*.mp4"):
+            stale.unlink(missing_ok=True)
+        for stale in ckpt_dir.glob("cloud_seg_*.tmp.mp4"):
+            stale.unlink(missing_ok=True)
+        return [], 0.0
+
+    valid: list[dict] = []
+    resume_ts = 0.0
+    for idx, seg in enumerate(data.get("segments") or []):
+        if not isinstance(seg, dict):
+            break
+        seg_name = str(seg.get("file") or "")
+        seg_path = ckpt_dir / seg_name
+        start_ts = float(seg.get("start_ts", -1.0))
+        end_ts = float(seg.get("end_ts", -1.0))
+        if (
+            int(seg.get("index", -1)) != idx
+            or start_ts < 0.0
+            or end_ts <= start_ts
+            or not seg_name
+            or not seg_path.is_file()
+            or seg_path.stat().st_size < 256
+        ):
+            break
+        try:
+            with seg_path.open("rb") as fh:
+                if b"ftyp" not in fh.read(32):
+                    break
+        except OSError:
+            break
+        valid.append(seg)
+        resume_ts = end_ts
+    return valid, resume_ts
+
+
+def _concat_strip_segments(segment_paths: list[Path], output_video: Path) -> None:
+    from services.video_cleaner import _find_binary
+
+    ffmpeg_bin = _find_binary("ffmpeg")
+    concat_file = output_video.parent / "concat_cloud_strip.txt"
+    lines = ["file '{}'".format(str(p.resolve()).replace("'", "'\\''")) for p in segment_paths]
+    concat_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    subprocess.run(
+        [
+            ffmpeg_bin, "-nostdin", "-y", "-hide_banner", "-loglevel", "warning",
+            "-f", "concat", "-safe", "0", "-i", str(concat_file),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart", str(output_video),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=1800,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+
 def render_cloud_propainter_video(
     source_video: Path,
     output_video: Path,
@@ -447,9 +571,12 @@ def render_cloud_propainter_video(
     use_nvenc: bool = False,
     stroke_aware: bool = True,
     cloud_auth_token: str | None = None,
+    checkpoint_dir: Path | None = None,
     on_progress: Callable[[int, str], None] | None = None,
 ) -> Path:
-    """Extract cropped text-band strip, inpaint via ProPainter Cloud API, and composite cleanly."""
+    """Extract cropped text-band strips (chunked + checkpointed for long videos), inpaint via Cloud ProPainter, and composite."""
+    from services.video_inpainter import _inpaint_checkpoint_signature, _save_inpaint_checkpoint
+
     replicate_token = (os.environ.get("REPLICATE_API_TOKEN") or "").strip()
     runpod_key = (os.environ.get("RUNPOD_API_KEY") or "").strip()
     runpod_endpoint = (os.environ.get("RUNPOD_PROPAINTER_ENDPOINT_ID") or "").strip()
@@ -459,48 +586,138 @@ def render_cloud_propainter_video(
             "Hãy đăng nhập tài khoản ReupAI Pro để dùng ProPainter Cloud API (hoặc dùng LaMa AI HD miễn phí trên máy)."
         )
 
+    total_dur = max(0.1, float(duration or 0.1))
     with TemporaryDirectory(prefix=".cloud-inpaint-", dir=output_video.parent) as scratch:
         scratch_dir = Path(scratch)
-        if on_progress:
-            on_progress(68, "Đang trích xuất dải chữ tối ưu để gửi ProPainter Cloud…")
-        extracted = extract_inpaint_strip_and_mask(
-            source_video, zones, width, height, scratch_dir, stroke_aware=stroke_aware,
+        if total_dur <= _CLOUD_CHUNK_SECONDS:
+            if on_progress:
+                on_progress(68, "Đang trích xuất dải chữ tối ưu để gửi ProPainter Cloud…")
+            extracted = extract_inpaint_strip_and_mask(
+                source_video, zones, width, height, scratch_dir, stroke_aware=stroke_aware,
+            )
+            strip_video: Path = extracted["strip_video"]
+            strip_mask: Path = extracted["strip_mask"]
+            total_raw = strip_video.stat().st_size + strip_mask.stat().st_size
+            if total_raw <= _MAX_RAW_UPLOAD_BYTES:
+                if on_progress:
+                    on_progress(74, "Đang gửi dải video lên ProPainter Cloud API…")
+                clean_strip = _submit_cloud_strip_job(
+                    strip_video,
+                    strip_mask,
+                    extracted["strip_box"],
+                    extracted["fps"],
+                    scratch_dir / "clean_strip.mp4",
+                    replicate_token=replicate_token,
+                    runpod_key=runpod_key,
+                    runpod_endpoint=runpod_endpoint,
+                    cloud_auth_token=cloud_auth_token,
+                    on_progress=on_progress,
+                )
+                if on_progress:
+                    on_progress(92, "Đang tải dải nền sạch từ Cloud và ghép lại vào video…")
+                composite_clean_strip(
+                    source_video, clean_strip, extracted["strip_box"], output_video, use_nvenc=use_nvenc,
+                )
+                return output_video
+
+        ckpt_dir = Path(checkpoint_dir) if checkpoint_dir is not None else (output_video.parent / ".clean_checkpoint")
+        ckpt_dir.mkdir(parents=True, exist_ok=True)
+        signature = _inpaint_checkpoint_signature(
+            source_video, zones, "cloud_propainter", bool(stroke_aware), "h264",
         )
-        strip_video: Path = extracted["strip_video"]
-        strip_mask: Path = extracted["strip_mask"]
-        total_raw = strip_video.stat().st_size + strip_mask.stat().st_size
-        if total_raw > _MAX_RAW_UPLOAD_BYTES:
-            raise RuntimeError(
-                "Dải video vượt quá giới hạn 18 MB của ProPainter Cloud. Vui lòng chọn LaMa AI HD trên máy hoặc video ngắn hơn."
+        segments, resume_ts = _load_cloud_segments_checkpoint(ckpt_dir, signature)
+        if resume_ts > 0.5 and on_progress:
+            on_progress(
+                min(90, 68 + int(22 * resume_ts / total_dur)),
+                f"Khôi phục checkpoint ProPainter Cloud từ {resume_ts:.0f}/{total_dur:.0f} giây…",
             )
 
-        video_data_url = _to_mp4_data_url(strip_video)
-        mask_data_url = _to_mp4_data_url(strip_mask)
-        if on_progress:
-            on_progress(74, "Đang gửi dải video lên ProPainter Cloud API…")
+        strip_box = compute_strip_box(zones, width, height)
+        pending_spans: list[tuple[float, float]] = []
+        cursor = max(0.0, resume_ts)
+        while cursor < total_dur - 1e-3:
+            end_s = min(total_dur, cursor + _CLOUD_CHUNK_SECONDS)
+            pending_spans.append((cursor, end_s))
+            cursor = end_s
 
-        if replicate_token:
-            output_url = _call_replicate_direct(
-                replicate_token, video_data_url, mask_data_url, extracted["fps"], on_progress,
+        while pending_spans:
+            seg_start, seg_end = pending_spans.pop(0)
+            seg_idx = len(segments)
+            chunk_work = scratch_dir / f"chunk_{seg_idx:04d}"
+            if on_progress:
+                pct = min(90, 68 + int(22 * seg_start / total_dur))
+                on_progress(pct, f"ProPainter Cloud · đang tách dải chữ ({seg_start:.0f}–{seg_end:.0f}/{total_dur:.0f}s)…")
+            extracted = extract_inpaint_strip_and_mask(
+                source_video,
+                zones,
+                width,
+                height,
+                chunk_work,
+                stroke_aware=stroke_aware,
+                start_sec=seg_start,
+                end_sec=seg_end,
             )
-        elif runpod_key and runpod_endpoint:
-            output_url = _call_runpod_direct(
-                runpod_key, runpod_endpoint, video_data_url, mask_data_url, extracted["fps"], on_progress,
-            )
-        else:
-            output_url = _call_reup_cloud_proxy(
-                cloud_auth_token.strip(),
-                video_data_url,
-                mask_data_url,
+            strip_video = extracted["strip_video"]
+            strip_mask = extracted["strip_mask"]
+            total_raw = strip_video.stat().st_size + strip_mask.stat().st_size
+            if total_raw > _MAX_RAW_UPLOAD_BYTES:
+                if (seg_end - seg_start) > 8.0:
+                    mid = round((seg_start + seg_end) * 0.5, 2)
+                    pending_spans.insert(0, (mid, seg_end))
+                    pending_spans.insert(0, (seg_start, mid))
+                    continue
+                raise RuntimeError(
+                    "Dải video vượt quá giới hạn 18 MB của ProPainter Cloud. Vui lòng chọn LaMa AI HD trên máy."
+                )
+            if extracted["frame_count"] <= 0:
+                continue
+
+            if on_progress:
+                pct = min(90, 68 + int(22 * seg_start / total_dur))
+                on_progress(pct, f"ProPainter Cloud · đang xử lý đoạn {seg_start:.0f}–{seg_end:.0f}/{total_dur:.0f}s…")
+
+            seg_name = f"cloud_seg_{seg_idx:04d}.mp4"
+            seg_tmp = ckpt_dir / f"cloud_seg_{seg_idx:04d}.tmp.mp4"
+            seg_final = ckpt_dir / seg_name
+            _submit_cloud_strip_job(
+                strip_video,
+                strip_mask,
                 extracted["strip_box"],
                 extracted["fps"],
-                on_progress,
+                seg_tmp,
+                replicate_token=replicate_token,
+                runpod_key=runpod_key,
+                runpod_endpoint=runpod_endpoint,
+                cloud_auth_token=cloud_auth_token,
+                on_progress=on_progress,
             )
+            os.replace(seg_tmp, seg_final)
+            segments.append({
+                "index": seg_idx,
+                "file": seg_name,
+                "start_ts": round(float(seg_start), 3),
+                "end_ts": round(float(seg_end), 3),
+                "frame_count": int(extracted["frame_count"]),
+            })
+            _save_inpaint_checkpoint(ckpt_dir, signature, "h264", segments, total_dur)
+            if on_progress:
+                pct = min(91, 68 + int(23 * seg_end / total_dur))
+                on_progress(pct, f"Đã lưu checkpoint ProPainter Cloud đến {seg_end:.0f}/{total_dur:.0f} giây…")
 
+        segment_paths = [ckpt_dir / str(seg["file"]) for seg in segments if (ckpt_dir / str(seg["file"])).is_file()]
+        if not segment_paths:
+            raise RuntimeError("ProPainter Cloud không tạo được đoạn dải nền sạch nào.")
+        full_clean_strip = scratch_dir / "clean_strip_full.mp4"
+        if len(segment_paths) == 1:
+            clean_strip = segment_paths[0]
+        else:
+            if on_progress:
+                on_progress(92, f"Đang ghép {len(segment_paths)} đoạn nền sạch ProPainter Cloud…")
+            _concat_strip_segments(segment_paths, full_clean_strip)
+            clean_strip = full_clean_strip
         if on_progress:
-            on_progress(92, "Đang tải dải nền sạch từ Cloud và ghép lại vào video…")
-        clean_strip = _download_clean_strip(output_url, scratch_dir / "clean_strip.mp4")
+            on_progress(95, "Đang ghép dải nền sạch vào toàn bộ video…")
         composite_clean_strip(
-            source_video, clean_strip, extracted["strip_box"], output_video, use_nvenc=use_nvenc,
+            source_video, clean_strip, strip_box, output_video, use_nvenc=use_nvenc,
         )
     return output_video

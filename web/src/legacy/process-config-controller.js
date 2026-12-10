@@ -1421,6 +1421,11 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                         if (cleanRestoreBtn) cleanRestoreBtn.hidden = false;
                         if (cleanDownloadBtn) cleanDownloadBtn.hidden = false;
                         if (cleanStatus) cleanStatus.textContent = state.message || 'Video này đã được AI làm sạch trước đó. Bạn có thể tải video sạch ngay.';
+                    } else if (state.has_checkpoint && cleanStatus) {
+                        const resumeSec = Math.round(Number(state.checkpoint_resume_seconds || 0));
+                        cleanStatus.textContent = resumeSec > 0
+                            ? `Đã lưu checkpoint tới ${resumeSec} giây — bấm “Làm sạch tất cả bằng AI” để chạy tiếp không phải quét lại từ đầu.`
+                            : 'Đã lưu checkpoint vùng chữ đã quét — bấm “Làm sạch tất cả bằng AI” để chạy tiếp.';
                     }
                 })
                 .catch(() => {});

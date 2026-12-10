@@ -33,16 +33,79 @@ def _clear_clean_checkpoint(job_dir: Path) -> None:
 
 
 def _read_inpaint_checkpoint_summary(job_dir: Path) -> tuple[bool, float]:
-    ckpt_path = _clean_checkpoint_dir(job_dir) / "inpaint_ckpt.json"
+    ckpt_dir = _clean_checkpoint_dir(job_dir)
+    ckpt_path = ckpt_dir / "inpaint_ckpt.json"
+    if ckpt_path.is_file():
+        try:
+            data = json.loads(ckpt_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and int(data.get("segments_count") or 0) > 0:
+                return True, float(data.get("resume_seconds") or 0.0)
+        except Exception:
+            pass
+    scan_ckpt = ckpt_dir / "scan_progress.json"
+    if scan_ckpt.is_file():
+        try:
+            sdata = json.loads(scan_ckpt.read_text(encoding="utf-8"))
+            if isinstance(sdata, dict) and float(sdata.get("last_ts") or 0.0) > 0.0:
+                return True, float(sdata.get("last_ts") or 0.0)
+        except Exception:
+            pass
+    scan_done = ckpt_dir / "scan_zones.json"
+    if scan_done.is_file():
+        return True, 0.0
+    return False, 0.0
+
+
+def _save_scan_progress_checkpoint(
+    ckpt_dir: Path,
+    *,
+    signature: str,
+    last_ts: float,
+    first_pts: float | None,
+    frame_number: int,
+    detections: int,
+    zones: list[dict],
+    previous: list[dict],
+) -> None:
+    try:
+        ckpt_dir.mkdir(parents=True, exist_ok=True)
+        zone_id_to_idx = {id(z): idx for idx, z in enumerate(zones)}
+        active_indices = [zone_id_to_idx[id(z)] for z in previous if id(z) in zone_id_to_idx]
+        payload = {
+            "signature": signature,
+            "last_ts": round(float(last_ts), 3),
+            "first_pts": round(float(first_pts), 4) if first_pts is not None else None,
+            "frame_number": int(frame_number),
+            "detections": int(detections),
+            "active_indices": active_indices,
+            "zones": zones,
+        }
+        ckpt_path = ckpt_dir / "scan_progress.json"
+        tmp_path = ckpt_dir / "scan_progress.json.tmp"
+        tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp_path, ckpt_path)
+    except OSError:
+        pass
+
+
+def _load_scan_progress_checkpoint(ckpt_dir: Path | None, signature: str) -> dict | None:
+    if ckpt_dir is None or not signature:
+        return None
+    ckpt_path = Path(ckpt_dir) / "scan_progress.json"
     if not ckpt_path.is_file():
-        return False, 0.0
+        return None
     try:
         data = json.loads(ckpt_path.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and int(data.get("segments_count") or 0) > 0:
-            return True, float(data.get("resume_seconds") or 0.0)
+        if (
+            isinstance(data, dict)
+            and data.get("signature") == signature
+            and isinstance(data.get("zones"), list)
+            and float(data.get("last_ts") or 0.0) > 0.5
+        ):
+            return data
     except Exception:
         pass
-    return False, 0.0
+    return None
 
 
 def _clean_scan_signature(scan_source: Path, erase_mode: str, clean_scope: str, eff_fps: float) -> str:
@@ -339,8 +402,20 @@ def _consolidate_clean_zones(
     return final_zones
 
 
-def _scan_neural_zones(cap, width, height, duration, fps, scope, sample_fps, on_progress):
-    """Locate overlay changes quickly using C++ frame skipping and text-band stroke gating."""
+def _scan_neural_zones(
+    cap,
+    width,
+    height,
+    duration,
+    fps,
+    scope,
+    sample_fps,
+    on_progress,
+    *,
+    ckpt_dir: Path | None = None,
+    scan_sig: str = "",
+):
+    """Locate overlay changes quickly using C++ frame skipping, stroke gating, and incremental checkpoints."""
     zones = []
     previous = []
     signature = None
@@ -349,6 +424,8 @@ def _scan_neural_zones(cap, width, height, duration, fps, scope, sample_fps, on_
     frame_number = 0
     detections = 0
     report = -1
+    resume_ts = -1.0
+    last_ckpt_ts = 0.0
     eff_fps = max(0.5, float(sample_fps or 1.5))
     # Decode at ~3.5 fps instead of all 30-60 fps; keep step=1 on low-fps streams / synthetic unit tests.
     step_frames = max(1, int(round(fps / 3.5))) if fps > 6.0 else 1
@@ -356,6 +433,36 @@ def _scan_neural_zones(cap, width, height, duration, fps, scope, sample_fps, on_
     min_ocr_gap = 0.0 if (duration <= 2.5 and fps <= 6.0) else max(0.32, 0.50 / eff_fps)
     max_idle_gap = max(1.10, 1.50 / eff_fps)
     jitter_tol = max(8, int(round(min(width, height) * 0.015)))
+
+    saved_prog = _load_scan_progress_checkpoint(ckpt_dir, scan_sig)
+    if saved_prog is not None:
+        zones = list(saved_prog["zones"])
+        detections = int(saved_prog.get("detections") or 0)
+        resume_ts = float(saved_prog.get("last_ts") or 0.0)
+        last_scan = resume_ts
+        last_ckpt_ts = resume_ts
+        saved_first_pts = saved_prog.get("first_pts")
+        if saved_first_pts is not None:
+            first_pts = float(saved_first_pts)
+        frame_number = int(saved_prog.get("frame_number") or round(resume_ts * max(1.0, float(fps))))
+        previous = [
+            zones[idx]
+            for idx in (saved_prog.get("active_indices") or [])
+            if isinstance(idx, int) and 0 <= idx < len(zones)
+        ]
+        if resume_ts + 0.1 >= duration:
+            if on_progress:
+                on_progress(60, f"Khôi phục hoàn tất quét chữ · {duration:.0f}/{duration:.0f} giây")
+            return zones, detections
+        seek_ms = max(0.0, ((first_pts or 0.0) + resume_ts) * 1000.0)
+        try:
+            cap.set(cv2.CAP_PROP_POS_MSEC, seek_ms)
+        except Exception:
+            pass
+        if on_progress:
+            pct = min(60, 8 + int(52 * resume_ts / max(0.1, duration)))
+            on_progress(pct, f"Khôi phục checkpoint quét chữ · {resume_ts:.0f}/{duration:.0f} giây…")
+            report = pct
 
     scale = min(1.0, 320.0 / max(width, height))
     size = (max(1, round(width * scale)), max(1, round(height * scale)))
@@ -382,6 +489,8 @@ def _scan_neural_zones(cap, width, height, duration, fps, scope, sample_fps, on_
             first_pts = pts
         ts = pts - first_pts if pts > first_pts else frame_number / max(1.0, float(fps))
         frame_number += 1
+        if resume_ts > 0.0 and ts <= resume_ts + 0.02:
+            continue
 
         small = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
         gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
@@ -461,6 +570,18 @@ def _scan_neural_zones(cap, width, height, duration, fps, scope, sample_fps, on_
             if z not in current:
                 z["intervals"][-1][1] = ts
         previous = current
+        if ckpt_dir is not None and scan_sig and (ts - last_ckpt_ts) >= 15.0:
+            last_ckpt_ts = ts
+            _save_scan_progress_checkpoint(
+                ckpt_dir,
+                signature=scan_sig,
+                last_ts=ts,
+                first_pts=first_pts,
+                frame_number=frame_number,
+                detections=detections,
+                zones=zones,
+                previous=previous,
+            )
         percent = min(60, 8 + int(52 * ts / max(0.1, duration)))
         if on_progress and percent != report:
             on_progress(percent, f"Đang quét nhanh vùng chữ · {ts:.0f}/{duration:.0f} giây")
@@ -552,6 +673,7 @@ def clean_video_all_text_ai(
             if erase_mode == "inpaint":
                 neural_zones, total_detections = _scan_neural_zones(
                     cap, width, height, duration, fps, clean_scope, eff_fps, on_progress,
+                    ckpt_dir=ckpt_dir, scan_sig=scan_sig,
                 )
             for idx in range(total_samples if neural_zones is None else 0):
                 ts = min(duration - 0.05, max(0.0, (idx + 0.5) * step_sec))
@@ -665,6 +787,7 @@ def clean_video_all_text_ai(
                 encoding="utf-8",
             )
             os.replace(tmp_scan, scan_ckpt_path)
+            (ckpt_dir / "scan_progress.json").unlink(missing_ok=True)
         except OSError:
             pass
 
@@ -713,6 +836,7 @@ def clean_video_all_text_ai(
                     use_nvenc=use_nvenc,
                     stroke_aware=bool(stroke_aware),
                     cloud_auth_token=cloud_auth_token,
+                    checkpoint_dir=ckpt_dir,
                     on_progress=on_progress,
                 )
             else:
