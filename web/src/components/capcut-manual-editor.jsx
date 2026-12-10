@@ -910,11 +910,11 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
     commitProject((prev) => ({ ...prev, stickers: prev.stickers.map((s) => (s.id === selectedSticker.id ? { ...s, ...patch } : s)) }));
   };
 
-  // Pure Monochrome Pill Style with generous creative rounding
+  // Artistic diagonal asymmetric corners matching ReupAI brand (e.g. 9px 2px 9px 2px)
   const pill = (active) => ({
     padding: "4px 10px",
-    borderRadius: "999px",
-    border: `1px solid ${active ? "#ffffff" : "rgba(255,255,255,0.12)"}`,
+    borderRadius: "9px 2px 9px 2px",
+    border: `1px solid ${active ? "#ffffff" : "rgba(255,255,255,0.13)"}`,
     background: active ? "#ffffff" : "rgba(255,255,255,0.04)",
     color: active ? "#09090b" : "#d4d4d8",
     fontSize: "11px",
@@ -948,7 +948,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
           zIndex: 1200,
           width: "min(340px, calc(100vw - 28px))",
           padding: "10px 12px",
-          borderRadius: "10px",
+          borderRadius: "14px 4px 14px 4px",
           background: "#111114",
           border: "1px solid rgba(255,255,255,0.22)",
           boxShadow: "0 16px 40px rgba(0,0,0,0.75)",
@@ -1025,24 +1025,24 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
         .cc-bw .cc-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 999px; }
         .cc-bw .cc-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.34); }
         .cc-bw .cc-btn {
-          height: 27px; min-width: 27px; padding: 0 10px; border-radius: 999px;
-          border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.03);
+          height: 27px; min-width: 27px; padding: 0 10px; border-radius: 9px 2px 9px 2px;
+          border: 1px solid rgba(255,255,255,0.13); background: rgba(255,255,255,0.03);
           color: #d4d4d8; font-size: 11px; font-weight: 500; cursor: pointer;
           display: inline-flex; align-items: center; justify-content: center; gap: 4px;
           white-space: nowrap; transition: background 0.14s, border-color 0.14s, color 0.14s;
         }
-        .cc-bw .cc-btn:hover:not(:disabled) { background: rgba(255,255,255,0.1); color: #ffffff; border-color: rgba(255,255,255,0.28); }
+        .cc-bw .cc-btn:hover:not(:disabled) { background: rgba(255,255,255,0.1); color: #ffffff; border-color: rgba(255,255,255,0.3); }
         .cc-bw .cc-btn:disabled { opacity: 0.3; cursor: not-allowed; }
         .cc-bw .cc-btn.active { background: #ffffff; border-color: #ffffff; color: #09090b; font-weight: 700; }
         .cc-bw .cc-export {
-          height: 27px; padding: 0 14px; border-radius: 999px; border: 1px solid #ffffff;
+          height: 27px; padding: 0 14px; border-radius: 9px 2px 9px 2px; border: 1px solid #ffffff;
           background: #ffffff; color: #09090b; font-size: 11.5px; font-weight: 700;
           cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;
         }
         .cc-bw .cc-export:hover:not(:disabled) { background: #e4e4e7; }
         .cc-bw .cc-export:disabled { opacity: 0.45; cursor: not-allowed; }
         .cc-bw .cc-tile {
-          border-radius: 11px; border: 1px solid rgba(255,255,255,0.09);
+          border-radius: 11px 3px 11px 3px; border: 1px solid rgba(255,255,255,0.1);
           background: #16161b; color: #e4e4e7; cursor: pointer; padding: 9px 7px;
           display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
           font-size: 11px; text-align: center; transition: border-color 0.14s, background 0.14s, transform 0.12s;
@@ -1074,7 +1074,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
           position: "relative",
           width: isFullscreen ? "100vw" : "min(1440px, 100%)",
           height: isFullscreen ? "100vh" : "min(880px, 100%)",
-          borderRadius: isFullscreen ? 0 : "18px",
+          borderRadius: isFullscreen ? 0 : "18px 5px 18px 5px",
           border: isFullscreen ? "none" : "1px solid rgba(255,255,255,0.14)",
           boxShadow: isFullscreen ? "none" : "0 24px 70px rgba(0,0,0,0.85)",
           background: "#060608",
@@ -1087,12 +1087,12 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
           fontFamily: "Inter, 'Segoe UI', system-ui, sans-serif",
         }}
       >
-        {/* 1. ROUNDED FLOATING HEADER BAR */}
+        {/* 1. ARTISTIC ROUNDED FLOATING HEADER BAR */}
         <header
           style={{
             height: "44px",
             padding: "0 12px",
-            borderRadius: "13px",
+            borderRadius: "13px 4px 13px 4px",
             border: "1px solid rgba(255,255,255,0.09)",
             background: "#111115",
             display: "flex",
@@ -1226,10 +1226,10 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
           </div>
         ) : (
           <>
-            {/* 2. UPPER 3-PANE FLOATING ROUNDED WORKSPACE */}
+            {/* 2. UPPER 3-PANE FLOATING ARTISTIC WORKSPACE */}
             <div style={{ flex: 1, minHeight: "200px", display: "grid", gridTemplateColumns: "248px minmax(0, 1fr) 260px", gap: "8px", overflow: "hidden" }}>
-              {/* LEFT: CLEAN 6-TAB ROUNDED ASSET LIBRARY */}
-              <aside style={{ borderRadius: "14px", border: "1px solid rgba(255,255,255,0.09)", background: "#111115", display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
+              {/* LEFT: CLEAN 6-TAB ARTISTIC ASSET LIBRARY */}
+              <aside style={{ borderRadius: "14px 4px 14px 4px", border: "1px solid rgba(255,255,255,0.09)", background: "#111115", display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(6, 1fr)", borderBottom: "1px solid rgba(255,255,255,0.08)", background: "#0c0c0f", flexShrink: 0 }}>
                   {[
                     ["media", "Media"],
@@ -1397,8 +1397,8 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                 </div>
               </aside>
 
-              {/* CENTER: ROUNDED FLOATING COMPACT VIDEO PLAYER */}
-              <main style={{ borderRadius: "14px", border: "1px solid rgba(255,255,255,0.09)", display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, background: "#0c0c0f", overflow: "hidden" }}>
+              {/* CENTER: ARTISTIC ROUNDED COMPACT VIDEO PLAYER */}
+              <main style={{ borderRadius: "14px 4px 14px 4px", border: "1px solid rgba(255,255,255,0.09)", display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, background: "#0c0c0f", overflow: "hidden" }}>
                 <div style={{ flex: 1, minHeight: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: "10px 14px", overflow: "hidden" }}>
                   {showRenderedResult && renderedPreviewUrl ? (
                     <video src={renderedPreviewUrl} controls autoPlay playsInline style={{ maxWidth: `${previewScale}%`, maxHeight: `${previewScale}%`, borderRadius: "6px", border: "1px solid rgba(255,255,255,0.22)" }} />
@@ -1569,8 +1569,8 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                 </div>
               </main>
 
-              {/* RIGHT: ROUNDED CONTEXT INSPECTOR */}
-              <aside style={{ borderRadius: "14px", border: "1px solid rgba(255,255,255,0.09)", background: "#111115", display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
+              {/* RIGHT: ARTISTIC ROUNDED CONTEXT INSPECTOR */}
+              <aside style={{ borderRadius: "14px 4px 14px 4px", border: "1px solid rgba(255,255,255,0.09)", background: "#111115", display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
                 {selectedSrtIdx !== null && srtCues[selectedSrtIdx] && project.texts.length === 0 ? (
                   <div style={{ height: "34px", padding: "0 12px", borderBottom: "1px solid rgba(255,255,255,0.08)", background: "#0e0e12", display: "flex", alignItems: "center", justifyContent: "space-between", flexShrink: 0 }}>
                     <strong style={{ fontSize: "11px", color: "#ffffff" }}>Phụ đề #{selectedSrtIdx + 1}</strong>
@@ -1808,8 +1808,8 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
               </div>
             )}
 
-            {/* 3. ROUNDED FLOATING CAPCUT MULTI-TRACK TIMELINE */}
-            <section style={{ height: showTimeline ? `${timelineHeight}px` : "38px", borderRadius: "14px", border: "1px solid rgba(255,255,255,0.09)", background: "#111115", display: "flex", flexDirection: "column", flexShrink: 0, overflow: "hidden" }}>
+            {/* 3. ARTISTIC ROUNDED FLOATING CAPCUT MULTI-TRACK TIMELINE */}
+            <section style={{ height: showTimeline ? `${timelineHeight}px` : "38px", borderRadius: "14px 4px 14px 4px", border: "1px solid rgba(255,255,255,0.09)", background: "#111115", display: "flex", flexDirection: "column", flexShrink: 0, overflow: "hidden" }}>
               {/* Minimal Timeline Action Bar (36px) */}
               <div style={{ height: "36px", padding: "0 12px", borderBottom: showTimeline ? "1px solid rgba(255,255,255,0.07)" : "none", background: "#141419", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexShrink: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "5px", overflow: "hidden" }}>
@@ -1908,7 +1908,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                                   seekOutputTime(txt.start);
                                   dragTimelineRef.current = { trackType: "text", mode: "move", id: txt.id, startX: e.clientX, origStart: txt.start, origEnd: txt.end };
                                 }}
-                                style={{ position: "absolute", left: `${(txt.start / totalDur) * 100}%`, width: `${Math.max(1.2, ((txt.end - txt.start) / totalDur) * 100)}%`, top: "4px", height: "26px", borderRadius: "8px", background: isSel ? "#ffffff" : "#27272c", border: `1px solid ${isSel ? "#ffffff" : "rgba(255,255,255,0.22)"}`, padding: "0 9px", display: "flex", alignItems: "center", fontSize: "10.5px", color: isSel ? "#09090b" : "#f4f4f5", fontWeight: isSel ? 700 : 500, overflow: "hidden", cursor: "grab" }}
+                                style={{ position: "absolute", left: `${(txt.start / totalDur) * 100}%`, width: `${Math.max(1.2, ((txt.end - txt.start) / totalDur) * 100)}%`, top: "4px", height: "26px", borderRadius: "9px 2px 9px 2px", background: isSel ? "#ffffff" : "#27272c", border: `1px solid ${isSel ? "#ffffff" : "rgba(255,255,255,0.22)"}`, padding: "0 9px", display: "flex", alignItems: "center", fontSize: "10.5px", color: isSel ? "#09090b" : "#f4f4f5", fontWeight: isSel ? 700 : 500, overflow: "hidden", cursor: "grab" }}
                               >
                                 <div onPointerDown={(e) => { e.stopPropagation(); dragTimelineRef.current = { trackType: "text", mode: "left", id: txt.id, startX: e.clientX, origStart: txt.start, origEnd: txt.end }; }} style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "7px", cursor: "ew-resize" }} />
                                 <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{txt.text}</span>
@@ -1935,7 +1935,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                                   width: `${widthPct}%`,
                                   top: "4px",
                                   height: "26px",
-                                  borderRadius: "8px",
+                                  borderRadius: "9px 2px 9px 2px",
                                   background: isSel ? "#ffffff" : "#1d1d22",
                                   border: `1px solid ${isSel ? "#ffffff" : "rgba(255,255,255,0.18)"}`,
                                   padding: "0 7px",
@@ -1972,7 +1972,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                                 seekOutputTime(ov.start);
                                 dragTimelineRef.current = { trackType: ov._t, mode: "move", id: ov.id, startX: e.clientX, origStart: ov.start, origEnd: ov.end };
                               }}
-                              style={{ position: "absolute", left: `${(ov.start / totalDur) * 100}%`, width: `${Math.max(1.5, ((ov.end - ov.start) / totalDur) * 100)}%`, top: "3px", height: "24px", borderRadius: "8px", background: isSel ? "#ffffff" : "#222227", border: `1px solid ${isSel ? "#ffffff" : "rgba(255,255,255,0.2)"}`, padding: "0 8px", display: "flex", alignItems: "center", fontSize: "10px", color: isSel ? "#09090b" : "#e4e4e7", fontWeight: isSel ? 700 : 500, overflow: "hidden", cursor: "grab" }}
+                              style={{ position: "absolute", left: `${(ov.start / totalDur) * 100}%`, width: `${Math.max(1.5, ((ov.end - ov.start) / totalDur) * 100)}%`, top: "3px", height: "24px", borderRadius: "9px 2px 9px 2px", background: isSel ? "#ffffff" : "#222227", border: `1px solid ${isSel ? "#ffffff" : "rgba(255,255,255,0.2)"}`, padding: "0 8px", display: "flex", alignItems: "center", fontSize: "10px", color: isSel ? "#09090b" : "#e4e4e7", fontWeight: isSel ? 700 : 500, overflow: "hidden", cursor: "grab" }}
                             >
                               <div onPointerDown={(e) => { e.stopPropagation(); dragTimelineRef.current = { trackType: ov._t, mode: "left", id: ov.id, startX: e.clientX, origStart: ov.start, origEnd: ov.end }; }} style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: "7px", cursor: "ew-resize" }} />
                               <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{ov._label}</span>
@@ -1995,7 +1995,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                                 position: "relative",
                                 width: `${(seg.outDur / totalDur) * 100}%`,
                                 height: "40px",
-                                borderRadius: "10px",
+                                borderRadius: "11px 3px 11px 3px",
                                 background: isSel ? "#24242a" : "#18181d",
                                 border: isSel ? "1.5px solid #ffffff" : "1px solid rgba(255,255,255,0.16)",
                                 padding: "0 14px",
@@ -2050,7 +2050,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                           style={{
                             flex: 1,
                             height: "24px",
-                            borderRadius: "8px",
+                            borderRadius: "9px 2px 9px 2px",
                             background: project.audio.muted
                               ? "rgba(255,255,255,0.03)"
                               : "repeating-linear-gradient(90deg, rgba(255,255,255,0.12) 0px, rgba(255,255,255,0.12) 2px, rgba(255,255,255,0.04) 2px, rgba(255,255,255,0.04) 6px)",
