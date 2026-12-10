@@ -316,14 +316,19 @@ export function QueuePage() {
 
       {/* Top Queue Auto-Runner & Controls Panel */}
       <section className="panel" style={{ padding: "16px 18px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap", marginBottom: "12px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-            <span style={{ display: "inline-block", padding: "3px 9px", borderRadius: "7px 2px 7px 2px", background: "#f2f2f3", border: "1px solid #ffffff", color: "#09090a", fontSize: "10.5px", fontWeight: 700 }}>
-              TRANG HÀNG ĐỢI ĐỘC LẬP
-            </span>
-            <span style={{ fontSize: "11.5px", fontWeight: 600, color: queue?.paused ? "#fcd34d" : runningItem ? "#86efac" : "#f2f2f3" }}>
-              {queue?.paused ? "⏸ Đang tạm dừng tự xử lý" : runningItem ? "● Đang tự động xử lý" : "● Sẵn sàng tự xử lý"}
-            </span>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", flexWrap: "wrap", marginBottom: "12px" }}>
+          <div>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "4px" }}>
+              <span style={{ display: "inline-block", padding: "2px 8px", borderRadius: "6px 2px 6px 2px", background: "rgb(220 38 38 / 18%)", border: "1px solid rgb(239 68 68 / 40%)", color: "#fca5a5", fontSize: "10.5px", fontWeight: 700 }}>
+                TRANG HÀNG ĐỢI ĐỘC LẬP
+              </span>
+              <span style={{ fontSize: "11.5px", fontWeight: 600, color: queue?.paused ? "#fcd34d" : runningItem ? "#86efac" : "#cbd5e1" }}>
+                {queue?.paused ? "⏸ Đang tạm dừng tự xử lý" : runningItem ? "● Đang tự động xử lý" : "● Sẵn sàng tự xử lý"}
+              </span>
+            </div>
+            <p className="muted" style={{ margin: 0, fontSize: "12.5px" }}>
+              Mỗi video trong hàng đợi có đủ tính năng <strong>Vietsub / Voice / Thiết lập AI / Làm sạch / Vùng mờ / SRT / Duyệt bản dịch</strong> như trang Nguồn video. Khi bạn xử lý xong hoặc chạy thủ công, video sẽ tự xóa khỏi hàng đợi.
+            </p>
           </div>
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
             <button
@@ -337,7 +342,7 @@ export function QueuePage() {
             <button type="button" className="btn" disabled={loadingQueue} onClick={() => fetchQueue()}>
               {loadingQueue ? "Đang tải…" : "Làm mới"}
             </button>
-            <Link href="/sources" className="btn primary">+ Thêm từ Nguồn video</Link>
+            <Link href="/sources" className="btn">+ Thêm từ Nguồn video</Link>
             <Link href="/discover" className="btn">+ Tìm từ Khám phá</Link>
           </div>
         </div>
@@ -346,7 +351,7 @@ export function QueuePage() {
         <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginBottom: "12px" }}>
           {[
             ["Đang chạy tự động", counts.running || 0, "#4ade80"],
-            ["Đang chờ xử lý", counts.queued || 0, "#ffffff"],
+            ["Đang chờ xử lý", counts.queued || 0, "#fca5a5"],
             ["Đang hẹn giờ", counts.scheduled || 0, "#fcd34d"],
             ["Lỗi / Đã hủy", failedOrCancelled, "#f87171"],
             ["Vừa hoàn tất", recentCompleted.length, "#93c5fd"],
@@ -386,7 +391,7 @@ export function QueuePage() {
               <input type="checkbox" checked={sleepWhenDone} onChange={(e) => setSleepWhenDone(e.target.checked)} />
               <span>Tự Sleep máy khi xong hết</span>
             </label>
-            <button type="button" className="btn primary" style={{ minHeight: "28px", padding: "3px 10px", fontSize: "11.5px" }} disabled={busyAction === "schedule"} onClick={applySchedule}>
+            <button type="button" className="btn" style={{ minHeight: "28px", padding: "3px 10px", fontSize: "11.5px" }} disabled={busyAction === "schedule"} onClick={applySchedule}>
               Áp dụng lịch
             </button>
           </div>
@@ -461,7 +466,7 @@ export function QueuePage() {
             <button className="btn secondary" onClick={() => setRetrySeed((v) => v + 1)}>Thử lại</button>
           </div>
         )}
-        {notice && <p role="status" style={{ color: "#f2f2f3", margin: "10px 0 0", fontSize: "12.5px" }}>{notice}</p>}
+        {notice && <p role="status" style={{ color: "#fca5a5", margin: "10px 0 0", fontSize: "12.5px" }}>{notice}</p>}
       </section>
 
       {/* Empty Queue Notice */}
@@ -525,7 +530,7 @@ export function QueuePage() {
                     {done.finished_at ? ` · ${formatTime(done.finished_at)}` : ""}
                   </small>
                 </div>
-                <Link href="/outputs" className="btn primary" style={{ fontSize: "11px", minHeight: "26px", padding: "2px 8px", flexShrink: 0 }}>
+                <Link href="/outputs" className="btn" style={{ fontSize: "11px", minHeight: "26px", padding: "2px 8px", flexShrink: 0 }}>
                   Xem
                 </Link>
               </div>
