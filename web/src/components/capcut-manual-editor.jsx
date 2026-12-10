@@ -125,6 +125,20 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
   const [playing, setPlaying] = useState(false);
   const [timelineZoom, setTimelineZoom] = useState(1.2);
 
+  // Window & workspace layout state (windowed default, fullscreen, or minimized floating dock)
+  const [viewMode, setViewMode] = useState("windowed"); // "windowed" | "fullscreen" | "minimized"
+  const [showInspector, setShowInspector] = useState(true);
+  const [showTimeline, setShowTimeline] = useState(true);
+  const [showExportSettings, setShowExportSettings] = useState(false);
+  const [openSections, setOpenSections] = useState({
+    canvas: true,
+    speed: true,
+    transform: false,
+    fade: false,
+    colorFine: false,
+  });
+  const toggleSection = (key) => setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+
   // Render state
   const [rendering, setRendering] = useState(false);
   const [renderTask, setRenderTask] = useState(null);
@@ -507,14 +521,23 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
     reader.readAsDataURL(file);
   };
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts (inactive while minimized so user can work normally in main app)
   useEffect(() => {
+    if (viewMode === "minimized") return undefined;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKey = (event) => {
       const tag = String(event.target?.tagName || "").toLowerCase();
       const typing = tag === "input" || tag === "textarea" || tag === "select";
-      if (event.key === "Escape" && !rendering) {
+      if (event.key === "Escape") {
+        if (showExportSettings) {
+          setShowExportSettings(false);
+          return;
+        }
+        if (rendering) {
+          setViewMode("minimized");
+          return;
+        }
         onClose();
         return;
       }
@@ -552,7 +575,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKey);
     };
-  }, [deleteSelected, onClose, playhead, redo, rendering, seekOutputTime, splitAtPlayhead, togglePlay, undo]);
+  }, [deleteSelected, onClose, playhead, redo, rendering, seekOutputTime, showExportSettings, splitAtPlayhead, togglePlay, undo, viewMode]);
 
   // Canvas pointer dragging (Text / Blur / Sticker WYSIWYG)
   const onStagePointerMove = (event) => {
@@ -795,297 +818,617 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
   const pillBtn = (active) => ({
     padding: "4px 9px",
     borderRadius: "6px",
-    border: `1px solid ${active ? "rgb(239 68 68 / 70%)" : "rgb(255 255 255 / 12%)"}`,
+    border: `1px solid ${active ? "rgb(239 68 68 / 68%)" : "rgb(255 255 255 / 11%)"}`,
     background: active ? "rgb(220 38 38 / 24%)" : "rgb(255 255 255 / 4%)",
     color: active ? "#fecaca" : "#cbd5e1",
     fontSize: "11.5px",
     fontWeight: active ? 700 : 500,
     cursor: "pointer",
+    lineHeight: 1.25,
+    whiteSpace: "nowrap",
   });
+
+  const handleMinimize = () => {
+    try { videoRef.current?.pause(); } catch {}
+    setShowExportSettings(false);
+    setViewMode("minimized");
+  };
+
+  const hasCustomTransform = tf.zoom !== 1 || tf.pan_x !== 0 || tf.pan_y !== 0 || tf.rotate !== 0 || tf.flip_h || tf.flip_v;
+  const hasCustomFade = Number(project.fade_in || 0) > 0 || Number(project.fade_out || 0) > 0;
+  const hasCustomColorFine = project.color.brightness !== 0 || project.color.contrast !== 1 || project.color.saturation !== 1 || project.color.sharpen !== 0 || project.color.vignette !== 0;
+
+  const resLabel = project.resolution === "original" ? "Gốc" : project.resolution;
+  const fpsLabel = Number(project.fps) > 0 ? `${project.fps}fps` : "FPS gốc";
+
+  // MINIMIZED FLOATING DOCK PILL (bottom-right) — keeps session & export alive while user uses main app
+  if (viewMode === "minimized") {
+    return createPortal(
+      <div
+        role="region"
+        aria-label="Studio Thủ công đang thu nhỏ"
+        style={{
+          position: "fixed",
+          right: "18px",
+          bottom: "18px",
+          zIndex: 1200,
+          width: "min(360px, calc(100vw - 28px))",
+          padding: "10px 12px",
+          borderRadius: "12px",
+          background: "linear-gradient(145deg, #161923, #0d0f15)",
+          border: "1px solid rgb(239 68 68 / 45%)",
+          boxShadow: "0 16px 40px rgba(0,0,0,0.65)",
+          color: "#f8fafc",
+          fontFamily: "Inter, system-ui, -apple-system, sans-serif",
+          display: "flex",
+          flexDirection: "column",
+          gap: "8px",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+            <span style={{ padding: "2px 6px", borderRadius: "5px", background: "#dc2626", color: "#fff", fontSize: "10px", fontWeight: 800, flexShrink: 0 }}>
+              STUDIO
+            </span>
+            <strong style={{ fontSize: "12.5px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              {item.title || item.video_id}
+            </strong>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+            <button
+              type="button"
+              onClick={() => setViewMode("windowed")}
+              style={{ ...pillBtn(true), padding: "4px 9px", fontSize: "11px" }}
+              title="Mở lại Studio Thủ công"
+            >
+              ⤢ Mở lại
+            </button>
+            <button
+              type="button"
+              disabled={rendering}
+              onClick={onClose}
+              style={{ ...pillBtn(false), padding: "4px 7px", fontSize: "11px" }}
+              title="Đóng Studio"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+        {rendering ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", color: "#86efac" }}>
+              <span>{renderTask?.stage || "Đang xuất video MP4…"}</span>
+              <strong>{renderTask?.progress || 0}%</strong>
+            </div>
+            <div style={{ height: "5px", borderRadius: "999px", background: "rgb(255 255 255 / 12%)", overflow: "hidden" }}>
+              <div style={{ width: `${Math.max(4, Number(renderTask?.progress || 0))}%`, height: "100%", background: "#22c55e", transition: "width 0.3s ease" }} />
+            </div>
+          </div>
+        ) : (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "11px", color: "#94a3b8" }}>
+            <span>
+              {activeSegments.length} đoạn · {project.texts.length} chữ · {project.blurs.length + project.stickers.length} che/logo
+            </span>
+            {renderTask?.status === "done" && (
+              <button
+                type="button"
+                onClick={downloadRendered}
+                style={{ padding: "2px 7px", borderRadius: "5px", border: "1px solid rgb(74 222 128 / 50%)", background: "rgb(22 163 74 / 18%)", color: "#86efac", fontSize: "10.5px", fontWeight: 700, cursor: "pointer" }}
+              >
+                ⬇ Tải MP4
+              </button>
+            )}
+          </div>
+        )}
+      </div>,
+      document.body,
+    );
+  }
+
+  const isFullscreen = viewMode === "fullscreen";
+  const sectionCardStyle = {
+    borderRadius: "9px",
+    border: "1px solid rgb(255 255 255 / 8%)",
+    background: "rgb(255 255 255 / 2.5%)",
+    overflow: "hidden",
+  };
+  const sectionBtnStyle = {
+    width: "100%",
+    padding: "9px 10px",
+    border: "none",
+    background: "transparent",
+    color: "#e2e8f0",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "8px",
+    fontSize: "12px",
+    fontWeight: 700,
+    cursor: "pointer",
+    textAlign: "left",
+  };
 
   const modalNode = (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Trình chỉnh sửa thủ công kiểu CapCut"
-      onPointerMove={(e) => { onStagePointerMove(e); onTimelinePointerMove(e); }}
-      onPointerUp={() => { onStagePointerUp(); onTimelinePointerUp(); }}
+      className="cc-studio-backdrop"
       style={{
         position: "fixed",
         inset: 0,
         zIndex: 1200,
-        background: "#090a0d",
-        color: "#f8fafc",
+        background: isFullscreen ? "#090a0d" : "rgba(4, 6, 12, 0.72)",
+        backdropFilter: isFullscreen ? undefined : "blur(6px)",
         display: "flex",
-        flexDirection: "column",
-        overflow: "hidden",
-        fontFamily: "Inter, system-ui, -apple-system, sans-serif",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: isFullscreen ? 0 : "16px",
+        boxSizing: "border-box",
       }}
     >
-      {/* 1. TOP CAPCUT HEADER BAR */}
-      <header
+      <style>{`
+        .cc-studio-root, .cc-studio-root * { box-sizing: border-box; }
+        .cc-studio-root select { width: auto !important; max-width: none !important; margin: 0 !important; }
+        .cc-studio-root select.cc-select-full { width: 100% !important; }
+        .cc-studio-root input[type="checkbox"] { width: 14px !important; height: 14px !important; margin: 0 !important; flex-shrink: 0; accent-color: #ef4444; }
+        .cc-studio-root input[type="range"] { width: 100%; margin: 4px 0 0 !important; padding: 0 !important; accent-color: #ef4444; cursor: pointer; }
+        .cc-studio-root button { font-family: inherit; }
+        .cc-studio-root .cc-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+        .cc-studio-root .cc-scroll::-webkit-scrollbar-track { background: transparent; }
+        .cc-studio-root .cc-scroll::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.25); border-radius: 999px; }
+        .cc-studio-root .cc-scroll::-webkit-scrollbar-thumb:hover { background: rgba(148,163,184,0.45); }
+        .cc-studio-root .cc-icon-btn {
+          height: 30px; min-width: 30px; padding: 0 8px; border-radius: 7px;
+          border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.04);
+          color: #cbd5e1; font-size: 12px; font-weight: 600; cursor: pointer;
+          display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+          white-space: nowrap; transition: background 0.15s, border-color 0.15s, color 0.15s;
+        }
+        .cc-studio-root .cc-icon-btn:hover:not(:disabled) { background: rgba(255,255,255,0.1); color: #fff; border-color: rgba(255,255,255,0.22); }
+        .cc-studio-root .cc-icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        .cc-studio-root .cc-icon-btn.is-active { background: rgba(239,68,68,0.18); border-color: rgba(239,68,68,0.55); color: #fecaca; }
+        .cc-studio-root .cc-close-btn:hover:not(:disabled) { background: rgba(220,38,38,0.28); border-color: rgba(239,68,68,0.7); color: #fff; }
+      `}</style>
+      <div
+        className="cc-studio-root"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Trình chỉnh sửa thủ công kiểu CapCut"
+        onPointerMove={(e) => { onStagePointerMove(e); onTimelinePointerMove(e); }}
+        onPointerUp={() => { onStagePointerUp(); onTimelinePointerUp(); }}
         style={{
-          height: "52px",
-          padding: "0 14px",
-          borderBottom: "1px solid rgb(255 255 255 / 10%)",
-          background: "#101218",
+          position: "relative",
+          width: isFullscreen ? "100vw" : "min(1420px, 100%)",
+          height: isFullscreen ? "100vh" : "min(880px, 100%)",
+          borderRadius: isFullscreen ? 0 : "14px",
+          border: isFullscreen ? "none" : "1px solid rgb(255 255 255 / 14%)",
+          boxShadow: isFullscreen ? "none" : "0 28px 80px rgba(0,0,0,0.75)",
+          background: "#090a0d",
+          color: "#f8fafc",
           display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "12px",
-          flexShrink: 0,
+          flexDirection: "column",
+          overflow: "hidden",
+          fontFamily: "Inter, system-ui, -apple-system, sans-serif",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
-          <span style={{ padding: "3px 8px", borderRadius: "6px", background: "linear-gradient(135deg, #ef4444, #dc2626)", color: "#fff", fontSize: "11px", fontWeight: 800, letterSpacing: "0.04em", flexShrink: 0 }}>
-            STUDIO THỦ CÔNG
-          </span>
-          <strong style={{ fontSize: "13.5px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "280px" }}>
-            {item.title || item.video_id}
-          </strong>
-          {inspectData && (
-            <div style={{ display: "inline-flex", gap: "4px", marginLeft: "6px" }}>
-              {inspectData.has_output && (
-                <button type="button" style={pillBtn(!useSource)} onClick={() => switchSourceMode(false)}>
-                  Thành phẩm AI
-                </button>
-              )}
-              {inspectData.has_source && (
-                <button type="button" style={pillBtn(useSource)} onClick={() => switchSourceMode(true)}>
-                  Video gốc
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-          <button type="button" className="btn" style={{ minHeight: "30px", padding: "3px 9px", fontSize: "11.5px" }} disabled={!canUndo} onClick={undo} title="Hoàn tác (Ctrl+Z)">
-            ↶ Hoàn tác
-          </button>
-          <button type="button" className="btn" style={{ minHeight: "30px", padding: "3px 9px", fontSize: "11.5px" }} disabled={!canRedo} onClick={redo} title="Làm lại (Ctrl+Y)">
-            ↷ Làm lại
-          </button>
-
-          <select
-            aria-label="Độ phân giải xuất"
-            value={project.resolution}
-            onChange={(e) => commitProject((p) => ({ ...p, resolution: e.target.value }))}
-            style={{ height: "30px", padding: "0 8px", borderRadius: "6px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0c10", color: "#f8fafc", fontSize: "11.5px" }}
-          >
-            <option value="original">Chất lượng Gốc</option>
-            <option value="1080p">Full HD 1080p</option>
-            <option value="720p">HD 720p (Nhanh)</option>
-          </select>
-
-          <select
-            aria-label="Khung hình FPS"
-            value={String(project.fps)}
-            onChange={(e) => commitProject((p) => ({ ...p, fps: Number(e.target.value) }))}
-            style={{ height: "30px", padding: "0 8px", borderRadius: "6px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0c10", color: "#f8fafc", fontSize: "11.5px" }}
-          >
-            <option value="0">FPS Gốc</option>
-            <option value="30">30 FPS</option>
-            <option value="60">60 FPS mượt</option>
-          </select>
-
-          {inspectData?.has_output && (
-            <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "11.5px", color: "#cbd5e1", cursor: "pointer" }}>
-              <input type="checkbox" checked={replaceOutput} onChange={(e) => setReplaceOutput(e.target.checked)} />
-              <span>Cập nhật Thành phẩm</span>
-            </label>
-          )}
-
-          <button
-            type="button"
-            className="btn primary"
-            style={{ minHeight: "32px", padding: "4px 14px", fontSize: "12.5px", fontWeight: 700 }}
-            disabled={loading || rendering || !videoUrl}
-            onClick={startExport}
-          >
-            {rendering ? `Đang xuất ${renderTask?.progress || 0}%…` : "Xuất video MP4"}
-          </button>
-
-          {renderTask?.status === "done" && (
-            <button type="button" className="btn" style={{ minHeight: "32px", padding: "4px 10px", fontSize: "12px", borderColor: "rgb(74 222 128 / 55%)", color: "#86efac" }} onClick={downloadRendered}>
-              ⬇ Tải MP4 vừa xuất
-            </button>
-          )}
-
-          <button type="button" className="btn" style={{ minHeight: "32px", padding: "4px 10px", fontSize: "13px" }} disabled={rendering} onClick={onClose} title="Đóng trình chỉnh sửa (Esc)">
-            ✕ Đóng
-          </button>
-        </div>
-      </header>
-
-      {/* Alerts / Render Progress Strip */}
-      {(error || notice || rendering) && (
-        <div style={{ padding: "6px 14px", background: error ? "rgb(220 38 38 / 16%)" : rendering ? "rgb(22 163 74 / 14%)" : "rgb(255 255 255 / 4%)", borderBottom: "1px solid rgb(255 255 255 / 8%)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", fontSize: "12px", flexShrink: 0 }}>
-          <span style={{ color: error ? "#fda4af" : rendering ? "#86efac" : "#fca5a5" }}>
-            {error || (rendering ? `${renderTask?.stage || "Đang xuất FFmpeg…"} (${renderTask?.progress || 0}%)` : notice)}
-          </span>
-          {rendering && (
-            <div style={{ width: "220px", height: "6px", borderRadius: "999px", background: "rgb(255 255 255 / 12%)", overflow: "hidden" }}>
-              <div style={{ width: `${Math.max(4, Number(renderTask?.progress || 0))}%`, height: "100%", background: "#22c55e", transition: "width 0.3s ease" }} />
-            </div>
-          )}
-          {renderTask?.status === "done" && renderedPreviewUrl && (
-            <button type="button" className="btn" style={{ minHeight: "24px", padding: "2px 9px", fontSize: "11px" }} onClick={() => setShowRenderedResult((v) => !v)}>
-              {showRenderedResult ? "Quay lại bản chỉnh sửa" : "Xem video vừa xuất"}
-            </button>
-          )}
-        </div>
-      )}
-
-      {loading ? (
-        <div style={{ flex: 1, display: "grid", placeItems: "center", color: "#94a3b8", fontSize: "14px" }}>
-          Đang tải video, âm thanh và dữ liệu phụ đề từ Local Engine…
-        </div>
-      ) : (
-        <>
-          {/* 2. UPPER STUDIO AREA: LEFT INSPECTOR + CENTER PREVIEW */}
-          <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: "355px minmax(0, 1fr)", overflow: "hidden" }}>
-            {/* LEFT TOOL PANEL */}
-            <aside style={{ borderRight: "1px solid rgb(255 255 255 / 10%)", background: "#111319", display: "flex", flexDirection: "column", minHeight: 0 }}>
-              {/* 5 CapCut Tabs */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", borderBottom: "1px solid rgb(255 255 255 / 10%)", background: "#0d0f14", flexShrink: 0 }}>
-                {[
-                  ["video", "✂️ Video"],
-                  ["text", "📝 Chữ"],
-                  ["color", "🎨 Màu"],
-                  ["overlay", "🟦 Che/Logo"],
-                  ["audio", "🔊 Nhạc"],
-                ].map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setActiveTab(key)}
-                    style={{
-                      padding: "10px 4px",
-                      border: "none",
-                      borderBottom: activeTab === key ? "2px solid #ef4444" : "2px solid transparent",
-                      background: activeTab === key ? "rgb(239 68 68 / 12%)" : "transparent",
-                      color: activeTab === key ? "#fecaca" : "#94a3b8",
-                      fontSize: "11.5px",
-                      fontWeight: activeTab === key ? 700 : 500,
-                      cursor: "pointer",
-                    }}
-                  >
-                    {label}
+        {/* 1. CLEAN SINGLE-ROW HEADER BAR */}
+        <header
+          style={{
+            height: "48px",
+            padding: "0 12px",
+            borderBottom: "1px solid rgb(255 255 255 / 10%)",
+            background: "#101219",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "10px",
+            flexShrink: 0,
+            position: "relative",
+            zIndex: 20,
+          }}
+        >
+          {/* Left: Badge + Title + Source Switch */}
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0, flex: "1 1 auto" }}>
+            <span style={{ padding: "3px 7px", borderRadius: "6px", background: "linear-gradient(135deg, #ef4444, #dc2626)", color: "#fff", fontSize: "10.5px", fontWeight: 800, letterSpacing: "0.04em", flexShrink: 0 }}>
+              STUDIO
+            </span>
+            <strong
+              title={item.title || item.video_id}
+              style={{ fontSize: "13px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "200px" }}
+            >
+              {item.title || item.video_id}
+            </strong>
+            {inspectData && (inspectData.has_output || inspectData.has_source) && (
+              <div style={{ display: "inline-flex", padding: "2px", borderRadius: "7px", background: "rgb(255 255 255 / 5%)", border: "1px solid rgb(255 255 255 / 9%)", gap: "2px", flexShrink: 0 }}>
+                {inspectData.has_output && (
+                  <button type="button" style={{ ...pillBtn(!useSource), border: "none", padding: "3px 8px", fontSize: "11px" }} onClick={() => switchSourceMode(false)}>
+                    Thành phẩm AI
                   </button>
-                ))}
-              </div>
-
-              {/* Tab Content */}
-              <div style={{ flex: 1, overflowY: "auto", padding: "12px 14px", display: "flex", flexDirection: "column", gap: "14px", fontSize: "12px" }}>
-                {/* TAB 1: VIDEO / CUT / SPEED / TRANSFORM */}
-                {activeTab === "video" && (
-                  <>
-                    <div>
-                      <strong style={{ display: "block", marginBottom: "6px", color: "#e2e8f0" }}>Tỷ lệ khung hình (Canvas)</strong>
-                      <div style={{ display: "flex", gap: "5px", flexWrap: "wrap", marginBottom: "8px" }}>
-                        {ASPECT_OPTIONS.map((opt) => (
-                          <button key={opt.key} type="button" style={pillBtn(project.aspect_ratio === opt.key)} onClick={() => commitProject((p) => ({ ...p, aspect_ratio: opt.key }))}>
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                      {project.aspect_ratio !== "original" && (
-                        <div style={{ display: "flex", gap: "5px", flexWrap: "wrap" }}>
-                          {[["blur_bg", "Làm mờ nền"], ["black", "Viền đen"], ["crop", "Crop đầy khung"]].map(([k, lbl]) => (
-                            <button key={k} type="button" style={pillBtn(project.bg_mode === k)} onClick={() => commitProject((p) => ({ ...p, bg_mode: k }))}>
-                              {lbl}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {selectedSegment && !selectedSegment.deleted && (
-                      <div style={{ padding: "10px", borderRadius: "8px", border: "1px solid rgb(239 68 68 / 32%)", background: "rgb(239 68 68 / 6%)" }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-                          <strong style={{ color: "#fecaca" }}>Tốc độ đoạn đang chọn</strong>
-                          <span style={{ fontWeight: 700 }}>{Number(selectedSegment.speed).toFixed(2)}x</span>
-                        </div>
-                        <input
-                          type="range"
-                          min="0.25"
-                          max="3.0"
-                          step="0.05"
-                          value={selectedSegment.speed}
-                          onChange={(e) => {
-                            const sp = Number(e.target.value);
-                            commitProject((p) => ({
-                              ...p,
-                              segments: p.segments.map((s) => (s.id === selectedSegment.id ? { ...s, speed: sp } : s)),
-                            }));
-                          }}
-                          style={{ width: "100%" }}
-                        />
-                        <div style={{ display: "flex", gap: "4px", flexWrap: "wrap", marginTop: "6px" }}>
-                          {[0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((sp) => (
-                            <button
-                              key={sp}
-                              type="button"
-                              style={pillBtn(Math.abs(selectedSegment.speed - sp) < 0.02)}
-                              onClick={() => commitProject((p) => ({
-                                ...p,
-                                segments: p.segments.map((s) => (s.id === selectedSegment.id ? { ...s, speed: sp } : s)),
-                              }))}
-                            >
-                              {sp}x
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    <div>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-                        <strong style={{ color: "#e2e8f0" }}>Biến đổi khung hình</strong>
-                        <button type="button" style={{ ...pillBtn(false), padding: "2px 7px", fontSize: "10.5px" }} onClick={() => commitProject((p) => ({ ...p, transform: { zoom: 1, pan_x: 0, pan_y: 0, rotate: 0, flip_h: false, flip_v: false } }))}>
-                          Đặt lại
-                        </button>
-                      </div>
-                      <label style={{ display: "block", marginBottom: "6px" }}>
-                        <div style={{ display: "flex", justifyContent: "space-between" }}><span>Phóng to (Zoom)</span><strong>{Math.round(tf.zoom * 100)}%</strong></div>
-                        <input type="range" min="0.5" max="2.5" step="0.02" value={tf.zoom} onChange={(e) => commitProject((p) => ({ ...p, transform: { ...p.transform, zoom: Number(e.target.value) } }))} style={{ width: "100%" }} />
-                      </label>
-                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "8px" }}>
-                        <label>
-                          <div style={{ display: "flex", justifyContent: "space-between" }}><span>Dịch X</span><strong>{tf.pan_x}%</strong></div>
-                          <input type="range" min="-40" max="40" step="1" value={tf.pan_x} onChange={(e) => commitProject((p) => ({ ...p, transform: { ...p.transform, pan_x: Number(e.target.value) } }))} style={{ width: "100%" }} />
-                        </label>
-                        <label>
-                          <div style={{ display: "flex", justifyContent: "space-between" }}><span>Dịch Y</span><strong>{tf.pan_y}%</strong></div>
-                          <input type="range" min="-40" max="40" step="1" value={tf.pan_y} onChange={(e) => commitProject((p) => ({ ...p, transform: { ...p.transform, pan_y: Number(e.target.value) } }))} style={{ width: "100%" }} />
-                        </label>
-                      </div>
-                      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                        <button type="button" style={pillBtn(tf.rotate !== 0)} onClick={() => commitProject((p) => ({ ...p, transform: { ...p.transform, rotate: (p.transform.rotate + 90) % 360 } }))}>
-                          ↻ Xoay ({tf.rotate}°)
-                        </button>
-                        <button type="button" style={pillBtn(tf.flip_h)} onClick={() => commitProject((p) => ({ ...p, transform: { ...p.transform, flip_h: !p.transform.flip_h } }))}>
-                          ⇄ Lật ngang
-                        </button>
-                        <button type="button" style={pillBtn(tf.flip_v)} onClick={() => commitProject((p) => ({ ...p, transform: { ...p.transform, flip_v: !p.transform.flip_v } }))}>
-                          ⇅ Lật dọc
-                        </button>
-                      </div>
-                    </div>
-
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-                      <label>
-                        <div style={{ display: "flex", justifyContent: "space-between" }}><span>Fade vào</span><strong>{project.fade_in}s</strong></div>
-                        <input type="range" min="0" max="3" step="0.2" value={project.fade_in} onChange={(e) => commitProject((p) => ({ ...p, fade_in: Number(e.target.value) }))} style={{ width: "100%" }} />
-                      </label>
-                      <label>
-                        <div style={{ display: "flex", justifyContent: "space-between" }}><span>Fade ra</span><strong>{project.fade_out}s</strong></div>
-                        <input type="range" min="0" max="3" step="0.2" value={project.fade_out} onChange={(e) => commitProject((p) => ({ ...p, fade_out: Number(e.target.value) }))} style={{ width: "100%" }} />
-                      </label>
-                    </div>
-                  </>
                 )}
+                {inspectData.has_source && (
+                  <button type="button" style={{ ...pillBtn(useSource), border: "none", padding: "3px 8px", fontSize: "11px" }} onClick={() => switchSourceMode(true)}>
+                    Video gốc
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Center: Compact Undo/Redo + Panel Toggles */}
+          <div style={{ display: "flex", alignItems: "center", gap: "5px", flexShrink: 0 }}>
+            <button type="button" className="cc-icon-btn" disabled={!canUndo} onClick={undo} title="Hoàn tác (Ctrl+Z)">
+              ↶
+            </button>
+            <button type="button" className="cc-icon-btn" disabled={!canRedo} onClick={redo} title="Làm lại (Ctrl+Y)">
+              ↷
+            </button>
+            <span style={{ width: "1px", height: "18px", background: "rgb(255 255 255 / 10%)", margin: "0 2px" }} />
+            <button
+              type="button"
+              className={`cc-icon-btn ${showInspector ? "is-active" : ""}`}
+              onClick={() => setShowInspector((v) => !v)}
+              title={showInspector ? "Ẩn bảng công cụ bên trái" : "Hiện bảng công cụ bên trái"}
+            >
+              ◧ Công cụ
+            </button>
+            <button
+              type="button"
+              className={`cc-icon-btn ${showTimeline ? "is-active" : ""}`}
+              onClick={() => setShowTimeline((v) => !v)}
+              title={showTimeline ? "Thu gọn Timeline phía dưới" : "Mở rộng Timeline phía dưới"}
+            >
+              ⬓ Timeline
+            </button>
+          </div>
+
+          {/* Right: Export Popover + Export CTA + Window Controls (Minimize / Fullscreen / Close) */}
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+            {/* Export quality settings popover */}
+            <div style={{ position: "relative" }}>
+              <button
+                type="button"
+                className={`cc-icon-btn ${showExportSettings ? "is-active" : ""}`}
+                onClick={() => setShowExportSettings((v) => !v)}
+                title="Cài đặt chất lượng xuất (Độ phân giải, FPS)"
+              >
+                ⚙ {resLabel} · {fpsLabel}
+              </button>
+              {showExportSettings && (
+                <div
+                  style={{
+                    position: "absolute",
+                    top: "38px",
+                    right: 0,
+                    width: "240px",
+                    padding: "12px",
+                    borderRadius: "10px",
+                    background: "#151822",
+                    border: "1px solid rgb(255 255 255 / 15%)",
+                    boxShadow: "0 16px 40px rgba(0,0,0,0.7)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "10px",
+                    zIndex: 40,
+                    fontSize: "12px",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <strong style={{ fontSize: "12px" }}>Cài đặt xuất MP4</strong>
+                    <button type="button" onClick={() => setShowExportSettings(false)} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer", fontSize: "13px" }}>✕</button>
+                  </div>
+                  <label style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                    <span style={{ color: "#94a3b8", fontSize: "11px" }}>Độ phân giải</span>
+                    <select
+                      className="cc-select-full"
+                      aria-label="Độ phân giải xuất"
+                      value={project.resolution}
+                      onChange={(e) => commitProject((p) => ({ ...p, resolution: e.target.value }))}
+                      style={{ height: "32px", padding: "0 8px", borderRadius: "7px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0c10", color: "#f8fafc", fontSize: "12px" }}
+                    >
+                      <option value="original">Chất lượng Gốc</option>
+                      <option value="1080p">Full HD 1080p</option>
+                      <option value="720p">HD 720p (Nhanh)</option>
+                    </select>
+                  </label>
+                  <label style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                    <span style={{ color: "#94a3b8", fontSize: "11px" }}>Tốc độ khung hình (FPS)</span>
+                    <select
+                      className="cc-select-full"
+                      aria-label="Khung hình FPS"
+                      value={String(project.fps)}
+                      onChange={(e) => commitProject((p) => ({ ...p, fps: Number(e.target.value) }))}
+                      style={{ height: "32px", padding: "0 8px", borderRadius: "7px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0c10", color: "#f8fafc", fontSize: "12px" }}
+                    >
+                      <option value="0">FPS Gốc</option>
+                      <option value="30">30 FPS</option>
+                      <option value="60">60 FPS mượt</option>
+                    </select>
+                  </label>
+                  {inspectData?.has_output && (
+                    <label style={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "11.5px", color: "#e2e8f0", cursor: "pointer" }}>
+                      <input type="checkbox" checked={replaceOutput} onChange={(e) => setReplaceOutput(e.target.checked)} />
+                      <span>Cập nhật trực tiếp vào Thành phẩm</span>
+                    </label>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="btn primary"
+              style={{ height: "30px", minHeight: "30px", padding: "0 12px", fontSize: "12px", fontWeight: 700, borderRadius: "7px", whiteSpace: "nowrap" }}
+              disabled={loading || rendering || !videoUrl}
+              onClick={() => { setShowExportSettings(false); startExport(); }}
+            >
+              {rendering ? `Đang xuất ${renderTask?.progress || 0}%…` : "Xuất MP4"}
+            </button>
+
+            {renderTask?.status === "done" && (
+              <button
+                type="button"
+                className="cc-icon-btn"
+                style={{ borderColor: "rgb(74 222 128 / 55%)", color: "#86efac", background: "rgb(22 163 74 / 16%)" }}
+                onClick={downloadRendered}
+              >
+                ⬇ Tải MP4
+              </button>
+            )}
+
+            <span style={{ width: "1px", height: "18px", background: "rgb(255 255 255 / 12%)", margin: "0 2px" }} />
+
+            {/* Native-style Window Controls: Minimize | Windowed/Fullscreen | Close */}
+            <button
+              type="button"
+              className="cc-icon-btn"
+              onClick={handleMinimize}
+              title="Thu nhỏ xuống góc màn hình (vẫn giữ bản chỉnh sửa & tiến trình xuất)"
+            >
+              — Thu nhỏ
+            </button>
+            <button
+              type="button"
+              className="cc-icon-btn"
+              onClick={() => setViewMode(isFullscreen ? "windowed" : "fullscreen")}
+              title={isFullscreen ? "Chế độ cửa sổ gọn" : "Phóng to toàn màn hình"}
+            >
+              {isFullscreen ? "❐" : "⤢"}
+            </button>
+            <button
+              type="button"
+              className="cc-icon-btn cc-close-btn"
+              disabled={rendering}
+              onClick={onClose}
+              title={rendering ? "Đang xuất video — hãy bấm Thu nhỏ để chạy ngầm" : "Đóng Studio (Esc)"}
+            >
+              ✕
+            </button>
+          </div>
+        </header>
+
+        {/* Alerts / Render Progress Strip */}
+        {(error || notice || rendering) && (
+          <div style={{ padding: "5px 12px", background: error ? "rgb(220 38 38 / 16%)" : rendering ? "rgb(22 163 74 / 14%)" : "rgb(255 255 255 / 4%)", borderBottom: "1px solid rgb(255 255 255 / 8%)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", fontSize: "11.5px", flexShrink: 0 }}>
+            <span style={{ color: error ? "#fda4af" : rendering ? "#86efac" : "#fca5a5" }}>
+              {error || (rendering ? `${renderTask?.stage || "Đang xuất FFmpeg…"} (${renderTask?.progress || 0}%)` : notice)}
+            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+              {rendering && (
+                <div style={{ width: "180px", height: "5px", borderRadius: "999px", background: "rgb(255 255 255 / 12%)", overflow: "hidden" }}>
+                  <div style={{ width: `${Math.max(4, Number(renderTask?.progress || 0))}%`, height: "100%", background: "#22c55e", transition: "width 0.3s ease" }} />
+                </div>
+              )}
+              {renderTask?.status === "done" && renderedPreviewUrl && (
+                <button type="button" className="cc-icon-btn" style={{ height: "24px", fontSize: "11px" }} onClick={() => setShowRenderedResult((v) => !v)}>
+                  {showRenderedResult ? "Quay lại bản chỉnh sửa" : "Xem video vừa xuất"}
+                </button>
+              )}
+              {!rendering && (
+                <button type="button" onClick={() => { setError(""); setNotice(""); }} style={{ background: "none", border: "none", color: "#94a3b8", cursor: "pointer", fontSize: "12px" }} title="Ẩn thông báo">✕</button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {loading ? (
+          <div style={{ flex: 1, display: "grid", placeItems: "center", color: "#94a3b8", fontSize: "13.5px" }}>
+            Đang tải video, âm thanh và dữ liệu phụ đề từ Local Engine…
+          </div>
+        ) : (
+          <>
+            {/* 2. UPPER STUDIO AREA: COLLAPSIBLE LEFT INSPECTOR + CLEAN CENTER PREVIEW */}
+            <div
+              style={{
+                flex: 1,
+                minHeight: 0,
+                display: "grid",
+                gridTemplateColumns: showInspector ? "304px minmax(0, 1fr)" : "minmax(0, 1fr)",
+                overflow: "hidden",
+              }}
+            >
+              {/* LEFT TOOL PANEL */}
+              {showInspector && (
+                <aside style={{ borderRight: "1px solid rgb(255 255 255 / 10%)", background: "#11131a", display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
+                  {/* Clean 5 CapCut Tabs */}
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", borderBottom: "1px solid rgb(255 255 255 / 10%)", background: "#0d0f15", flexShrink: 0 }}>
+                    {[
+                      ["video", "✂️", "Video"],
+                      ["text", "T", "Chữ"],
+                      ["color", "🎨", "Màu"],
+                      ["overlay", "▣", "Che"],
+                      ["audio", "♪", "Nhạc"],
+                    ].map(([key, icon, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setActiveTab(key)}
+                        style={{
+                          padding: "8px 2px",
+                          border: "none",
+                          borderBottom: activeTab === key ? "2px solid #ef4444" : "2px solid transparent",
+                          background: activeTab === key ? "rgb(239 68 68 / 12%)" : "transparent",
+                          color: activeTab === key ? "#fecaca" : "#94a3b8",
+                          fontSize: "11px",
+                          fontWeight: activeTab === key ? 700 : 500,
+                          cursor: "pointer",
+                          display: "flex",
+                          flexDirection: "column",
+                          alignItems: "center",
+                          gap: "2px",
+                          lineHeight: 1.15,
+                        }}
+                      >
+                        <span style={{ fontSize: "13px" }}>{icon}</span>
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Scrollable Tab Content */}
+                  <div className="cc-scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "12px", display: "flex", flexDirection: "column", gap: "10px", fontSize: "12px" }}>
+                    {/* TAB 1: VIDEO / CUT / SPEED / TRANSFORM (CLEAN ACCORDIONS) */}
+                    {activeTab === "video" && (
+                      <>
+                        {/* Section 1: Aspect Ratio / Canvas */}
+                        <div style={sectionCardStyle}>
+                          <button type="button" style={sectionBtnStyle} onClick={() => toggleSection("canvas")}>
+                            <span>Khung hình (Canvas)</span>
+                            <span style={{ fontSize: "11px", color: "#94a3b8", fontWeight: 500 }}>
+                              {ASPECT_OPTIONS.find((o) => o.key === project.aspect_ratio)?.label || "Gốc"} {openSections.canvas ? "▾" : "▸"}
+                            </span>
+                          </button>
+                          {openSections.canvas && (
+                            <div style={{ padding: "0 10px 10px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                              <div style={{ display: "flex", gap: "5px", flexWrap: "wrap" }}>
+                                {ASPECT_OPTIONS.map((opt) => (
+                                  <button key={opt.key} type="button" style={pillBtn(project.aspect_ratio === opt.key)} onClick={() => commitProject((p) => ({ ...p, aspect_ratio: opt.key }))}>
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
+                              {project.aspect_ratio !== "original" && (
+                                <div style={{ display: "flex", gap: "5px", flexWrap: "wrap", paddingTop: "4px", borderTop: "1px solid rgb(255 255 255 / 6%)" }}>
+                                  {[["blur_bg", "Làm mờ nền"], ["black", "Viền đen"], ["crop", "Crop đầy khung"]].map(([k, lbl]) => (
+                                    <button key={k} type="button" style={pillBtn(project.bg_mode === k)} onClick={() => commitProject((p) => ({ ...p, bg_mode: k }))}>
+                                      {lbl}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Section 2: Segment Speed */}
+                        {selectedSegment && !selectedSegment.deleted && (
+                          <div style={{ ...sectionCardStyle, borderColor: "rgb(239 68 68 / 30%)", background: "rgb(239 68 68 / 5%)" }}>
+                            <button type="button" style={sectionBtnStyle} onClick={() => toggleSection("speed")}>
+                              <span style={{ color: "#fecaca" }}>Tốc độ đoạn đang chọn</span>
+                              <span style={{ fontSize: "11.5px", color: "#fca5a5", fontWeight: 700 }}>
+                                {Number(selectedSegment.speed).toFixed(2)}x {openSections.speed ? "▾" : "▸"}
+                              </span>
+                            </button>
+                            {openSections.speed && (
+                              <div style={{ padding: "0 10px 10px" }}>
+                                <input
+                                  type="range"
+                                  min="0.25"
+                                  max="3.0"
+                                  step="0.05"
+                                  value={selectedSegment.speed}
+                                  onChange={(e) => {
+                                    const sp = Number(e.target.value);
+                                    commitProject((p) => ({
+                                      ...p,
+                                      segments: p.segments.map((s) => (s.id === selectedSegment.id ? { ...s, speed: sp } : s)),
+                                    }));
+                                  }}
+                                />
+                                <div style={{ display: "flex", gap: "4px", flexWrap: "wrap", marginTop: "7px" }}>
+                                  {[0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((sp) => (
+                                    <button
+                                      key={sp}
+                                      type="button"
+                                      style={pillBtn(Math.abs(selectedSegment.speed - sp) < 0.02)}
+                                      onClick={() => commitProject((p) => ({
+                                        ...p,
+                                        segments: p.segments.map((s) => (s.id === selectedSegment.id ? { ...s, speed: sp } : s)),
+                                      }))}
+                                    >
+                                      {sp}x
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Section 3: Transform (Collapsed by default to keep UI clean) */}
+                        <div style={sectionCardStyle}>
+                          <button type="button" style={sectionBtnStyle} onClick={() => toggleSection("transform")}>
+                            <span>Thu phóng, Xoay &amp; Lật</span>
+                            <span style={{ fontSize: "11px", color: hasCustomTransform ? "#fca5a5" : "#94a3b8", fontWeight: hasCustomTransform ? 700 : 500 }}>
+                              {hasCustomTransform ? `${Math.round(tf.zoom * 100)}% · Đã chỉnh` : "Mặc định"} {openSections.transform ? "▾" : "▸"}
+                            </span>
+                          </button>
+                          {openSections.transform && (
+                            <div style={{ padding: "0 10px 10px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                              <label style={{ display: "block" }}>
+                                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11.5px" }}><span>Phóng to (Zoom)</span><strong>{Math.round(tf.zoom * 100)}%</strong></div>
+                                <input type="range" min="0.5" max="2.5" step="0.02" value={tf.zoom} onChange={(e) => commitProject((p) => ({ ...p, transform: { ...p.transform, zoom: Number(e.target.value) } }))} />
+                              </label>
+                              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                                <label>
+                                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11.5px" }}><span>Dịch X</span><strong>{tf.pan_x}%</strong></div>
+                                  <input type="range" min="-40" max="40" step="1" value={tf.pan_x} onChange={(e) => commitProject((p) => ({ ...p, transform: { ...p.transform, pan_x: Number(e.target.value) } }))} />
+                                </label>
+                                <label>
+                                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11.5px" }}><span>Dịch Y</span><strong>{tf.pan_y}%</strong></div>
+                                  <input type="range" min="-40" max="40" step="1" value={tf.pan_y} onChange={(e) => commitProject((p) => ({ ...p, transform: { ...p.transform, pan_y: Number(e.target.value) } }))} />
+                                </label>
+                              </div>
+                              <div style={{ display: "flex", gap: "5px", flexWrap: "wrap" }}>
+                                <button type="button" style={pillBtn(tf.rotate !== 0)} onClick={() => commitProject((p) => ({ ...p, transform: { ...p.transform, rotate: (p.transform.rotate + 90) % 360 } }))}>
+                                  ↻ Xoay ({tf.rotate}°)
+                                </button>
+                                <button type="button" style={pillBtn(tf.flip_h)} onClick={() => commitProject((p) => ({ ...p, transform: { ...p.transform, flip_h: !p.transform.flip_h } }))}>
+                                  ⇄ Lật ngang
+                                </button>
+                                <button type="button" style={pillBtn(tf.flip_v)} onClick={() => commitProject((p) => ({ ...p, transform: { ...p.transform, flip_v: !p.transform.flip_v } }))}>
+                                  ⇅ Lật dọc
+                                </button>
+                                {hasCustomTransform && (
+                                  <button type="button" style={{ ...pillBtn(false), color: "#fda4af" }} onClick={() => commitProject((p) => ({ ...p, transform: { zoom: 1, pan_x: 0, pan_y: 0, rotate: 0, flip_h: false, flip_v: false } }))}>
+                                    Đặt lại
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Section 4: Fade In / Out (Collapsed by default) */}
+                        <div style={sectionCardStyle}>
+                          <button type="button" style={sectionBtnStyle} onClick={() => toggleSection("fade")}>
+                            <span>Chuyển cảnh Fade vào / ra</span>
+                            <span style={{ fontSize: "11px", color: hasCustomFade ? "#fca5a5" : "#94a3b8" }}>
+                              {project.fade_in}s / {project.fade_out}s {openSections.fade ? "▾" : "▸"}
+                            </span>
+                          </button>
+                          {openSections.fade && (
+                            <div style={{ padding: "0 10px 10px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                              <label>
+                                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11.5px" }}><span>Fade vào</span><strong>{project.fade_in}s</strong></div>
+                                <input type="range" min="0" max="3" step="0.2" value={project.fade_in} onChange={(e) => commitProject((p) => ({ ...p, fade_in: Number(e.target.value) }))} />
+                              </label>
+                              <label>
+                                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11.5px" }}><span>Fade ra</span><strong>{project.fade_out}s</strong></div>
+                                <input type="range" min="0" max="3" step="0.2" value={project.fade_out} onChange={(e) => commitProject((p) => ({ ...p, fade_out: Number(e.target.value) }))} />
+                              </label>
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    )}
 
                 {/* TAB 2: TEXT & SUBTITLES */}
                 {activeTab === "text" && (
@@ -1199,14 +1542,16 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                 {/* TAB 3: COLOR & FILTERS */}
                 {activeTab === "color" && (
                   <>
-                    <div>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-                        <strong>Bộ lọc màu CapCut</strong>
-                        <button type="button" style={{ ...pillBtn(false), padding: "2px 7px", fontSize: "10.5px" }} onClick={() => commitProject((p) => ({ ...p, color: { preset: "none", brightness: 0, contrast: 1, saturation: 1, sharpen: 0, vignette: 0 } }))}>
-                          Đặt lại
-                        </button>
+                    <div style={sectionCardStyle}>
+                      <div style={{ padding: "9px 10px 6px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                        <strong style={{ fontSize: "12px" }}>Bộ lọc màu nhanh</strong>
+                        {(project.color.preset !== "none" || hasCustomColorFine) && (
+                          <button type="button" style={{ ...pillBtn(false), padding: "2px 7px", fontSize: "10.5px", color: "#fda4af" }} onClick={() => commitProject((p) => ({ ...p, color: { preset: "none", brightness: 0, contrast: 1, saturation: 1, sharpen: 0, vignette: 0 } }))}>
+                            Đặt lại
+                          </button>
+                        )}
                       </div>
-                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+                      <div style={{ padding: "0 10px 10px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "5px" }}>
                         {COLOR_PRESETS.map((pr) => (
                           <button key={pr.key} type="button" style={pillBtn(project.color.preset === pr.key)} onClick={() => commitProject((p) => ({ ...p, color: { ...p.color, preset: pr.key } }))}>
                             {pr.label}
@@ -1214,18 +1559,30 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                         ))}
                       </div>
                     </div>
-                    {[
-                      ["Độ sáng (Brightness)", "brightness", -0.4, 0.4, 0.02, `${Math.round(project.color.brightness * 100)}%`],
-                      ["Tương phản (Contrast)", "contrast", 0.5, 1.8, 0.02, `${Math.round(project.color.contrast * 100)}%`],
-                      ["Bão hòa (Saturation)", "saturation", 0, 2.2, 0.05, `${Math.round(project.color.saturation * 100)}%`],
-                      ["Độ sắc nét (Sharpen)", "sharpen", 0, 1.8, 0.1, `${project.color.sharpen.toFixed(1)}`],
-                      ["Viền tối (Vignette)", "vignette", 0, 1, 0.05, `${Math.round(project.color.vignette * 100)}%`],
-                    ].map(([lbl, key, min, max, step, valText]) => (
-                      <label key={key}>
-                        <div style={{ display: "flex", justifyContent: "space-between" }}><span>{lbl}</span><strong>{valText}</strong></div>
-                        <input type="range" min={min} max={max} step={step} value={project.color[key]} onChange={(e) => commitProject((p) => ({ ...p, color: { ...p.color, [key]: Number(e.target.value) } }))} style={{ width: "100%" }} />
-                      </label>
-                    ))}
+                    <div style={sectionCardStyle}>
+                      <button type="button" style={sectionBtnStyle} onClick={() => toggleSection("colorFine")}>
+                        <span>Tinh chỉnh màu chi tiết</span>
+                        <span style={{ fontSize: "11px", color: hasCustomColorFine ? "#fca5a5" : "#94a3b8" }}>
+                          {hasCustomColorFine ? "Đã chỉnh" : "Mặc định"} {openSections.colorFine ? "▾" : "▸"}
+                        </span>
+                      </button>
+                      {openSections.colorFine && (
+                        <div style={{ padding: "0 10px 10px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                          {[
+                            ["Độ sáng", "brightness", -0.4, 0.4, 0.02, `${Math.round(project.color.brightness * 100)}%`],
+                            ["Tương phản", "contrast", 0.5, 1.8, 0.02, `${Math.round(project.color.contrast * 100)}%`],
+                            ["Bão hòa", "saturation", 0, 2.2, 0.05, `${Math.round(project.color.saturation * 100)}%`],
+                            ["Sắc nét", "sharpen", 0, 1.8, 0.1, `${project.color.sharpen.toFixed(1)}`],
+                            ["Viền tối", "vignette", 0, 1, 0.05, `${Math.round(project.color.vignette * 100)}%`],
+                          ].map(([lbl, key, min, max, step, valText]) => (
+                            <label key={key}>
+                              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11.5px" }}><span>{lbl}</span><strong>{valText}</strong></div>
+                              <input type="range" min={min} max={max} step={step} value={project.color[key]} onChange={(e) => commitProject((p) => ({ ...p, color: { ...p.color, [key]: Number(e.target.value) } }))} />
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </>
                 )}
 
@@ -1317,6 +1674,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                       </div>
 
                       <select
+                        className="cc-select-full"
                         value={project.bgm.preset}
                         onChange={(e) => commitProject((p) => ({ ...p, bgm: { ...p.bgm, enabled: Boolean(e.target.value), preset: e.target.value, data_url: "", custom_name: "" } }))}
                         style={{ padding: "6px 8px", borderRadius: "6px", border: "1px solid rgb(255 255 255 / 14%)", background: "#090a0d", color: "#fff", fontSize: "12px" }}
@@ -1348,8 +1706,9 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                     </div>
                   </>
                 )}
-              </div>
-            </aside>
+                  </div>
+                </aside>
+              )}
 
             {/* CENTER LIVE WYSIWYG STAGE */}
             <main style={{ display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, background: "#06070a" }}>
@@ -1542,43 +1901,57 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
             </main>
           </div>
 
-          {/* 3. BOTTOM MULTI-TRACK TIMELINE (CAPCUT STYLE) */}
-          <section style={{ height: "235px", borderTop: "1px solid rgb(255 255 255 / 12%)", background: "#0c0e13", display: "flex", flexDirection: "column", flexShrink: 0 }}>
+          {/* 3. BOTTOM MULTI-TRACK TIMELINE (COLLAPSIBLE CAPCUT STYLE) */}
+          <section style={{ height: showTimeline ? "204px" : "38px", borderTop: "1px solid rgb(255 255 255 / 12%)", background: "#0c0e13", display: "flex", flexDirection: "column", flexShrink: 0, transition: "height 0.18s ease" }}>
             {/* Timeline Action Toolbar */}
-            <div style={{ height: "38px", padding: "0 12px", borderBottom: "1px solid rgb(255 255 255 / 8%)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexShrink: 0 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                <button type="button" className="btn" style={{ minHeight: "26px", padding: "2px 9px", fontSize: "11.5px" }} onClick={splitAtPlayhead} title="Tách đoạn video ngay vị trí kim đỏ (Phím S)">
-                  ✂️ Tách đoạn (S)
+            <div style={{ height: "38px", padding: "0 12px", borderBottom: showTimeline ? "1px solid rgb(255 255 255 / 8%)" : "none", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexShrink: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "nowrap", overflow: "hidden" }}>
+                <button type="button" className="cc-icon-btn" style={{ height: "26px", fontSize: "11.5px" }} onClick={splitAtPlayhead} title="Tách đoạn video ngay vị trí kim đỏ (Phím S)">
+                  ✂️ Tách (S)
                 </button>
-                <button type="button" className="btn" style={{ minHeight: "26px", padding: "2px 9px", fontSize: "11.5px", color: "#fda4af" }} onClick={deleteSelected} title="Xóa đoạn / lớp đang chọn (Phím Del)">
-                  🗑 Xóa chọn (Del)
+                <button type="button" className="cc-icon-btn" style={{ height: "26px", fontSize: "11.5px", color: "#fda4af" }} onClick={deleteSelected} title="Xóa đoạn / lớp đang chọn (Phím Del)">
+                  🗑 Xóa (Del)
                 </button>
-                <button type="button" className="btn" style={{ minHeight: "26px", padding: "2px 9px", fontSize: "11.5px" }} onClick={addTextOverlay}>
+                <button type="button" className="cc-icon-btn" style={{ height: "26px", fontSize: "11.5px" }} onClick={() => { setShowInspector(true); addTextOverlay(); }}>
                   + Chữ
                 </button>
-                <button type="button" className="btn" style={{ minHeight: "26px", padding: "2px 9px", fontSize: "11.5px" }} onClick={addBlurRegion}>
+                <button type="button" className="cc-icon-btn" style={{ height: "26px", fontSize: "11.5px" }} onClick={() => { setShowInspector(true); addBlurRegion(); }}>
                   + Làm mờ
                 </button>
                 {deletedSegCount > 0 && (
                   <button
                     type="button"
-                    className="btn"
-                    style={{ minHeight: "26px", padding: "2px 9px", fontSize: "11.5px", color: "#fcd34d" }}
+                    className="cc-icon-btn"
+                    style={{ height: "26px", fontSize: "11.5px", color: "#fcd34d" }}
                     onClick={() => commitProject((p) => ({ ...p, segments: p.segments.map((s) => ({ ...s, deleted: false })) }))}
                   >
-                    ↺ Khôi phục {deletedSegCount} đoạn đã cắt
+                    ↺ Khôi phục ({deletedSegCount})
                   </button>
                 )}
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "11.5px" }}>
-                <span className="muted">Thu phóng timeline:</span>
-                <input type="range" min="1" max="5" step="0.2" value={timelineZoom} onChange={(e) => setTimelineZoom(Number(e.target.value))} style={{ width: "100px" }} />
-                <span style={{ minWidth: "30px" }}>{timelineZoom.toFixed(1)}x</span>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "11.5px", flexShrink: 0 }}>
+                {showTimeline && (
+                  <>
+                    <span className="muted">Zoom:</span>
+                    <input type="range" min="1" max="5" step="0.2" value={timelineZoom} onChange={(e) => setTimelineZoom(Number(e.target.value))} style={{ width: "86px", margin: 0 }} />
+                    <span style={{ minWidth: "28px", fontVariantNumeric: "tabular-nums" }}>{timelineZoom.toFixed(1)}x</span>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="cc-icon-btn"
+                  style={{ height: "26px", fontSize: "11px" }}
+                  onClick={() => setShowTimeline((v) => !v)}
+                  title={showTimeline ? "Thu gọn Timeline để xem video lớn hơn" : "Mở rộng Timeline"}
+                >
+                  {showTimeline ? "▾ Thu gọn" : "▴ Mở Timeline"}
+                </button>
               </div>
             </div>
 
             {/* Scrollable Multi-Track Canvas */}
-            <div style={{ flex: 1, display: "grid", gridTemplateColumns: "112px minmax(0, 1fr)", overflow: "hidden" }}>
+            {showTimeline && (
+            <div style={{ flex: 1, display: "grid", gridTemplateColumns: "108px minmax(0, 1fr)", overflow: "hidden" }}>
               {/* Track Headers */}
               <div style={{ borderRight: "1px solid rgb(255 255 255 / 8%)", background: "#101219", display: "flex", flexDirection: "column", fontSize: "11px", color: "#94a3b8" }}>
                 <div style={{ height: "24px", padding: "0 8px", display: "flex", alignItems: "center", borderBottom: "1px solid rgb(255 255 255 / 6%)", fontSize: "10px" }}>THỜI GIAN</div>
@@ -1779,9 +2152,11 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                 </div>
               </div>
             </div>
+            )}
           </section>
         </>
       )}
+      </div>
     </div>
   );
 
