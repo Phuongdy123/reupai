@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./icon";
 import { useEngine } from "./engine-provider";
+import { notifyQueueEnqueued } from "../lib/queue-events";
 import { EngineGate, ErrorMessage, HistoryTable, LibraryVideoCard, Loading, Notice, Pager, PreviewDialog, addVideosToCollection, createLocalFileIndex, jobVideoId, sourcePath, videoBody, withLocalFiles } from "./library-ui";
 
 const PAGE_SIZE = 12;
@@ -123,6 +124,41 @@ export function LibraryPage({ kind }) {
     } catch (requestError) { setError(requestError.message || "Không thể thêm video vào Collection."); }
     finally { setSaving(false); }
   };
+  const enqueueSelectedToQueue = async () => {
+    const chosen = items.filter((item) => selected.has(item.video_id));
+    if (!chosen.length) return;
+    setSaving(true); setError(null);
+    try {
+      const res = await client.json("/api/desktop/queue/enqueue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: chosen.map((v) => ({
+            video_id: v.video_id,
+            url: v.url || "",
+            title: v.title || v.video_id,
+            channel: v.channel_key || "default",
+            cover_url: v.cover_url || "",
+            play_count: Number(v.play_count || 0),
+            like_count: Number(v.like_count || 0),
+            platform: v.platform || "bilibili",
+            mode: "voiceover",
+            boost_level: 50,
+            config: { url: v.url || "", gpu_boost_level: 50, boost_gpu: true },
+          })),
+        }),
+      });
+      const qCounts = res?.queue?.counts || {};
+      const totalQ = (qCounts.running || 0) + (qCounts.queued || 0) + (qCounts.scheduled || 0);
+      setNotice(`Đã đẩy ${res.added || chosen.length} video vào Hàng đợi xử lý.`);
+      notifyQueueEnqueued({ added: res.added || chosen.length, totalQueued: totalQ });
+      setSelected(new Set());
+    } catch (requestError) {
+      setError(requestError.message || "Không thể đẩy video vào hàng đợi.");
+    } finally {
+      setSaving(false);
+    }
+  };
   const openPicker = async () => {
     setSaving(true); setError(null); setPickerQuery(""); setPickerSelected(new Set());
     try { const result = await client.json("/api/library/videos?limit=2000"); const existingIds = new Set(items.map((item) => item.video_id)); setPicker((result.videos || []).filter((video) => !existingIds.has(video.video_id))); }
@@ -156,7 +192,7 @@ export function LibraryPage({ kind }) {
     {kind === "collections" && <section className="panel"><div className="panel-head"><div><h2>Collections</h2><p>Tạo và quản lý các nhóm video trên máy.</p></div></div><form className="control-bar" onSubmit={createCollection} style={{ display: "flex", gap: 10, flexWrap: "wrap" }}><input aria-label="Tên Collection mới" value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="Tên Collection mới" required style={{ flex: "1 1 180px" }} /><input aria-label="Mô tả Collection" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Mô tả (không bắt buộc)" style={{ flex: "1 1 180px" }} /><button className="btn primary" disabled={saving} type="submit">Tạo Collection</button></form><div className="control-bar" style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}><select aria-label="Chọn Collection" value={selectedCollection} onChange={(event) => { const value = event.target.value; setSelectedCollection(value); load(value); }} style={{ flex: 1 }}><option value="">Chọn Collection</option>{collections.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.video_count || 0} video</option>)}</select><button className="btn secondary" disabled={!selectedCollection || saving} onClick={openPicker}>Thêm video</button><button className="btn danger" disabled={!selectedCollection || saving} onClick={deleteCollection}>Xóa Collection</button></div></section>}
     <section className="panel"><div className="panel-head"><div><h2>{kind === "collections" ? activeCollection?.name || "Video trong Collection" : title}</h2><p>{kind === "history" ? "Tối đa 200 job gần nhất trong SQLite." : `${items.length} video${activeCollection?.description ? ` · ${activeCollection.description}` : ""}`}</p></div><button className="btn secondary" disabled={loading} onClick={() => load()}><Icon name="refresh" size={16} />Làm mới</button></div>
       <div className="control-bar" style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 18 }}><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tìm video, ID hoặc tên nguồn..." aria-label="Tìm trong thư viện" style={{ flex: "1 1 220px" }} /><select value={filter} onChange={(event) => setFilter(event.target.value)} aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option>{kind === "history" ? <><option value="completed">Hoàn tất</option><option value="failed">Lỗi</option><option value="interrupted">Bị gián đoạn</option><option value="cancelled">Đã dừng</option><option value="queued">Đang chờ</option><option value="processing">Đang xử lý</option></> : <><option value="downloaded">Đã tải</option><option value="not-downloaded">Chưa tải</option><option value="subtitle">Có Vietsub</option><option value="voiceover">Có Voice</option><option value="processing">Đang xử lý</option></>}</select></div>
-      {kind !== "history" && filtered.length > 0 && <div className="library-actions" style={{ marginBottom: 18 }}><button className="btn secondary" onClick={() => setSelected(selected.size === filtered.length ? new Set() : new Set(filtered.map((item) => item.video_id)))}>{selected.size === filtered.length ? "Bỏ chọn" : "Chọn tất cả"}</button><span className="status">{selected.size} đã chọn</span><select value={targetCollection} onChange={(event) => setTargetCollection(event.target.value)} aria-label="Collection để thêm video"><option value="">Thêm vào Collection</option>{collections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><button className="btn secondary" disabled={!targetCollection || !selected.size || saving} onClick={() => addVideos(items.filter((item) => selected.has(item.video_id)), targetCollection)}>Thêm đã chọn</button></div>}
+      {kind !== "history" && filtered.length > 0 && <div className="library-actions" style={{ marginBottom: 18 }}><button className="btn secondary" onClick={() => setSelected(selected.size === filtered.length ? new Set() : new Set(filtered.map((item) => item.video_id)))}>{selected.size === filtered.length ? "Bỏ chọn" : "Chọn tất cả"}</button><span className="status">{selected.size} đã chọn</span><select value={targetCollection} onChange={(event) => setTargetCollection(event.target.value)} aria-label="Collection để thêm video"><option value="">Thêm vào Collection</option>{collections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><button className="btn secondary" disabled={!targetCollection || !selected.size || saving} onClick={() => addVideos(items.filter((item) => selected.has(item.video_id)), targetCollection)}>Thêm đã chọn</button><button className="btn primary" disabled={!selected.size || saving} onClick={enqueueSelectedToQueue}>+ Đẩy vào hàng đợi ({selected.size})</button></div>}
       {loading && <Loading />}
       {!loading && !filtered.length && <div className="empty-state">{items.length ? "Không có dữ liệu phù hợp bộ lọc." : kind === "favorites" ? "Chưa có video yêu thích. Đánh dấu trái tim ở Nguồn video để lưu vào đây." : kind === "history" ? "Chưa có job nào trong bảng jobs." : "Collection chưa có video. Bấm “Thêm video” để chọn từ thư viện."}</div>}
       {!loading && filtered.length > 0 && (kind === "history" ? <HistoryTable items={filtered} onStop={stopJob} stopping={[...busy][0]} /> : <div className="library-grid">{visible.map((video) => <LibraryVideoCard key={video.video_id} client={client} video={video} selected={selected.has(video.video_id)} onSelect={toggleSelection} onFavorite={toggleFavorite} onDownload={download} onPreview={setPreview} onRemove={kind === "collections" ? removeVideo : null} busy={busy.has(video.video_id)} sourceFile={localFiles.sources.get(video.video_id || video.platform_video_id)} />)}</div>)}

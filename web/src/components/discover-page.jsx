@@ -82,6 +82,7 @@ export function DiscoverPage() {
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [noticeLink, setNoticeLink] = useState(null);
   const [result, setResult] = useState(null);
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [queuing, setQueuing] = useState(false);
@@ -99,6 +100,19 @@ export function DiscoverPage() {
   const [seriesError, setSeriesError] = useState("");
   const [seriesSourceItem, setSeriesSourceItem] = useState(null);
   const [seriesSelected, setSeriesSelected] = useState(() => new Set());
+  const [saveModal, setSaveModal] = useState(null);
+  const [collectionsList, setCollectionsList] = useState([]);
+  const [savedSeriesList, setSavedSeriesList] = useState([]);
+  const [loadingTargets, setLoadingTargets] = useState(false);
+  const [savingToLibrary, setSavingToLibrary] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [targetCollectionId, setTargetCollectionId] = useState("__new__");
+  const [newCollectionName, setNewCollectionName] = useState("");
+  const [newCollectionDesc, setNewCollectionDesc] = useState("");
+  const [targetSeriesKey, setTargetSeriesKey] = useState("__new__");
+  const [newSeriesName, setNewSeriesName] = useState("");
+  const [seriesSaveMode, setSeriesSaveMode] = useState("both");
+  const [seriesSaveSort, setSeriesSaveSort] = useState("episode_asc");
 
   useEffect(() => {
     try {
@@ -261,6 +275,7 @@ export function DiscoverPage() {
     setHasMore(false);
     setError("");
     setNotice("");
+    setNoticeLink(null);
     setSelectedIds(new Set());
     const basePayload = {
       source: targetSource,
@@ -413,6 +428,7 @@ export function DiscoverPage() {
     lastSearchPayload.current = null;
     setError("");
     setNotice("Đã xóa phiên tìm kiếm trước.");
+    setNoticeLink(null);
     try { window.localStorage.removeItem(DISCOVER_SESSION_KEY); } catch {}
   };
 
@@ -428,6 +444,7 @@ export function DiscoverPage() {
     if (!vids.length || !client) return;
     setQueuing(true);
     setNotice("");
+    setNoticeLink(null);
     setError("");
     try {
       const res = await client.json("/api/desktop/queue/enqueue", {
@@ -459,6 +476,7 @@ export function DiscoverPage() {
       const qCounts = res?.queue?.counts || {};
       const totalQ = (qCounts.running || 0) + (qCounts.queued || 0) + (qCounts.scheduled || 0);
       setNotice(`Đã đẩy ${res.added || vids.length} video vào Hàng đợi!`);
+      setNoticeLink({ href: "/queue", label: "Mở Hàng đợi →" });
       notifyQueueEnqueued({
         added: res.added || vids.length,
         totalQueued: totalQ,
@@ -551,6 +569,185 @@ export function DiscoverPage() {
     });
   };
 
+  const normalizeLibraryVideo = (v, idx = 0) => {
+    const plat = String(v?.platform || (source === "youtube" ? "youtube" : "bilibili") || "unknown").toLowerCase();
+    const rawEpisode = Number(v?.episode ?? v?.episode_number ?? 0);
+    return {
+      video_id: String(v?.video_id || "").trim(),
+      platform: plat,
+      url: String(v?.url || ""),
+      title: String(v?.title || v?.video_id || ""),
+      cover_url: String(v?.thumbnail || v?.cover_url || ""),
+      source_name: String(v?.channel || v?.platform_label || plat),
+      channel_key: "default",
+      published_at: v?.upload_date || v?.published_at || "",
+      play_count: Number(v?.view_count || v?.play_count || 0),
+      like_count: Number(v?.like_count || 0),
+      comment_count: Number(v?.comment_count || 0),
+      episode_number: Number.isFinite(rawEpisode) && rawEpisode > 0 ? rawEpisode : (idx + 1),
+    };
+  };
+
+  const openSaveModal = async (tab, items, suggestedName = "") => {
+    const cleanItems = (items || []).filter((it) => it && (it.video_id || it.url));
+    if (!cleanItems.length || !client) return;
+    const baseName = String(
+      suggestedName
+      || (cleanItems.length === 1 ? cleanItems[0].title : "")
+      || query.trim()
+      || `Bộ sưu tập ${new Date().toLocaleDateString("vi-VN")}`
+    ).trim().slice(0, 120);
+    setError("");
+    setSaveError("");
+    setNewCollectionName(baseName);
+    setNewCollectionDesc("");
+    setNewSeriesName(baseName);
+    setSeriesSaveMode("both");
+    setSeriesSaveSort("episode_asc");
+    setSaveModal({ tab, items: cleanItems, label: cleanItems.length === 1 ? (cleanItems[0].title || "1 video") : `${cleanItems.length} video đã chọn` });
+    setLoadingTargets(true);
+    try {
+      const [colRes, serRes] = await Promise.all([
+        client.json("/api/library/collections").catch(() => ({ collections: [] })),
+        client.json("/api/library/series/saved").catch(() => ({ series: [] })),
+      ]);
+      const cols = Array.isArray(colRes?.collections) ? colRes.collections : [];
+      const sers = Array.isArray(serRes?.series) ? serRes.series : [];
+      setCollectionsList(cols);
+      setSavedSeriesList(sers);
+      setTargetCollectionId(cols.length ? String(cols[0].id) : "__new__");
+      setTargetSeriesKey(sers.length ? sers[0].series_key : "__new__");
+      if (tab === "series" && suggestedName) {
+        const match = sers.find((s) => String(s.name || "").trim().toLowerCase() === suggestedName.trim().toLowerCase());
+        setTargetSeriesKey(match ? match.series_key : "__new__");
+      }
+    } finally {
+      setLoadingTargets(false);
+    }
+  };
+
+  const expandSeriesBundles = async (items) => {
+    const expanded = [];
+    for (const item of items) {
+      if (item?.is_series_collection) {
+        try {
+          const data = await client.json("/api/discovery/series-episodes", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            timeoutMs: 25000,
+            body: JSON.stringify({
+              video_id: item.video_id || "",
+              url: item.url || "",
+              mid: item.mid || 0,
+              series_id: item.series_id || "",
+              series_kind: item.series_kind || "",
+              title: item.title || "",
+              channel: item.channel || "",
+            }),
+          });
+          if (Array.isArray(data?.episodes) && data.episodes.length) {
+            for (const ep of data.episodes) expanded.push(ep);
+            continue;
+          }
+        } catch {
+          // Keep original item if expansion fails
+        }
+      }
+      expanded.push(item);
+    }
+    return expanded;
+  };
+
+  const confirmSaveToLibrary = async () => {
+    if (!saveModal || !client || savingToLibrary) return;
+    setSavingToLibrary(true);
+    setError("");
+    setSaveError("");
+    try {
+      const preparedItems = await expandSeriesBundles(saveModal.items);
+      const uniqueMap = new Map();
+      preparedItems.forEach((raw, idx) => {
+        const mapped = normalizeLibraryVideo(raw, idx);
+        if (mapped.video_id && !uniqueMap.has(mapped.video_id)) {
+          uniqueMap.set(mapped.video_id, mapped);
+        }
+      });
+      const payloadVideos = Array.from(uniqueMap.values());
+      if (!payloadVideos.length) {
+        throw new Error("Không có video hợp lệ để lưu.");
+      }
+
+      if (saveModal.tab === "collection") {
+        let colId = targetCollectionId;
+        let colName = collectionsList.find((c) => String(c.id) === String(colId))?.name || "";
+        if (!colId || colId === "__new__") {
+          const nm = newCollectionName.trim();
+          if (!nm) throw new Error("Hãy nhập tên Collection mới.");
+          const created = await client.json("/api/library/collections", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: nm, description: newCollectionDesc.trim() }),
+          });
+          colId = String(created?.collection?.id || "");
+          colName = created?.collection?.name || nm;
+          if (!colId) throw new Error("Không tạo được Collection mới.");
+        }
+        await client.json(`/api/library/collections/${encodeURIComponent(colId)}/videos/batch`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ videos: payloadVideos.slice(0, 200) }),
+        });
+        setNotice(`Đã lưu ${payloadVideos.length} video vào Collection “${colName}” để xử lý sau!`);
+        setNoticeLink({ href: "/collections", label: "Mở Collections →" });
+      } else {
+        const existingSeries = targetSeriesKey && targetSeriesKey !== "__new__"
+          ? savedSeriesList.find((s) => s.series_key === targetSeriesKey)
+          : null;
+        const name = existingSeries ? existingSeries.name : newSeriesName.trim();
+        if (!name) throw new Error("Hãy nhập tên Series mới.");
+        const seriesKey = existingSeries
+          ? existingSeries.series_key
+          : `discover_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        const prevIds = Array.isArray(existingSeries?.video_ids) ? existingSeries.video_ids.map(String) : [];
+        const newIds = payloadVideos.map((v) => v.video_id);
+        const mergedIds = [...new Set([...prevIds, ...newIds])];
+        await client.json("/api/library/series/saved", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            series_key: seriesKey,
+            name,
+            source_key: existingSeries?.source_key || `discover_${source}`,
+            source_label: existingSeries?.source_label || payloadVideos[0]?.source_name || "Khám phá & CC",
+            sort_mode: existingSeries?.sort_mode || seriesSaveSort,
+            config: existingSeries?.config || {
+              mode: seriesSaveMode,
+              voice: "Trúc Ly",
+              voice_speed: 1.0,
+              source_lang: "auto",
+              target_lang: "vi",
+              transcript_source: "audio",
+              aspect_ratio: "auto",
+              boost_gpu: true,
+            },
+            video_ids: mergedIds,
+            videos: payloadVideos.slice(0, 500),
+          }),
+        });
+        setNotice(`Đã lưu ${payloadVideos.length} video vào Series “${name}” để xử lý sau!`);
+        setNoticeLink({ href: "/series", label: "Mở Series →" });
+      }
+      setSaveModal(null);
+      setSaveError("");
+      setSelectedIds(new Set());
+      setSeriesSelected(new Set());
+    } catch (err) {
+      setSaveError(err?.message || "Không lưu được video vào thư viện.");
+    } finally {
+      setSavingToLibrary(false);
+    }
+  };
+
   const enqueueSeriesEpisodes = async () => {
     const eps = (seriesModal?.episodes || []).filter((e) => seriesSelected.has(e.video_id));
     if (!eps.length || !client) return;
@@ -579,6 +776,7 @@ export function DiscoverPage() {
       const qCounts = res?.queue?.counts || {};
       const totalQ = (qCounts.running || 0) + (qCounts.queued || 0) + (qCounts.scheduled || 0);
       setNotice(`Đã đẩy ${res.added || eps.length} tập trong Series vào Hàng đợi!`);
+      setNoticeLink({ href: "/queue", label: "Mở Hàng đợi →" });
       notifyQueueEnqueued({
         added: res.added || eps.length,
         totalQueued: totalQ,
@@ -872,9 +1070,9 @@ export function DiscoverPage() {
         {notice && (
           <p role="status" style={{ color: "#fca5a5", marginTop: "8px", fontSize: "12.5px", display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
             <span>{notice}</span>
-            {notice.includes("Hàng đợi") && (
-              <Link href="/queue" className="btn primary" style={{ fontSize: "11.5px", minHeight: "26px", padding: "2px 10px" }}>
-                Mở Hàng đợi →
+            {(noticeLink || notice.includes("Hàng đợi")) && (
+              <Link href={noticeLink?.href || "/queue"} className="btn primary" style={{ fontSize: "11.5px", minHeight: "26px", padding: "2px 10px" }}>
+                {noticeLink?.label || "Mở Hàng đợi →"}
               </Link>
             )}
           </p>
@@ -911,6 +1109,24 @@ export function DiscoverPage() {
               </button>
               <button type="button" className="btn" onClick={() => sendToStudio("/studio/shorts")} disabled={!videos.length} title="Đẩy video đã chọn (hoặc top kết quả) sang Shorts Studio 9:16">
                 → Shorts Studio
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={!selectedIds.size || savingToLibrary}
+                onClick={() => openSaveModal("collection", videos.filter((v) => selectedIds.has(v.video_id)))}
+                title="Lưu các video đã chọn vào Collection để xử lý sau"
+              >
+                + Lưu Collection ({selectedIds.size})
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={!selectedIds.size || savingToLibrary}
+                onClick={() => openSaveModal("series", videos.filter((v) => selectedIds.has(v.video_id)))}
+                title="Lưu các video đã chọn thành Series để xử lý hàng loạt sau"
+              >
+                + Lưu Series ({selectedIds.size})
               </button>
               <button type="button" className="btn primary" onClick={enqueueSelected} disabled={!selectedIds.size || queuing}>
                 {queuing ? "Đang đẩy hàng đợi…" : `+ Đẩy vào hàng đợi (${selectedIds.size})`}
@@ -1055,6 +1271,15 @@ export function DiscoverPage() {
                           {verifyingId === v.video_id ? "Đang check…" : "Check bản quyền"}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ fontSize: "11px", minHeight: "30px", padding: "0 9px" }}
+                        onClick={() => openSaveModal("collection", [v], v.title || "")}
+                        title="Lưu video này vào Collection hoặc Series để xử lý sau"
+                      >
+                        + Lưu
+                      </button>
                       <a href={v.url} target="_blank" rel="noreferrer" className="btn" style={{ fontSize: "11.5px", minHeight: "30px", padding: "0 9px" }} title="Mở link gốc">
                         ↗
                       </a>
@@ -1197,6 +1422,38 @@ export function DiscoverPage() {
                           </button>
                         </>
                       )}
+                      {seriesModal.episodes?.length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={savingToLibrary}
+                            onClick={() => {
+                              const eps = seriesSelected.size
+                                ? (seriesModal.episodes || []).filter((e) => seriesSelected.has(e.video_id))
+                                : (seriesModal.episodes || []);
+                              void openSaveModal("collection", eps, seriesModal.series_title || "");
+                            }}
+                            title={seriesSelected.size ? "Lưu các tập đã chọn vào Collection" : "Lưu toàn bộ các tập trong Series vào Collection"}
+                          >
+                            + Lưu Collection ({seriesSelected.size || seriesModal.episodes.length})
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={savingToLibrary}
+                            onClick={() => {
+                              const eps = seriesSelected.size
+                                ? (seriesModal.episodes || []).filter((e) => seriesSelected.has(e.video_id))
+                                : (seriesModal.episodes || []);
+                              void openSaveModal("series", eps, seriesModal.series_title || "");
+                            }}
+                            title={seriesSelected.size ? "Lưu các tập đã chọn vào mục Series" : "Lưu toàn bộ bộ Series này để xử lý sau"}
+                          >
+                            + Lưu Series ({seriesSelected.size || seriesModal.episodes.length})
+                          </button>
+                        </>
+                      )}
                       {(seriesModal.channel_url || seriesModal.series_url) && (
                         <button type="button" className="btn" onClick={() => openInSources(seriesModal.channel_url || seriesModal.series_url)}>
                           Mở kênh trong Nguồn video
@@ -1247,6 +1504,181 @@ export function DiscoverPage() {
                   </div>
                 </>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Save to Collection / Series Modal */}
+      {saveModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Lưu video vào Collection hoặc Series"
+          onClick={(e) => { if (e.target === e.currentTarget && !savingToLibrary) setSaveModal(null); }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 90,
+            background: "rgba(6, 8, 14, 0.78)",
+            backdropFilter: "blur(6px)",
+            display: "grid",
+            placeItems: "center",
+            padding: "18px",
+          }}
+        >
+          <div style={{ width: "min(520px, 100%)", borderRadius: "12px 4px 12px 4px", border: "1px solid rgb(239 68 68 / 32%)", background: "#101014", color: "#f8fafc", overflow: "hidden", boxShadow: "0 20px 60px rgba(0,0,0,0.6)" }}>
+            <div style={{ padding: "14px 18px", borderBottom: "1px solid rgb(255 255 255 / 9%)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px" }}>
+              <div>
+                <strong style={{ display: "block", fontSize: "15px" }}>Lưu để xử lý sau</strong>
+                <small className="muted" style={{ fontSize: "11.5px" }}>{saveModal.label}</small>
+              </div>
+              <button type="button" className="btn" disabled={savingToLibrary} onClick={() => setSaveModal(null)}>Đóng</button>
+            </div>
+
+            <div style={{ padding: "14px 18px", display: "flex", flexDirection: "column", gap: "12px" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                <button
+                  type="button"
+                  style={{ ...pillBtn(saveModal.tab === "collection"), padding: "8px 10px", fontSize: "12.5px" }}
+                  onClick={() => { setSaveError(""); setSaveModal((prev) => (prev ? { ...prev, tab: "collection" } : prev)); }}
+                >
+                  Lưu vào Collection
+                </button>
+                <button
+                  type="button"
+                  style={{ ...pillBtn(saveModal.tab === "series"), padding: "8px 10px", fontSize: "12.5px" }}
+                  onClick={() => { setSaveError(""); setSaveModal((prev) => (prev ? { ...prev, tab: "series" } : prev)); }}
+                >
+                  Lưu vào Series
+                </button>
+              </div>
+
+              {loadingTargets ? (
+                <p className="muted" style={{ fontSize: "12px", margin: "4px 0" }}>Đang tải danh sách Collection &amp; Series trên máy…</p>
+              ) : saveModal.tab === "collection" ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                  <label style={{ display: "flex", flexDirection: "column", gap: "5px", fontSize: "12px" }}>
+                    <span className="muted">Chọn Collection đích:</span>
+                    <select
+                      value={targetCollectionId}
+                      onChange={(e) => setTargetCollectionId(e.target.value)}
+                      style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#09090d", color: "#f8fafc", fontSize: "12.5px" }}
+                    >
+                      <option value="__new__">+ Tạo Collection mới…</option>
+                      {collectionsList.map((col) => (
+                        <option key={col.id} value={String(col.id)}>
+                          {col.name} · {col.video_count || 0} video
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {targetCollectionId === "__new__" && (
+                    <>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "5px", fontSize: "12px" }}>
+                        <span className="muted">Tên Collection mới:</span>
+                        <input
+                          value={newCollectionName}
+                          onChange={(e) => setNewCollectionName(e.target.value)}
+                          placeholder="VD: Tiên hiệp chờ Vietsub"
+                          style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#09090d", color: "#f8fafc", fontSize: "12.5px" }}
+                        />
+                      </label>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "5px", fontSize: "12px" }}>
+                        <span className="muted">Ghi chú (không bắt buộc):</span>
+                        <input
+                          value={newCollectionDesc}
+                          onChange={(e) => setNewCollectionDesc(e.target.value)}
+                          placeholder="Ghi chú nguồn hoặc lịch đăng…"
+                          style={{ minHeight: "34px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#09090d", color: "#f8fafc", fontSize: "12px" }}
+                        />
+                      </label>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                  <label style={{ display: "flex", flexDirection: "column", gap: "5px", fontSize: "12px" }}>
+                    <span className="muted">Chọn Series đích:</span>
+                    <select
+                      value={targetSeriesKey}
+                      onChange={(e) => setTargetSeriesKey(e.target.value)}
+                      style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#09090d", color: "#f8fafc", fontSize: "12.5px" }}
+                    >
+                      <option value="__new__">+ Tạo Series mới…</option>
+                      {savedSeriesList.map((ser) => (
+                        <option key={ser.series_key} value={ser.series_key}>
+                          {ser.name} · {ser.total_count || ser.video_ids?.length || 0} tập
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {targetSeriesKey === "__new__" && (
+                    <>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "5px", fontSize: "12px" }}>
+                        <span className="muted">Tên Series mới:</span>
+                        <input
+                          value={newSeriesName}
+                          onChange={(e) => setNewSeriesName(e.target.value)}
+                          placeholder="VD: Phàm Nhân Tu Tiên 1–176"
+                          style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#09090d", color: "#f8fafc", fontSize: "12.5px" }}
+                        />
+                      </label>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                        <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "11.5px" }}>
+                          <span className="muted">Chế độ xử lý sẵn:</span>
+                          <select
+                            value={seriesSaveMode}
+                            onChange={(e) => setSeriesSaveMode(e.target.value)}
+                            style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#09090d", color: "#f8fafc", fontSize: "12px" }}
+                          >
+                            <option value="both">Vietsub + Voice</option>
+                            <option value="subtitle">Chỉ Vietsub</option>
+                            <option value="voice">Chỉ Lồng tiếng AI</option>
+                          </select>
+                        </label>
+                        <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "11.5px" }}>
+                          <span className="muted">Thứ tự tập:</span>
+                          <select
+                            value={seriesSaveSort}
+                            onChange={(e) => setSeriesSaveSort(e.target.value)}
+                            style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#09090d", color: "#f8fafc", fontSize: "12px" }}
+                          >
+                            <option value="episode_asc">Từ tập 1 → cuối</option>
+                            <option value="oldest_first">Ngày đăng cũ → mới</option>
+                          </select>
+                        </label>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {saveError && (
+                <p role="alert" style={{ margin: 0, padding: "8px 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(239 68 68 / 45%)", background: "rgb(220 38 38 / 12%)", color: "#fecaca", fontSize: "12px" }}>
+                  {saveError}
+                </p>
+              )}
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px", paddingTop: "6px" }}>
+                <button type="button" className="btn" disabled={savingToLibrary} onClick={() => setSaveModal(null)}>
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={savingToLibrary || loadingTargets}
+                  onClick={confirmSaveToLibrary}
+                >
+                  {savingToLibrary
+                    ? "Đang lưu…"
+                    : saveModal.tab === "collection"
+                      ? "Xác nhận lưu Collection"
+                      : "Xác nhận lưu Series"}
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -284,11 +284,15 @@ export function SeriesPage() {
         if (v?.video_id) mergedVideosMap.set(String(v.video_id), v);
       }
       if (!mergedVideosMap.size && Array.isArray(selected.video_ids) && selected.video_ids.length) {
-        const wanted = new Set(selected.video_ids.map(String));
+        const orderIndexMap = new Map(selected.video_ids.map((id, idx) => [String(id), idx + 1]));
         const libAll = await client.json("/api/library/videos?limit=2000").catch(() => ({ videos: [] }));
         for (const v of (libAll.videos || [])) {
-          if (v?.video_id && wanted.has(String(v.video_id))) {
-            mergedVideosMap.set(String(v.video_id), v);
+          const vid = String(v?.video_id || "");
+          if (vid && orderIndexMap.has(vid)) {
+            mergedVideosMap.set(vid, {
+              ...v,
+              episode_number: v.episode_number ?? orderIndexMap.get(vid),
+            });
           }
         }
       }
@@ -739,7 +743,7 @@ export function SeriesPage() {
           </div>
           {!savedSeries.length ? (
             <div className="empty-state">
-              Chưa có Series nào được lưu. Mở <Link href="/sources">Nguồn video</Link> bấm nút <strong>Series</strong> → nhập tên và bấm <strong>Lưu vào Series đã lưu</strong>, hoặc mở một Series bên dưới để lưu.
+              Chưa có Series nào được lưu. Bạn có thể bấm <strong>+ Lưu Series</strong> ngay trên trang <Link href="/discover">Khám phá &amp; CC</Link>, hoặc mở <Link href="/sources">Nguồn video</Link> / chọn Series bên dưới để lưu xử lý dần.
             </div>
           ) : (
           <div className="library-grid series-saved-grid">
