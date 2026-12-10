@@ -950,9 +950,18 @@ def search_chinese_platforms(
         if sort_key in {"newest", "date", "pubdate"}:
             return int(item.get("pubdate") or 0)
         if sort_key in {"likes", "most_liked", "stow"}:
-            return int(item.get("like_count") or item.get("favorite_count") or 0)
+            likes = int(item.get("like_count") or 0)
+            favs = int(item.get("favorite_count") or 0)
+            return max(likes, favs) * 10 + favs
         if sort_key in {"comments", "engagement", "dm"}:
             return int(item.get("comment_count") or 0)
+        if sort_key in {"hot", "trending", "relevance", "totalrank"}:
+            return (
+                int(item.get("like_count") or 0) * 8
+                + int(item.get("favorite_count") or 0) * 6
+                + int(item.get("comment_count") or 0) * 5
+                + int(item.get("view_count") or 0)
+            )
         return int(item.get("view_count") or 0)
 
     # Rank: prioritize multi-episode series first when prefer_series=True, then selected sort metric
@@ -965,7 +974,7 @@ def search_chinese_platforms(
             ),
             reverse=True,
         )
-    elif sort_key not in {"hot", "trending", "relevance", "totalrank"}:
+    else:
         collected.sort(key=_metric_value, reverse=True)
 
     trimmed = collected[:req_limit]
@@ -1027,7 +1036,8 @@ def _fetch_bilibili_creator_series(mid: int, author_name: str) -> list[dict[str,
                     "channel_url": f"https://space.bilibili.com/{mid}",
                     "channel": author_name or f"UID {mid}",
                     "episodes_count": total,
-                    "view_count": int(meta.get("ptime") or 0),
+                    "view_count": 0,
+                    "pubdate": int(meta.get("ptime") or 0),
                     "duration": 0,
                     "thumbnail": cover,
                     "cover_path": cover_path,
@@ -1075,15 +1085,19 @@ def search_bilibili_series(
     data = _bilibili_get_json(url, referer="https://search.bilibili.com/", timeout=10.0)
     raw_items = ((data.get("data") or {}).get("result") or []) if isinstance(data, dict) else []
 
-    creators: list[tuple[int, str]] = []
+    creators: list[tuple[int, str, int, int]] = []
+    creator_rank_map: dict[int, tuple[int, int]] = {}
     seen_mids: set[int] = set()
-    for it in raw_items:
+    sort_key = str(sort or "newest").strip().lower()
+    for rank_idx, it in enumerate(raw_items):
         if not isinstance(it, dict):
             continue
         mid = int(it.get("mid") or 0)
         if mid > 0 and mid not in seen_mids:
             seen_mids.add(mid)
-            creators.append((mid, str(it.get("author") or f"UID {mid}")))
+            creator_score = int(it.get("like") or it.get("favorites") or 0) * 5 + int(it.get("play") or 0)
+            creator_rank_map[mid] = (max(0, 64 - rank_idx), creator_score)
+            creators.append((mid, str(it.get("author") or f"UID {mid}"), max(0, 64 - rank_idx), creator_score))
             if len(creators) >= 16:
                 break
 
@@ -1092,7 +1106,7 @@ def search_bilibili_series(
     seen_sids: set[str] = set()
     if creators:
         with ThreadPoolExecutor(max_workers=8) as pool:
-            futures = [pool.submit(_fetch_bilibili_creator_series, m, name) for m, name in creators]
+            futures = [pool.submit(_fetch_bilibili_creator_series, m, name) for m, name, _r, _s in creators]
             for fut in futures:
                 try:
                     for sr in fut.result(timeout=10):
@@ -1102,15 +1116,23 @@ def search_bilibili_series(
                 except Exception:
                     continue
 
-    # Step 3: Rank title keyword matches first, then highest episode counts
+    # Step 3: Rank title keyword matches first, then selected sort mode
     zh_tokens = [tok.lower() for tok in re.split(r"\s+", zh_base) if len(tok) >= 1]
-    all_series.sort(
-        key=lambda x: (
-            sum(1 for tok in zh_tokens if tok in str(x.get("title") or "").lower()),
-            int(x.get("episodes_count") or 0),
-        ),
-        reverse=True,
-    )
+
+    def _series_sort_key(x: dict[str, Any]) -> tuple[int, int, int, int]:
+        kw_hits = sum(1 for tok in zh_tokens if tok in str(x.get("title") or "").lower())
+        ep_count = int(x.get("episodes_count") or 0)
+        pub = int(x.get("pubdate") or 0)
+        c_rank, c_score = creator_rank_map.get(int(x.get("mid") or 0), (0, 0))
+        if sort_key in {"newest", "date", "pubdate"}:
+            return (kw_hits, pub, ep_count, c_score)
+        if sort_key in {"hot", "trending", "relevance", "totalrank"}:
+            return (kw_hits, c_rank, ep_count, pub)
+        if sort_key in {"likes", "most_liked", "stow", "views", "comments", "engagement", "dm"}:
+            return (kw_hits, c_score, ep_count, pub)
+        return (kw_hits, ep_count, pub, c_score)
+
+    all_series.sort(key=_series_sort_key, reverse=True)
     trimmed = all_series[:req_limit]
     return {
         "ok": True,

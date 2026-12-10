@@ -91,6 +91,7 @@ export function DiscoverPage() {
   const coverObjectUrls = useRef(new Set());
   const coverSearchId = useRef(0);
   const lastSearchPayload = useRef(null);
+  const searchAbortRef = useRef(null);
   const sessionHydrated = useRef(false);
   const needsRestoredCovers = useRef(false);
   const [seriesModal, setSeriesModal] = useState(null);
@@ -135,6 +136,7 @@ export function DiscoverPage() {
       sessionHydrated.current = true;
     }
     return () => {
+      try { searchAbortRef.current?.abort(); } catch {}
       coverObjectUrls.current.forEach((url) => URL.revokeObjectURL(url));
       coverObjectUrls.current.clear();
     };
@@ -191,12 +193,13 @@ export function DiscoverPage() {
   }, [connected, client, result]);
 
   const toggleCnPlatform = (plat) => {
-    setCnPlatforms((prev) => {
-      if (prev.includes(plat)) {
-        return prev.length > 1 ? prev.filter((x) => x !== plat) : prev;
-      }
-      return [...prev, plat];
-    });
+    const exists = cnPlatforms.includes(plat);
+    if (exists && cnPlatforms.length <= 1) return;
+    const nextPlats = exists ? cnPlatforms.filter((x) => x !== plat) : [...cnPlatforms, plat];
+    setCnPlatforms(nextPlats);
+    if (connected && query.trim()) {
+      void runSearch(null, { cnPlatforms: nextPlats });
+    }
   };
 
   const resolveCovers = async (vids, searchId) => {
@@ -236,6 +239,10 @@ export function DiscoverPage() {
       setError("Hãy kết nối Local Engine trước khi tìm video.");
       return;
     }
+    try { searchAbortRef.current?.abort(); } catch {}
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    searchAbortRef.current = controller;
+
     const targetSource = overrideOpts.source ?? source;
     const searchId = ++coverSearchId.current;
     coverObjectUrls.current.forEach((url) => URL.revokeObjectURL(url));
@@ -266,6 +273,8 @@ export function DiscoverPage() {
       const data = await client.json("/api/discovery/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller?.signal,
+        timeoutMs: 35000,
         body: JSON.stringify({ ...basePayload, page: 1 }),
       });
       if (coverSearchId.current !== searchId) return;
@@ -274,9 +283,17 @@ export function DiscoverPage() {
       setHasMore(Boolean(data?.has_more ?? ((data?.videos || []).length >= 12)));
       void resolveCovers(data.videos, searchId);
     } catch (err) {
-      setError(err?.message || "Không tìm kiếm được nguồn video.");
+      if (coverSearchId.current !== searchId || err?.name === "AbortError") return;
+      const msg = String(err?.message || "");
+      setError(
+        msg.toLowerCase().includes("failed to fetch")
+          ? "Mất kết nối tạm thời tới Local Engine. Hãy bấm Tìm video lại."
+          : (msg || "Không tìm kiếm được nguồn video.")
+      );
     } finally {
-      setLoading(false);
+      if (coverSearchId.current === searchId) {
+        setLoading(false);
+      }
     }
   };
 
@@ -337,15 +354,23 @@ export function DiscoverPage() {
   };
 
   const switchSource = (nextSource) => {
+    if (nextSource === source) return;
+    const prevDefaults = QUICK_TOPICS[source] || [];
+    const trimmed = query.trim();
+    const keepCustom = trimmed && !prevDefaults.includes(trimmed);
+    const nextQ = keepCustom ? trimmed : (QUICK_TOPICS[nextSource]?.[0] || trimmed);
     setSource(nextSource);
-    const defaultQ = QUICK_TOPICS[nextSource]?.[0] || query;
-    setQuery(defaultQ);
-    setResult(null);
+    setQuery(nextQ);
     setPage(1);
     setHasMore(false);
-    lastSearchPayload.current = null;
     setError("");
     setNotice("");
+    if (connected && client && nextQ) {
+      void runSearch(nextQ, { source: nextSource });
+    } else {
+      setResult(null);
+      lastSearchPayload.current = null;
+    }
   };
 
   const verifyCopyright = async (videoId) => {
@@ -642,7 +667,7 @@ export function DiscoverPage() {
               <option value="ko">Dịch → Tiếng Hàn</option>
             </select>
           )}
-          <button type="submit" className="btn primary" disabled={loading || !connected} style={{ minHeight: "38px", padding: "0 18px" }}>
+          <button type="submit" className="btn primary" disabled={!connected} style={{ minHeight: "38px", padding: "0 18px" }}>
             {loading ? "Đang quét nguồn…" : "Tìm video"}
           </button>
           {source === "youtube" && (
@@ -685,7 +710,13 @@ export function DiscoverPage() {
                 type="button"
                 aria-pressed={preferSeries}
                 style={{ ...pillBtn(preferSeries), padding: "4px 9px", borderRadius: "6px 2px 6px 2px", fontSize: "11px", lineHeight: 1.1, whiteSpace: "nowrap" }}
-                onClick={() => setPreferSeries((v) => !v)}
+                onClick={() => {
+                  const nextPref = !preferSeries;
+                  setPreferSeries(nextPref);
+                  if (connected && query.trim()) {
+                    void runSearch(null, { preferSeries: nextPref });
+                  }
+                }}
                 title="Đẩy các bộ dài tập / hợp tuyển (合集 / 全集) lên đầu"
               >
                 {preferSeries ? "✓ " : ""}Ưu tiên Series
@@ -740,15 +771,65 @@ export function DiscoverPage() {
             <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
               <span className="muted" style={{ minWidth: "70px" }}>Thời gian:</span>
               {[["all", "Mọi lúc"], ["today", "Hôm nay"], ["week", "7 ngày"], ["month", "30 ngày"], ["year", "1 năm"]].map(([k, lbl]) => (
-                <button key={k} type="button" style={pillBtn(timeFilter === k)} onClick={() => setTimeFilter(k)}>{lbl}</button>
+                <button
+                  key={k}
+                  type="button"
+                  style={pillBtn(timeFilter === k)}
+                  onClick={() => {
+                    setTimeFilter(k);
+                    if (connected && query.trim()) void runSearch(null, { timeFilter: k });
+                  }}
+                >
+                  {lbl}
+                </button>
               ))}
             </div>
             <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
               <span className="muted" style={{ minWidth: "70px" }}>Loại nguồn:</span>
-              <button type="button" style={pillBtn(licenseFilter === "all" && durationFilter === "all")} onClick={() => { setLicenseFilter("all"); setDurationFilter("all"); }}>Tất cả</button>
-              <button type="button" style={pillBtn(licenseFilter === "cc")} onClick={() => setLicenseFilter(licenseFilter === "cc" ? "all" : "cc")}>Creative Commons (CC BY)</button>
-              <button type="button" style={pillBtn(durationFilter === "long")} onClick={() => setDurationFilter(durationFilter === "long" ? "all" : "long")}>Dài &gt; 20 phút</button>
-              <button type="button" style={pillBtn(durationFilter === "short")} onClick={() => setDurationFilter(durationFilter === "short" ? "all" : "short")}>Ngắn &lt; 4 phút</button>
+              <button
+                type="button"
+                style={pillBtn(licenseFilter === "all" && durationFilter === "all")}
+                onClick={() => {
+                  setLicenseFilter("all");
+                  setDurationFilter("all");
+                  if (connected && query.trim()) void runSearch(null, { licenseFilter: "all", durationFilter: "all" });
+                }}
+              >
+                Tất cả
+              </button>
+              <button
+                type="button"
+                style={pillBtn(licenseFilter === "cc")}
+                onClick={() => {
+                  const nextLic = licenseFilter === "cc" ? "all" : "cc";
+                  setLicenseFilter(nextLic);
+                  if (connected && query.trim()) void runSearch(null, { licenseFilter: nextLic });
+                }}
+              >
+                Creative Commons (CC BY)
+              </button>
+              <button
+                type="button"
+                style={pillBtn(durationFilter === "long")}
+                onClick={() => {
+                  const nextDur = durationFilter === "long" ? "all" : "long";
+                  setDurationFilter(nextDur);
+                  if (connected && query.trim()) void runSearch(null, { durationFilter: nextDur });
+                }}
+              >
+                Dài &gt; 20 phút
+              </button>
+              <button
+                type="button"
+                style={pillBtn(durationFilter === "short")}
+                onClick={() => {
+                  const nextDur = durationFilter === "short" ? "all" : "short";
+                  setDurationFilter(nextDur);
+                  if (connected && query.trim()) void runSearch(null, { durationFilter: nextDur });
+                }}
+              >
+                Ngắn &lt; 4 phút
+              </button>
             </div>
           </div>
         )}

@@ -2659,7 +2659,11 @@ def discovery_youtube_search(payload: dict[str, Any], _: bool = Depends(require_
                 if req_sort in {"newest", "date"}:
                     merged.sort(key=lambda x: (1 if x.get("is_series") else 0, str(x.get("upload_date") or ""), int(x.get("pubdate") or 0)), reverse=True)
                 elif req_sort in {"likes", "most_liked"}:
-                    merged.sort(key=lambda x: (1 if x.get("is_series") else 0, int(x.get("like_count") or 0), int(x.get("view_count") or 0)), reverse=True)
+                    merged.sort(key=lambda x: (1 if x.get("is_series") else 0, max(int(x.get("like_count") or 0), int(x.get("favorite_count") or 0)), int(x.get("view_count") or 0)), reverse=True)
+                elif req_sort in {"comments", "engagement"}:
+                    merged.sort(key=lambda x: (1 if x.get("is_series") else 0, int(x.get("comment_count") or 0), int(x.get("view_count") or 0)), reverse=True)
+                elif req_sort in {"hot", "trending", "relevance", "totalrank"}:
+                    merged.sort(key=lambda x: (1 if x.get("is_series") else 0, int(x.get("like_count") or 0) * 8 + int(x.get("comment_count") or 0) * 5 + int(x.get("view_count") or 0)), reverse=True)
                 else:
                     merged.sort(key=lambda x: (1 if x.get("is_series") else 0, int(x.get("view_count") or 0)), reverse=True)
             cn_res["source"] = "all_platforms"
