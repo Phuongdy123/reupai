@@ -154,6 +154,8 @@ ENGINE_CAPABILITIES = {
     "discovery_suite": True,
     "auto_pipeline_studio": True,
     "recap_studio": True,
+    "offline_studio": True,
+    "background_runner": True,
 }
 LOCAL_TOKEN_PATH = get_local_token_path()
 ensure_runtime_dirs()
@@ -195,6 +197,7 @@ def _allowed_origins() -> list[str]:
 
 
 ALLOWED_ORIGINS = _allowed_origins()
+LOCAL_SELF_ORIGIN = "http://127.0.0.1:17888"
 AUTH_CODE_TTL_SECONDS = 120
 SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
 _authorization_codes: dict[str, dict[str, object]] = {}
@@ -401,7 +404,8 @@ def desktop_bootloader():
     <h1 id="title">Đang mở ReupAI…</h1>
     <p id="message">Local Engine đã sẵn sàng. Đang kết nối vào không gian làm việc của bạn.</p>
     <div id="actions" class="actions">
-      <button type="button" class="primary" id="retryBtn">Thử kết nối lại</button>
+      <a class="btn primary" id="offlineBtn" href="/offline">Vào Studio Offline ngay</a>
+      <button type="button" id="retryBtn">Thử kết nối lại</button>
       <a class="btn" id="webBtn" href="{html.escape(web_url)}" target="_blank" rel="noopener noreferrer">Mở bản Web</a>
       <a class="btn" href="/">Trạng thái Engine</a>
     </div>
@@ -413,21 +417,26 @@ def desktop_bootloader():
     const msgEl = document.getElementById("message");
     const actionsEl = document.getElementById("actions");
     const retryBtn = document.getElementById("retryBtn");
+    let offlineRedirectTimer = null;
     async function boot() {{
+      if (offlineRedirectTimer) {{ clearTimeout(offlineRedirectTimer); offlineRedirectTimer = null; }}
       actionsEl.classList.remove("is-visible");
       titleEl.textContent = "Đang mở ReupAI…";
       msgEl.textContent = "Local Engine đã sẵn sàng. Đang kết nối vào không gian làm việc của bạn.";
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
+      const timer = setTimeout(() => controller.abort(), 4500);
       try {{
         await fetch(PROBE_URL, {{ mode: "no-cors", cache: "no-store", signal: controller.signal }});
         clearTimeout(timer);
         window.location.replace(TARGET_URL);
       }} catch (_err) {{
         clearTimeout(timer);
-        titleEl.textContent = "Chưa kết nối được máy chủ ReupAI";
-        msgEl.textContent = "Local Engine trên máy vẫn hoạt động bình thường, nhưng không thể tải giao diện lúc này. Kiểm tra Internet rồi thử lại.";
+        titleEl.textContent = "Đang chạy ở chế độ Offline";
+        msgEl.textContent = "Không có kết nối Internet tới ReupAI Web. Đang tự chuyển sang Studio Offline cục bộ trên máy…";
         actionsEl.classList.add("is-visible");
+        offlineRedirectTimer = setTimeout(() => {{
+          window.location.replace("/offline");
+        }}, 1200);
       }}
     }}
     retryBtn.addEventListener("click", boot);
@@ -435,6 +444,24 @@ def desktop_bootloader():
   </script>
 </body>
 </html>""",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/offline", response_class=HTMLResponse)
+def offline_studio_page():
+    from services.desktop_client import get_desktop_target_url, get_web_app_url
+    from services.offline_studio import render_offline_studio_html
+
+    _cleanup_auth_state()
+    session_token = _mint_browser_session(LOCAL_SELF_ORIGIN)
+    return HTMLResponse(
+        render_offline_studio_html(
+            session_token=session_token,
+            engine_version=ENGINE_VERSION,
+            web_url=get_web_app_url(),
+            desktop_target_url=get_desktop_target_url(),
+        ),
         headers={"Cache-Control": "no-store"},
     )
 
@@ -462,22 +489,25 @@ def require_token(
     authorization: Annotated[str | None, Header()] = None,
     origin: Annotated[str | None, Header()] = None,
 ):
-    if origin and origin.rstrip("/") not in ALLOWED_ORIGINS:
+    clean_origin = origin.rstrip("/") if origin else ""
+    is_local_self_origin = clean_origin == LOCAL_SELF_ORIGIN
+    if clean_origin and clean_origin not in ALLOWED_ORIGINS and not is_local_self_origin:
         raise HTTPException(status_code=403, detail="Origin chưa được cho phép.")
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Local Engine token không hợp lệ.")
     token = authorization.removeprefix("Bearer ").strip()
-    if secrets.compare_digest(token, LOCAL_TOKEN):
+    if not is_local_self_origin and secrets.compare_digest(token, LOCAL_TOKEN):
         return True
     session = _browser_sessions.get(token)
     if session is not None and float(session.get("expires_at", 0)) > time.time():
-        # A browser session is bound to the origin that received its grant.
-        # Requests carrying an untrusted Origin are rejected even if a token
-        # was copied from another local page.
         session_origin = str(session.get("client_origin", ""))
-        if origin and origin.rstrip("/") != session_origin:
+        if is_local_self_origin and session_origin != LOCAL_SELF_ORIGIN:
+            raise HTTPException(status_code=403, detail="Origin chưa được cho phép.")
+        if clean_origin and clean_origin != session_origin:
             raise HTTPException(status_code=401, detail="Browser session không thuộc origin này.")
         return True
+    if is_local_self_origin:
+        raise HTTPException(status_code=403, detail="Origin chưa được cho phép.")
     if session is not None:
         _browser_sessions.pop(token, None)
     raise HTTPException(status_code=401, detail="Local Engine token không hợp lệ.")
@@ -2153,6 +2183,8 @@ def process(body: ProcessRequest, _: bool = Depends(require_token)):
     except BillingUnavailable as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     try:
+        if load_desktop_prefs().get("offline_mode"):
+            body.offline_mode = True
         res = api_process(body, local_request())
         try:
             desktop_batch_queue.remove_by_video_id(body.video_id, skip_running=True)
@@ -2229,15 +2261,24 @@ def create_media_ticket(payload: dict[str, str], authorization: Annotated[str | 
 
 
 @app.get("/api/media/{ticket}")
-def ticket_media(ticket: str, origin: Annotated[str | None, Header()] = None):
+def ticket_media(
+    ticket: str,
+    origin: Annotated[str | None, Header()] = None,
+    sec_fetch_site: Annotated[str | None, Header(alias="Sec-Fetch-Site")] = None,
+    referer: Annotated[str | None, Header()] = None,
+):
     _cleanup_auth_state()
     record = _media_tickets.get(ticket)
-    origin_is_valid = bool(origin and origin.rstrip("/") == record.get("origin") and origin.rstrip("/") in ALLOWED_ORIGINS) if record else False
+    clean_origin = origin.rstrip("/") if origin else ""
+    origin_is_valid = bool(clean_origin and record and clean_origin == record.get("origin") and clean_origin in ALLOWED_ORIGINS)
+    local_same_origin = bool(
+        record
+        and record.get("origin") == LOCAL_SELF_ORIGIN
+        and (sec_fetch_site == "same-origin" or (referer or "").startswith(LOCAL_SELF_ORIGIN + "/"))
+    )
     # Downloads are browser navigations, which do not always include Origin.
-    # The opaque, short-lived ticket was already created through an authorized
-    # session, so permit this one navigation while retaining origin checks for
-    # previews and all other embedded media.
-    if not record or (not origin_is_valid and not record.get("download")):
+    # Same-origin <video> tags inside /offline are verified via Sec-Fetch-Site / Referer.
+    if not record or (not origin_is_valid and not local_same_origin and not record.get("download")):
         raise HTTPException(status_code=401, detail="Media ticket không hợp lệ hoặc đã hết hạn.")
     if record.get("download"):
         _media_tickets.pop(ticket, None)
@@ -2329,6 +2370,8 @@ def _run_queued_batch_item(item: dict[str, Any]) -> None:
     video_id = str(item.get("video_id") or "").strip()
     channel = str(item.get("channel") or "default")
     cfg = dict(item.get("config") or {})
+    if load_desktop_prefs().get("offline_mode"):
+        cfg["offline_mode"] = True
     raw_url = str(item.get("url") or cfg.get("url") or "").strip()
     resolved_url = _ensure_source_ready(video_id, channel, raw_url)
     modes = _normalize_process_modes(str(item.get("mode") or "subtitle"))
@@ -2380,6 +2423,9 @@ def _cancel_queued_batch_item(item: dict[str, Any]) -> None:
 
 @app.on_event("startup")
 def _start_desktop_power_suite() -> None:
+    from services.desktop_background import apply_saved_desktop_environment
+
+    apply_saved_desktop_environment()
     desktop_batch_queue.start(_run_queued_batch_item, cancel_handler=_cancel_queued_batch_item)
     threading.Thread(target=run_startup_cleanup, name="reupai-storage-sweep", daemon=True).start()
 
@@ -2485,24 +2531,45 @@ def desktop_queue_schedule(payload: dict[str, Any] | None = None, _: bool = Depe
     )
 
 
+@app.get("/api/desktop/preferences")
+def desktop_preferences_get(force: bool = False, _: bool = Depends(require_token)):
+    from services.desktop_background import get_desktop_preferences_snapshot
+
+    return {"ok": True, **get_desktop_preferences_snapshot(force=force)}
+
+
+@app.post("/api/desktop/preferences")
+def desktop_preferences_update(payload: dict[str, Any] | None = None, _: bool = Depends(require_token)):
+    from services.desktop_background import update_desktop_preferences
+
+    try:
+        updated = update_desktop_preferences(payload)
+        desktop_batch_queue._sync_sleep_guard()
+        return {"ok": True, **updated}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
 @app.get("/api/desktop/notifications")
 def desktop_notifications_get(_: bool = Depends(require_token)):
-    return {"ok": True, **load_desktop_prefs()}
+    from services.desktop_background import get_desktop_preferences_snapshot
+
+    return {"ok": True, **get_desktop_preferences_snapshot()}
 
 
 @app.post("/api/desktop/notifications")
 def desktop_notifications_update(payload: dict[str, Any] | None = None, _: bool = Depends(require_token)):
+    from services.desktop_background import get_desktop_preferences_snapshot, update_desktop_preferences
+
     body = payload or {}
-    prefs = load_desktop_prefs()
-    if "notifications_enabled" in body:
-        prefs = save_desktop_prefs(notifications_enabled=bool(body["notifications_enabled"]))
+    update_desktop_preferences(body)
     if body.get("test"):
         notify_desktop(
             "ReupAI Desktop",
             "Thông báo Windows đang hoạt động! Bạn sẽ nhận tin ngay khi video xuất xong.",
             force=True,
         )
-    return {"ok": True, **prefs}
+    return {"ok": True, **get_desktop_preferences_snapshot()}
 
 
 @app.post("/api/discovery/search")

@@ -179,6 +179,10 @@ def _prepare_environment() -> None:
 
     apply_runtime_patches()
 
+    from services.desktop_background import apply_saved_desktop_environment
+
+    apply_saved_desktop_environment()
+
 
 def _dispatch_child_mode() -> bool:
     if len(sys.argv) < 2:
@@ -396,6 +400,11 @@ def run_desktop() -> int:
 
         desktop_controller.open_desktop()
 
+    def open_offline(_icon=None, _item=None):
+        from services.desktop_client import desktop_controller
+
+        desktop_controller.open_desktop("http://127.0.0.1:17888/offline")
+
     def open_web(_icon=None, _item=None):
         from services.desktop_client import desktop_controller
 
@@ -403,6 +412,42 @@ def run_desktop() -> int:
 
     def open_engine(_icon=None, _item=None):
         webbrowser.open("http://127.0.0.1:17888/")
+
+    def toggle_offline_mode(_icon=None, _item=None):
+        from services.desktop_background import update_desktop_preferences
+        from services.desktop_notifications import load_desktop_prefs
+
+        next_val = not bool(load_desktop_prefs().get("offline_mode", False))
+        update_desktop_preferences({"offline_mode": next_val})
+        notify_desktop(
+            "ReupAI — Chế độ Offline",
+            "Đã bật Chế độ Offline (chỉ dùng AI trên máy)." if next_val else "Đã tắt Chế độ Offline (dùng Cloud + Local).",
+            force=True,
+        )
+
+    def toggle_sleep_guard(_icon=None, _item=None):
+        from services.desktop_background import update_desktop_preferences
+        from services.desktop_notifications import load_desktop_prefs
+
+        next_val = not bool(load_desktop_prefs().get("prevent_sleep_while_busy", True))
+        update_desktop_preferences({"prevent_sleep_while_busy": next_val})
+
+    def toggle_autostart(_icon=None, _item=None):
+        from services.desktop_background import get_windows_autostart_enabled, update_desktop_preferences
+
+        next_val = not get_windows_autostart_enabled()
+        update_desktop_preferences({"autostart_background": next_val})
+        notify_desktop(
+            "ReupAI — Tự chạy nền",
+            "Sẽ tự chạy ngầm dưới khay đồng hồ khi mở Windows." if next_val else "Đã tắt tự khởi động cùng Windows.",
+            force=True,
+        )
+
+    def toggle_queue_pause(_icon=None, _item=None):
+        from services.batch_queue import desktop_batch_queue
+
+        paused = bool(desktop_batch_queue.snapshot().get("paused"))
+        desktop_batch_queue.control("resume" if paused else "pause")
 
     def open_outputs(_icon=None, _item=None):
         out = get_output_dir()
@@ -435,16 +480,43 @@ def run_desktop() -> int:
         restart_requested.set()
         stop_app()
 
+    def _is_offline_checked(_item=None) -> bool:
+        from services.desktop_notifications import load_desktop_prefs
+
+        return bool(load_desktop_prefs().get("offline_mode", False))
+
+    def _is_sleep_guard_checked(_item=None) -> bool:
+        from services.desktop_notifications import load_desktop_prefs
+
+        return bool(load_desktop_prefs().get("prevent_sleep_while_busy", True))
+
+    def _is_autostart_checked(_item=None) -> bool:
+        from services.desktop_background import get_windows_autostart_enabled
+
+        return get_windows_autostart_enabled()
+
+    def _is_queue_paused(_item=None) -> bool:
+        from services.batch_queue import desktop_batch_queue
+
+        return bool(desktop_batch_queue.snapshot().get("paused"))
+
     menu = Menu(
         MenuItem("Mở ứng dụng ReupAI", open_desktop, default=True),
+        MenuItem("Mở Studio Offline (Không cần mạng)", open_offline),
         MenuItem("Mở thư mục thành phẩm", open_outputs),
+        Menu.SEPARATOR,
+        MenuItem("Chế độ Offline (100% AI trên máy)", toggle_offline_mode, checked=_is_offline_checked),
+        MenuItem("Chống ngủ máy khi đang xử lý", toggle_sleep_guard, checked=_is_sleep_guard_checked),
+        MenuItem("Tự chạy ngầm khi mở Windows", toggle_autostart, checked=_is_autostart_checked),
+        MenuItem("Tạm dừng Hàng đợi", toggle_queue_pause, checked=_is_queue_paused),
+        Menu.SEPARATOR,
         MenuItem("Mở bản Web trên trình duyệt", open_web),
         MenuItem("Trạng thái Local Engine", open_engine),
         MenuItem("Kiểm tra bản cập nhật", open_updates),
         MenuItem("Mở thư mục log", open_logs),
         Menu.SEPARATOR,
-        MenuItem("Khởi động lại", restart_app),
-        MenuItem("Thoát", stop_app),
+        MenuItem("Khởi động lại Engine", restart_app),
+        MenuItem("Thoát (Tắt chạy nền)", stop_app),
     )
     icon = Icon("ReupAI", _load_icon(), "ReupAI Local Engine", menu)
     register_tray_notifier(lambda msg, title: icon.notify(msg, title))
@@ -490,6 +562,9 @@ def run_desktop() -> int:
     try:
         icon.run()
     finally:
+        from services.desktop_background import set_windows_sleep_guard
+
+        set_windows_sleep_guard(False)
         stop_requested.set()
         register_tray_notifier(None)
         current_srv = server_box.get("server")

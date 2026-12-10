@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from runtime_paths import get_data_dir
-from services.desktop_notifications import notify_desktop
+from services.desktop_background import apply_offline_env, set_windows_sleep_guard
+from services.desktop_notifications import load_desktop_prefs, notify_desktop
 from services.desktop_telemetry import get_hardware_snapshot
 
 
@@ -148,6 +149,19 @@ class DesktopBatchQueue:
         worker = self._worker
         if worker is not None and worker.is_alive() and worker is not threading.current_thread():
             worker.join(timeout=3.0)
+        set_windows_sleep_guard(False)
+
+    def _sync_sleep_guard(self) -> None:
+        prefs = load_desktop_prefs()
+        if not prefs.get("prevent_sleep_while_busy", True) or self._stop.is_set():
+            set_windows_sleep_guard(False)
+            return
+        with self._lock:
+            has_running = any(i.get("status") == "running" for i in self._items)
+            has_pending = (not self._paused) and any(
+                i.get("status") in {"queued", "scheduled"} for i in self._items
+            )
+        set_windows_sleep_guard(has_running or has_pending)
 
     def active_video_ids(self) -> set[str]:
         with self._lock:
@@ -453,115 +467,127 @@ class DesktopBatchQueue:
         return None
 
     def _loop(self) -> None:
-        while not self._stop.is_set():
-            self._wakeup.wait(timeout=3.0)
-            self._wakeup.clear()
-            if self._stop.is_set():
-                break
-
+        try:
             while not self._stop.is_set():
-                with self._lock:
-                    nxt = self._pick_next_locked(time.time())
-                    if nxt is None:
-                        break
-                    runner = self._runner
-                    if runner is None:
-                        break
+                self._sync_sleep_guard()
+                self._wakeup.wait(timeout=3.0)
+                self._wakeup.clear()
+                if self._stop.is_set():
+                    break
 
-                    # Hardware Auto-Throttle check before starting job
-                    hw = get_hardware_snapshot(force=True)
-                    requested = int(nxt.get("boost_level", 50))
-                    effective = requested
-                    if hw.get("should_throttle"):
-                        rec = int(hw.get("recommended_boost_level", 25))
-                        effective = min(requested, rec)
-                        nxt["throttled"] = True
-                        nxt["note"] = hw.get("throttle_reason") or "Tự hạ Boost GPU để bảo vệ máy."
-                        self._throttle_note = nxt["note"]
-                    else:
-                        nxt["throttled"] = False
-                        self._throttle_note = ""
-
-                    nxt["effective_boost_level"] = effective
-                    cfg = dict(nxt.get("config") or {})
-                    cfg["gpu_boost_level"] = effective
-                    cfg["boost_gpu"] = effective > 0
-                    nxt["config"] = cfg
-                    nxt["status"] = "running"
-                    nxt["started_at"] = time.time()
-                    nxt["error"] = ""
-                    item_copy = dict(nxt)
-                    self._save_state_locked()
-
-                failed_err = ""
-                was_cancelled = False
-                try:
-                    runner(item_copy)
-                except QueueItemCancelled:
-                    was_cancelled = True
-                except Exception as exc:
-                    failed_err = str(exc)[:300]
-
-                should_sleep_after = False
-                batch_finished = False
-                with self._lock:
-                    finished_entry: dict[str, Any] | None = None
-                    for it in self._items:
-                        if it.get("id") == item_copy["id"]:
-                            it["finished_at"] = time.time()
-                            if was_cancelled or it.get("cancel_requested"):
-                                was_cancelled = True
-                                it["status"] = "cancelled"
-                                it["stage"] = "Đã dừng theo yêu cầu"
-                                it["error"] = ""
-                                it["cancel_requested"] = False
-                            elif failed_err:
-                                it["status"] = "failed"
-                                it["error"] = failed_err
-                            else:
-                                it["status"] = "completed"
-                                it["progress"] = 100
-                                it["stage"] = "Hoàn tất"
-                                finished_entry = dict(it)
+                while not self._stop.is_set():
+                    self._sync_sleep_guard()
+                    with self._lock:
+                        nxt = self._pick_next_locked(time.time())
+                        if nxt is None:
                             break
-                    if finished_entry is not None:
-                        # Auto-remove completed videos from active queue once processed
-                        self._items = [it for it in self._items if it.get("id") != item_copy["id"]]
-                        self._recent_completed.append(finished_entry)
-                        self._recent_completed = self._recent_completed[-25:]
-                    remaining = [
-                        i for i in self._items if i.get("status") in {"queued", "scheduled", "running"}
-                    ]
-                    if not remaining:
-                        batch_finished = True
-                        if not failed_err and not was_cancelled and item_copy.get("post_action") == "sleep":
-                            should_sleep_after = True
-                    self._save_state_locked()
+                        runner = self._runner
+                        if runner is None:
+                            break
 
-                if was_cancelled:
-                    notify_desktop("ReupAI — Đã dừng xử lý", f"Đã dừng: {item_copy['title']}")
-                elif failed_err:
-                    notify_desktop("ReupAI — Lỗi xử lý video", f"{item_copy['title']}: {failed_err}")
-                elif batch_finished:
-                    notify_desktop(
-                        "ReupAI — Hoàn tất hàng đợi",
-                        f"Đã xử lý xong video cuối ({item_copy['title']}).",
-                    )
-                    if should_sleep_after:
+                        # Hardware Auto-Throttle check before starting job
+                        hw = get_hardware_snapshot(force=True)
+                        requested = int(nxt.get("boost_level", 50))
+                        effective = requested
+                        if hw.get("should_throttle"):
+                            rec = int(hw.get("recommended_boost_level", 25))
+                            effective = min(requested, rec)
+                            nxt["throttled"] = True
+                            nxt["note"] = hw.get("throttle_reason") or "Tự hạ Boost GPU để bảo vệ máy."
+                            self._throttle_note = nxt["note"]
+                        else:
+                            nxt["throttled"] = False
+                            self._throttle_note = ""
+
+                        nxt["effective_boost_level"] = effective
+                        cfg = dict(nxt.get("config") or {})
+                        cfg["gpu_boost_level"] = effective
+                        cfg["boost_gpu"] = effective > 0
+                        prefs = load_desktop_prefs()
+                        if prefs.get("offline_mode"):
+                            cfg["offline_mode"] = True
+                            apply_offline_env(True)
+                        nxt["config"] = cfg
+                        nxt["status"] = "running"
+                        nxt["started_at"] = time.time()
+                        nxt["error"] = ""
+                        item_copy = dict(nxt)
+                        self._save_state_locked()
+
+                    self._sync_sleep_guard()
+                    failed_err = ""
+                    was_cancelled = False
+                    try:
+                        runner(item_copy)
+                    except QueueItemCancelled:
+                        was_cancelled = True
+                    except Exception as exc:
+                        failed_err = str(exc)[:300]
+
+                    should_sleep_after = False
+                    batch_finished = False
+                    with self._lock:
+                        finished_entry: dict[str, Any] | None = None
+                        for it in self._items:
+                            if it.get("id") == item_copy["id"]:
+                                it["finished_at"] = time.time()
+                                if was_cancelled or it.get("cancel_requested"):
+                                    was_cancelled = True
+                                    it["status"] = "cancelled"
+                                    it["stage"] = "Đã dừng theo yêu cầu"
+                                    it["error"] = ""
+                                    it["cancel_requested"] = False
+                                elif failed_err:
+                                    it["status"] = "failed"
+                                    it["error"] = failed_err
+                                else:
+                                    it["status"] = "completed"
+                                    it["progress"] = 100
+                                    it["stage"] = "Hoàn tất"
+                                    finished_entry = dict(it)
+                                break
+                        if finished_entry is not None:
+                            # Auto-remove completed videos from active queue once processed
+                            self._items = [it for it in self._items if it.get("id") != item_copy["id"]]
+                            self._recent_completed.append(finished_entry)
+                            self._recent_completed = self._recent_completed[-25:]
+                        remaining = [
+                            i for i in self._items if i.get("status") in {"queued", "scheduled", "running"}
+                        ]
+                        if not remaining:
+                            batch_finished = True
+                            if not failed_err and not was_cancelled and item_copy.get("post_action") == "sleep":
+                                should_sleep_after = True
+                        self._save_state_locked()
+
+                    self._sync_sleep_guard()
+                    if was_cancelled:
+                        notify_desktop("ReupAI — Đã dừng xử lý", f"Đã dừng: {item_copy['title']}")
+                    elif failed_err:
+                        notify_desktop("ReupAI — Lỗi xử lý video", f"{item_copy['title']}: {failed_err}")
+                    elif batch_finished:
                         notify_desktop(
-                            "ReupAI — Chuẩn bị đưa máy vào chế độ ngủ",
-                            "Hàng đợi hẹn giờ đã xong. Máy sẽ tự Sleep sau 15 giây.",
-                            force=True,
+                            "ReupAI — Hoàn tất hàng đợi",
+                            f"Đã xử lý xong video cuối ({item_copy['title']}).",
                         )
-                        time.sleep(15.0)
-                        with self._lock:
-                            still_empty = not any(
-                                i.get("status") in {"queued", "scheduled", "running"} for i in self._items
+                        if should_sleep_after:
+                            set_windows_sleep_guard(False)
+                            notify_desktop(
+                                "ReupAI — Chuẩn bị đưa máy vào chế độ ngủ",
+                                "Hàng đợi hẹn giờ đã xong. Máy sẽ tự Sleep sau 15 giây.",
+                                force=True,
                             )
-                        if still_empty and not self._stop.is_set():
-                            _trigger_windows_sleep()
-                else:
-                    notify_desktop("ReupAI — Xong 1 video", f"Hoàn tất: {item_copy['title']}")
+                            time.sleep(15.0)
+                            with self._lock:
+                                still_empty = not any(
+                                    i.get("status") in {"queued", "scheduled", "running"} for i in self._items
+                                )
+                            if still_empty and not self._stop.is_set():
+                                _trigger_windows_sleep()
+                    else:
+                        notify_desktop("ReupAI — Xong 1 video", f"Hoàn tất: {item_copy['title']}")
+        finally:
+            set_windows_sleep_guard(False)
 
 
 desktop_batch_queue = DesktopBatchQueue()

@@ -21,25 +21,57 @@ def _prefs_path() -> Path:
     return path
 
 
+DEFAULT_DESKTOP_PREFS: dict[str, Any] = {
+    "notifications_enabled": True,
+    "offline_mode": False,
+    "keep_running_in_background": True,
+    "autostart_background": False,
+    "prevent_sleep_while_busy": True,
+}
+
+
 def load_desktop_prefs() -> dict[str, Any]:
     path = _prefs_path()
+    prefs = dict(DEFAULT_DESKTOP_PREFS)
     try:
         if path.is_file():
             raw = json.loads(path.read_text(encoding="utf-8"))
-            return {
-                "notifications_enabled": bool(raw.get("notifications_enabled", True)),
-            }
+            if isinstance(raw, dict):
+                for key, default_val in DEFAULT_DESKTOP_PREFS.items():
+                    if key in raw:
+                        prefs[key] = bool(raw.get(key))
+                    else:
+                        prefs[key] = bool(default_val)
     except Exception:
         pass
-    return {"notifications_enabled": True}
-
-
-def save_desktop_prefs(*, notifications_enabled: bool | None = None) -> dict[str, Any]:
-    prefs = load_desktop_prefs()
-    if notifications_enabled is not None:
-        prefs["notifications_enabled"] = bool(notifications_enabled)
-    _prefs_path().write_text(json.dumps(prefs, ensure_ascii=False, indent=2), encoding="utf-8")
     return prefs
+
+
+def save_desktop_prefs(
+    *,
+    notifications_enabled: bool | None = None,
+    offline_mode: bool | None = None,
+    keep_running_in_background: bool | None = None,
+    autostart_background: bool | None = None,
+    prevent_sleep_while_busy: bool | None = None,
+) -> dict[str, Any]:
+    with _LOCK:
+        prefs = load_desktop_prefs()
+        updates = {
+            "notifications_enabled": notifications_enabled,
+            "offline_mode": offline_mode,
+            "keep_running_in_background": keep_running_in_background,
+            "autostart_background": autostart_background,
+            "prevent_sleep_while_busy": prevent_sleep_while_busy,
+        }
+        for key, val in updates.items():
+            if val is not None:
+                prefs[key] = bool(val)
+        path = _prefs_path()
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(prefs, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+        return prefs
 
 
 def register_tray_notifier(callback: Callable[[str, str], None] | None) -> None:

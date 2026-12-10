@@ -26,6 +26,14 @@ export function DesktopControlCenter({ client, connected, supported }) {
   const [storage, setStorage] = useState(null);
   const [queue, setQueue] = useState(null);
   const [notifyEnabled, setNotifyEnabled] = useState(true);
+  const [prefs, setPrefs] = useState({
+    offline_mode: false,
+    keep_running_in_background: true,
+    autostart_background: false,
+    prevent_sleep_while_busy: true,
+    sleep_guard_active: false,
+    offline_capabilities: null,
+  });
   const [scheduleTime, setScheduleTime] = useState("");
   const [sleepWhenDone, setSleepWhenDone] = useState(false);
   const [busyAction, setBusyAction] = useState("");
@@ -44,6 +52,15 @@ export function DesktopControlCenter({ client, connected, supported }) {
       setStorage(st);
       setQueue(q);
       setNotifyEnabled(nf?.notifications_enabled !== false);
+      setPrefs((prev) => ({
+        ...prev,
+        offline_mode: Boolean(nf?.offline_mode),
+        keep_running_in_background: nf?.keep_running_in_background !== false,
+        autostart_background: Boolean(nf?.autostart_background),
+        prevent_sleep_while_busy: nf?.prevent_sleep_while_busy !== false,
+        sleep_guard_active: Boolean(nf?.sleep_guard_active),
+        offline_capabilities: nf?.offline_capabilities || prev.offline_capabilities,
+      }));
     } catch {
       // ignore transient polling errors
     }
@@ -159,6 +176,41 @@ export function DesktopControlCenter({ client, connected, supported }) {
       if (test) setNotice("Đã gửi thông báo thử tới góc màn hình Windows.");
     } catch (err) {
       setNotice(err?.message || "Không cập nhật được cài đặt thông báo.");
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const updateDesktopPref = async (patch, successMessage = "") => {
+    const key = Object.keys(patch || {})[0] || "pref";
+    setBusyAction(`pref:${key}`);
+    setNotice("");
+    try {
+      let res;
+      try {
+        res = await client.json("/api/desktop/preferences", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+      } catch (err) {
+        if (err?.status === 404) {
+          throw new Error("Hãy cập nhật hoặc khởi động lại Local Engine bản mới để dùng Chế độ Offline & Chạy nền.");
+        }
+        throw err;
+      }
+      setNotifyEnabled(res?.notifications_enabled !== false);
+      setPrefs({
+        offline_mode: Boolean(res?.offline_mode),
+        keep_running_in_background: res?.keep_running_in_background !== false,
+        autostart_background: Boolean(res?.autostart_background),
+        prevent_sleep_while_busy: res?.prevent_sleep_while_busy !== false,
+        sleep_guard_active: Boolean(res?.sleep_guard_active),
+        offline_capabilities: res?.offline_capabilities || null,
+      });
+      if (successMessage) setNotice(successMessage);
+    } catch (err) {
+      setNotice(err?.message || "Không cập nhật được cấu hình chạy nền / Offline.");
     } finally {
       setBusyAction("");
     }
@@ -353,14 +405,78 @@ export function DesktopControlCenter({ client, connected, supported }) {
           )}
         </div>
 
-        {/* 4. System Tray, Notifications & Crash Recovery */}
+        {/* 4. Offline Mode, Background Runner, Tray & Crash Recovery */}
         <div style={{ padding: "12px 14px", borderRadius: "10px 3px 10px 3px", border: "1px solid rgb(255 255 255 / 9%)", background: "#111114" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-            <strong style={{ fontSize: "13px" }}>Khay hệ thống &amp; Tự phục hồi</strong>
-            <span className="setting-status">Đang bảo vệ</span>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "8px", flexWrap: "wrap" }}>
+            <strong style={{ fontSize: "13px" }}>Chế độ Offline &amp; Giữ chạy nền</strong>
+            <span className="setting-status">
+              {prefs.sleep_guard_active ? "Đang giữ máy thức" : prefs.keep_running_in_background ? "Đang chạy nền" : "Đang bảo vệ"}
+            </span>
           </div>
-          <div className="setting-row"><span>Khay hệ thống Windows</span><strong>Hoạt động (chạy nền)</strong></div>
-          <div className="setting-row"><span>Tự phục hồi khi lỗi Engine</span><strong>Bật (Checkpoint + Auto-restart)</strong></div>
+          <div className="setting-row">
+            <span>Chế độ Offline (100% AI cục bộ)</span>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={prefs.offline_mode}
+                onChange={(e) =>
+                  updateDesktopPref(
+                    { offline_mode: e.target.checked },
+                    e.target.checked
+                      ? "Đã bật Chế độ Offline: dùng Whisper, VieNeu-TTS ONNX & dịch cục bộ không cần cloud."
+                      : "Đã tắt Chế độ Offline: khôi phục dịch & giọng nói kết hợp Cloud.",
+                  )
+                }
+                disabled={!connected || busyAction === "pref:offline_mode"}
+              />
+              <strong style={{ color: prefs.offline_mode ? "#fca5a5" : undefined }}>
+                {prefs.offline_mode ? "Đang bật" : "Đang tắt"}
+              </strong>
+            </label>
+          </div>
+          <div className="setting-row">
+            <span>Giữ chạy nền dưới khay đồng hồ</span>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={prefs.keep_running_in_background}
+                onChange={(e) => updateDesktopPref({ keep_running_in_background: e.target.checked })}
+                disabled={!connected || busyAction === "pref:keep_running_in_background"}
+              />
+              <strong>{prefs.keep_running_in_background ? "Bật (Khay hệ thống)" : "Tắt"}</strong>
+            </label>
+          </div>
+          <div className="setting-row">
+            <span>Tự chạy ngầm cùng Windows</span>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={prefs.autostart_background}
+                onChange={(e) =>
+                  updateDesktopPref(
+                    { autostart_background: e.target.checked },
+                    e.target.checked
+                      ? "Đã đăng ký tự khởi động ẩn dưới khay đồng hồ khi mở Windows."
+                      : "Đã tắt tự khởi động ngầm cùng Windows.",
+                  )
+                }
+                disabled={!connected || busyAction === "pref:autostart_background"}
+              />
+              <strong>{prefs.autostart_background ? "Đang bật" : "Đang tắt"}</strong>
+            </label>
+          </div>
+          <div className="setting-row">
+            <span>Chống Windows ngủ khi đang chạy</span>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={prefs.prevent_sleep_while_busy}
+                onChange={(e) => updateDesktopPref({ prevent_sleep_while_busy: e.target.checked })}
+                disabled={!connected || busyAction === "pref:prevent_sleep_while_busy"}
+              />
+              <strong>{prefs.prevent_sleep_while_busy ? "Bật (Keep-Awake)" : "Tắt"}</strong>
+            </label>
+          </div>
           <div className="setting-row">
             <span>Thông báo Windows khi xong</span>
             <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
@@ -368,10 +484,39 @@ export function DesktopControlCenter({ client, connected, supported }) {
               <strong>{notifyEnabled ? "Đang bật" : "Đang tắt"}</strong>
             </label>
           </div>
-          <div style={{ display: "flex", gap: "8px", marginTop: "10px" }}>
+          {prefs.offline_capabilities && (
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "8px" }}>
+              {[
+                ["Whisper STT", prefs.offline_capabilities.whisper_stt],
+                ["OCR", prefs.offline_capabilities.ocr],
+                ["VieNeu-TTS ONNX", prefs.offline_capabilities.vietnamese_tts],
+                ["Xóa chữ AI", prefs.offline_capabilities.inpainting],
+                ["NLLB Offline", prefs.offline_capabilities.nllb_cached],
+              ].map(([label, ok]) => (
+                <span
+                  key={label}
+                  style={{
+                    fontSize: "10.5px",
+                    fontWeight: 600,
+                    padding: "2px 7px",
+                    borderRadius: "6px 2px 6px 2px",
+                    border: `1px solid ${ok ? "rgb(239 68 68 / 42%)" : "rgb(255 255 255 / 12%)"}`,
+                    background: ok ? "rgb(220 38 38 / 15%)" : "rgb(255 255 255 / 4%)",
+                    color: ok ? "#fecaca" : "#94a3b8",
+                  }}
+                >
+                  {ok ? "✓" : "•"} {label}
+                </span>
+              ))}
+            </div>
+          )}
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "10px" }}>
             <button className="btn" type="button" onClick={() => toggleNotifications(notifyEnabled, true)} disabled={!connected || busyAction === "notify:test"}>
               Gửi thông báo thử
             </button>
+            <a className="btn" href="http://127.0.0.1:17888/offline" target="_blank" rel="noopener noreferrer">
+              Mở Studio Offline →
+            </a>
           </div>
         </div>
       </div>
