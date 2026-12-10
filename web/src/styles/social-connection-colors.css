@@ -40,6 +40,7 @@ html[data-theme="light"] body.theme-xports .mxh-connect-bar .mxh-logo-btn.is-tik
 }
 
 html[data-theme] body.theme-xports .mxh-connect-bar .mxh-logo-btn {
+  border-radius: 9px 2px 9px 2px !important;
   background: color-mix(in srgb, var(--platform-color) var(--social-tint), var(--ds-surface));
   border-color: color-mix(in srgb, var(--platform-color) var(--social-border), var(--ds-border));
   color: var(--ds-text);
