@@ -15973,52 +15973,162 @@ if (v137SourceInput) {
 const ready = initializeV13().then(async () => {
     const params = new URLSearchParams(window.location.search);
     const id = params.get('video');
-    if (!id) return;
-    const [data, downloads] = await Promise.all([
-        // Search in the maximum range accepted by the Local Engine. The API
-        // filters this query after selecting rows, so the default 500 can miss
-        // a valid older video when the library has grown beyond that window.
-        apiJson('/api/library/videos?q=' + encodeURIComponent(id) + '&limit=2000'),
-        apiJson('/api/library/downloads'),
-    ]);
-    const stored = (data.videos || []).find(item => item.video_id === id);
-    const local = (downloads.videos || []).find(item => item.video_id === id);
-    let video = stored || local ? {
-        ...local, ...stored,
-        title: stored?.title && stored.title !== id ? stored.title : local?.title || stored?.title || id,
-        cover_url: stored?.cover_url || local?.cover_url || '',
-        url: stored?.url || local?.source_url || '',
-        downloaded: !!local || !!stored?.downloaded,
-    } : null;
-    if (!video) {
-        // Library cards can outlive their local DB row (or refer to a video
-        // that has never been downloaded). Resolve a recognizable platform
-        // ID directly instead of failing before the user can process it.
-        const directUrl = videoUrlForIdentity(id);
-        const sourceInput = document.getElementById('sourceUrl');
-        const sourceMode = document.getElementById('sourceInputMode');
-        if (directUrl && sourceInput && sourceMode) {
-            sourceInput.value = directUrl;
-            sourceInput.dispatchEvent(new Event('input', { bubbles: true }));
-            sourceMode.value = 'video';
-            await loadVideos(true);
-            const inspected = currentVideos.find(item => item.video_id === id) || currentVideos[0];
-            if (inspected && inspected.video_id === id) video = inspected;
-            else {
-                const detail = document.getElementById('info')?.textContent?.trim();
-                throw new Error(detail || `Không nhận diện được ${id}. Video có thể đã bị xóa, giới hạn quyền xem hoặc nguồn đang tạm lỗi.`);
+    if (id) {
+        const [data, downloads] = await Promise.all([
+            // Search in the maximum range accepted by the Local Engine. The API
+            // filters this query after selecting rows, so the default 500 can miss
+            // a valid older video when the library has grown beyond that window.
+            apiJson('/api/library/videos?q=' + encodeURIComponent(id) + '&limit=2000'),
+            apiJson('/api/library/downloads'),
+        ]);
+        const stored = (data.videos || []).find(item => item.video_id === id);
+        const local = (downloads.videos || []).find(item => item.video_id === id);
+        let video = stored || local ? {
+            ...local, ...stored,
+            title: stored?.title && stored.title !== id ? stored.title : local?.title || stored?.title || id,
+            cover_url: stored?.cover_url || local?.cover_url || '',
+            url: stored?.url || local?.source_url || '',
+            downloaded: !!local || !!stored?.downloaded,
+        } : null;
+        if (!video) {
+            // Library cards can outlive their local DB row (or refer to a video
+            // that has never been downloaded). Resolve a recognizable platform
+            // ID directly instead of failing before the user can process it.
+            const directUrl = videoUrlForIdentity(id);
+            const sourceInput = document.getElementById('sourceUrl');
+            const sourceMode = document.getElementById('sourceInputMode');
+            if (directUrl && sourceInput && sourceMode) {
+                sourceInput.value = directUrl;
+                sourceInput.dispatchEvent(new Event('input', { bubbles: true }));
+                sourceMode.value = 'video';
+                await loadVideos(true);
+                const inspected = currentVideos.find(item => item.video_id === id) || currentVideos[0];
+                if (inspected && inspected.video_id === id) video = inspected;
+                else {
+                    const detail = document.getElementById('info')?.textContent?.trim();
+                    throw new Error(detail || `Không nhận diện được ${id}. Video có thể đã bị xóa, giới hạn quyền xem hoặc nguồn đang tạm lỗi.`);
+                }
+            } else {
+                throw new Error(`Không tìm thấy ${id} trong thư viện trên máy. Hãy đồng bộ lại nguồn hoặc mở link video để nhận diện trực tiếp.`);
             }
-        } else {
-            throw new Error(`Không tìm thấy ${id} trong thư viện trên máy. Hãy đồng bộ lại nguồn hoặc mở link video để nhận diện trực tiếp.`);
         }
+        currentView = 'source';
+        currentVideos = [video]; currentPage = 1; sourceTotal = 1; totalPages = 1; remoteHasMore = false;
+        renderVideos(); updateViewLabel(video.downloaded ? 'Video local' : 'Video lẻ'); updateSourceInfo(video.title || id);
+        const mode = params.get('mode');
+        if (mode === 'subtitle' || mode === 'voiceover') {
+            const card = document.querySelector('[data-video-id="' + CSS.escape(id) + '"]');
+            if (card) await openProcessConfig(video, card, mode);
+        }
+        return;
     }
-    currentView = 'source';
-    currentVideos = [video]; currentPage = 1; sourceTotal = 1; totalPages = 1; remoteHasMore = false;
-    renderVideos(); updateViewLabel(video.downloaded ? 'Video local' : 'Video lẻ'); updateSourceInfo(video.title || id);
-    const mode = params.get('mode');
-    if (mode === 'subtitle' || mode === 'voiceover') {
-        const card = document.querySelector('[data-video-id="' + CSS.escape(id) + '"]');
-        if (card) await openProcessConfig(video, card, mode);
+
+    let pendingUrlData = null;
+    try {
+        const rawPending = window.sessionStorage?.getItem('reupai:pending-source-url');
+        if (rawPending) {
+            window.sessionStorage.removeItem('reupai:pending-source-url');
+            if (rawPending.trim().startsWith('{')) {
+                const parsedPending = JSON.parse(rawPending);
+                if (parsedPending && (!parsedPending.createdAt || (Date.now() - Number(parsedPending.createdAt)) < 15 * 60 * 1000)) {
+                    pendingUrlData = parsedPending;
+                }
+            } else {
+                pendingUrlData = { url: rawPending.trim(), mode: '', inputMode: '', video: null };
+            }
+        }
+    } catch {
+        try { window.sessionStorage?.removeItem('reupai:pending-source-url'); } catch {}
+    }
+
+    const urlParam = (params.get('url') || '').trim();
+    const rawTargetUrl = String(pendingUrlData?.url || urlParam || '').trim();
+    if (!rawTargetUrl) return;
+
+    const preparedUrl = prepareSourceInput(rawTargetUrl);
+    const openMode = String(params.get('mode') || pendingUrlData?.mode || '').trim().toLowerCase();
+    const reqInputMode = String(params.get('input') || pendingUrlData?.inputMode || '').trim().toLowerCase();
+    const resolvedInputMode = reqInputMode === 'channel'
+        ? 'channel'
+        : (reqInputMode === 'video' || isDirectVideoInput(preparedUrl) ? 'video' : 'channel');
+    const seedVideo = pendingUrlData?.video && pendingUrlData.video.video_id ? pendingUrlData.video : null;
+
+    const sourceInput = document.getElementById('sourceUrl');
+    const sourceMode = document.getElementById('sourceInputMode');
+    if (sourceInput) {
+        sourceInput.value = preparedUrl;
+        sourceInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    if (sourceMode) {
+        sourceMode.value = resolvedInputMode;
+    }
+
+    if (resolvedInputMode === 'video' && seedVideo) {
+        const vid = String(seedVideo.video_id).trim();
+        const [libRes, dlRes] = await Promise.allSettled([
+            apiJson('/api/library/videos?q=' + encodeURIComponent(vid) + '&limit=50'),
+            apiJson('/api/library/downloads'),
+        ]);
+        const stored = libRes.status === 'fulfilled'
+            ? (libRes.value?.videos || []).find(item => item.video_id === vid)
+            : null;
+        const local = dlRes.status === 'fulfilled'
+            ? (dlRes.value?.videos || []).find(item => item.video_id === vid)
+            : null;
+        const hydratedVideo = {
+            ...seedVideo,
+            ...local,
+            ...stored,
+            video_id: vid,
+            title: stored?.title && stored.title !== vid ? stored.title : (seedVideo.title || local?.title || vid),
+            cover_url: seedVideo.cover_url || stored?.cover_url || local?.cover_url || '',
+            cover_path: seedVideo.cover_path || stored?.cover_path || '',
+            url: preparedUrl || stored?.url || seedVideo.url || '',
+            downloaded: Boolean(local || stored?.downloaded),
+            channel: 'default',
+            channel_key: stored?.channel_key || 'default',
+        };
+        currentView = 'direct';
+        currentVideos = [hydratedVideo];
+        lastLoadedSourceUrl = preparedUrl;
+        lastLoadedInputMode = 'video';
+        sourceTotal = 1;
+        totalPages = 1;
+        remoteHasMore = false;
+        renderVideos();
+        updateViewLabel(hydratedVideo.downloaded ? 'Video local' : 'Video lẻ');
+        updateSourceInfo(`Đã nạp video: ${hydratedVideo.title}`);
+        updateFollowSourceButton();
+        saveSourceSession();
+        saveUiState();
+        if (openMode === 'subtitle' || openMode === 'voiceover') {
+            try {
+                const nextParams = new URLSearchParams(window.location.search);
+                if (nextParams.has('mode')) {
+                    nextParams.delete('mode');
+                    const nextSearch = nextParams.toString();
+                    window.history?.replaceState(null, '', `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`);
+                }
+            } catch {}
+            const card = document.querySelector('[data-video-id="' + CSS.escape(vid) + '"]');
+            if (card) await openProcessConfig(hydratedVideo, card, openMode);
+        }
+        return;
+    }
+
+    await loadVideos(true);
+    if ((openMode === 'subtitle' || openMode === 'voiceover') && currentVideos.length > 0) {
+        const targetVideo = currentVideos[0];
+        try {
+            const nextParams = new URLSearchParams(window.location.search);
+            if (nextParams.has('mode')) {
+                nextParams.delete('mode');
+                const nextSearch = nextParams.toString();
+                window.history?.replaceState(null, '', `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`);
+            }
+        } catch {}
+        const card = document.querySelector('[data-video-id="' + CSS.escape(targetVideo.video_id) + '"]');
+        if (card) await openProcessConfig(targetVideo, card, openMode);
     }
 });
 
@@ -16041,7 +16151,7 @@ document.addEventListener('reupai:assistant-source', async event => {
         input.dispatchEvent(new Event('input', { bubbles: true }));
         inputMode.value = 'video';
         await loadVideos(true);
-        if (lastLoadedSourceUrl !== parsed.href || currentVideos.length !== 1) {
+        if (!currentVideos.length) {
             throw new Error(document.getElementById('info')?.textContent || 'Chưa nhận diện được video từ link này.');
         }
         const video = currentVideos[0];

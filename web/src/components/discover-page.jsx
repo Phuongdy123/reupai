@@ -490,11 +490,44 @@ export function DiscoverPage() {
     }
   };
 
-  const openInSources = (videoUrl) => {
+  const openInSources = (videoUrl, { video = null, mode = "", inputMode = "" } = {}) => {
+    const targetUrl = String(videoUrl || video?.url || "").trim();
+    if (!targetUrl) return;
+    const resolvedInputMode = inputMode || (video ? "video" : "");
+    const resolvedMode = mode || "";
     try {
-      window.sessionStorage.setItem("reupai:pending-source-url", videoUrl);
+      window.sessionStorage.setItem(
+        "reupai:pending-source-url",
+        JSON.stringify({
+          url: targetUrl,
+          mode: resolvedMode,
+          inputMode: resolvedInputMode,
+          video: video
+            ? {
+                video_id: String(video.video_id || "").trim(),
+                title: String(video.title || video.video_id || ""),
+                cover_url: String(video.thumbnail || video.cover_url || ""),
+                cover_path: String(video.cover_path || ""),
+                url: targetUrl,
+                platform: String(video.platform || (source === "youtube" ? "youtube" : "bilibili")),
+                duration: Number(video.duration || 0),
+                duration_seconds: Number(video.duration || 0),
+                play_count: Number(video.view_count || video.play_count || 0),
+                like_count: Number(video.like_count || 0),
+                source_name: String(video.channel || video.platform_label || ""),
+                channel: "default",
+                channel_key: "default",
+                published_at: video.upload_date || video.published_at || "",
+              }
+            : null,
+          createdAt: Date.now(),
+        }),
+      );
     } catch {}
-    router.push(`/sources?url=${encodeURIComponent(videoUrl)}`);
+    const qs = new URLSearchParams({ url: targetUrl });
+    if (resolvedMode) qs.set("mode", resolvedMode);
+    if (resolvedInputMode) qs.set("input", resolvedInputMode);
+    router.push(`/sources?${qs.toString()}`);
   };
 
   const sendToStudio = (targetPath) => {
@@ -1246,7 +1279,7 @@ export function DiscoverPage() {
                     )}
 
                     <div style={{ display: "flex", gap: "6px", marginTop: "auto", paddingTop: "6px", flexWrap: "wrap" }}>
-                      <button type="button" className="btn primary" style={{ flex: 1, fontSize: "11.5px", minHeight: "30px" }} onClick={() => v.is_series_collection ? openSeriesList(v) : openInSources(v.url)}>
+                      <button type="button" className="btn primary" style={{ flex: 1, fontSize: "11.5px", minHeight: "30px" }} onClick={() => v.is_series_collection ? openSeriesList(v) : openInSources(v.url, { video: v, mode: "voiceover" })}>
                         {v.is_series_collection ? "Xem danh sách tập" : "Làm Vietsub / Voice"}
                       </button>
                       {!v.is_series_collection && v.is_series && (
@@ -1379,7 +1412,7 @@ export function DiscoverPage() {
                       </button>
                     )}
                     {(seriesModal.channel_url || seriesModal.series_url) && (
-                      <button type="button" className="btn" onClick={() => openInSources(seriesModal.channel_url || seriesModal.series_url)}>
+                      <button type="button" className="btn" onClick={() => openInSources(seriesModal.channel_url || seriesModal.series_url, { inputMode: "channel" })}>
                         Mở trong Nguồn video
                       </button>
                     )}
@@ -1455,7 +1488,7 @@ export function DiscoverPage() {
                         </>
                       )}
                       {(seriesModal.channel_url || seriesModal.series_url) && (
-                        <button type="button" className="btn" onClick={() => openInSources(seriesModal.channel_url || seriesModal.series_url)}>
+                        <button type="button" className="btn" onClick={() => openInSources(seriesModal.channel_url || seriesModal.series_url, { inputMode: "channel" })}>
                           Mở kênh trong Nguồn video
                         </button>
                       )}
@@ -1495,7 +1528,7 @@ export function DiscoverPage() {
                               {ep.duration > 0 ? formatDuration(ep.duration) : ""}{ep.view_count > 0 ? ` · ${formatViews(ep.view_count)} view` : ""}
                             </small>
                           </div>
-                          <button type="button" className="btn primary" style={{ fontSize: "11px", minHeight: "28px", padding: "0 10px" }} onClick={() => openInSources(ep.url)}>
+                          <button type="button" className="btn primary" style={{ fontSize: "11px", minHeight: "28px", padding: "0 10px" }} onClick={() => openInSources(ep.url, { video: ep, mode: "voiceover" })}>
                             Làm Vietsub / Voice
                           </button>
                         </div>
