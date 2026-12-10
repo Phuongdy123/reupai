@@ -337,17 +337,17 @@ html[data-theme="light"] body.theme-xports :is(.dashboard-create, .assistant-sen
 }
 
 html[data-theme="light"] body.theme-xports .source-bar #syncSourceBtn {
-  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%) !important;
-  border-color: #dc2626 !important;
+  background: #18181b !important;
+  border-color: #18181b !important;
   color: #ffffff !important;
-  box-shadow: 0 6px 18px rgba(220, 38, 38, 0.26) !important;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14) !important;
 }
 
 html[data-theme="light"] body.theme-xports .source-bar #syncSourceBtn:hover:not(:disabled) {
-  background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%) !important;
-  border-color: #b91c1c !important;
+  background: #09090b !important;
+  border-color: #09090b !important;
   color: #ffffff !important;
-  box-shadow: 0 8px 22px rgba(220, 38, 38, 0.34) !important;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.2) !important;
 }
 
 html[data-theme="light"] body.theme-xports #processConfigDialog .process-config-actions .btn:not(.primary) {

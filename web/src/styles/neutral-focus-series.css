@@ -30,7 +30,7 @@ body.theme-xports :is(input, select, textarea):not(.assistant-composer textarea)
 body.theme-xports :is(.search-field, .files-search-field, .auth-input-wrap, .assistant-composer):focus-within {
   border-color: var(--ds-focus-color) !important;
   outline: none !important;
-  box-shadow: 0 0 0 2px rgb(239 68 68 / 14%) !important;
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 14%) !important;
 }
 
 body.theme-xports :is(.assistant-composer textarea, .search-field input, .files-search-field input, .auth-input-wrap input, .guest-source-input input, .guest-browse-search input):is(:hover, :focus, :focus-visible) {
