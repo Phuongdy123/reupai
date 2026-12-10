@@ -68,7 +68,7 @@ export function DiscoverPage() {
   const connected = status === "connected";
 
   const [source, setSource] = useState("cn");
-  const [query, setQuery] = useState("tổng tài");
+  const [query, setQuery] = useState("");
   const [cnPlatforms, setCnPlatforms] = useState(["bilibili", "douyin", "rednote"]);
   const [preferSeries, setPreferSeries] = useState(true);
   const [searchLang, setSearchLang] = useState("vi");
@@ -106,8 +106,11 @@ export function DiscoverPage() {
       if (raw) {
         const saved = JSON.parse(raw);
         if (saved && (!saved.savedAt || (Date.now() - Number(saved.savedAt)) < DISCOVER_SESSION_TTL_MS)) {
+          const hasSavedResults = Boolean(saved.result && Array.isArray(saved.result.videos) && saved.result.videos.length > 0);
           if (typeof saved.source === "string") setSource(saved.source);
-          if (typeof saved.query === "string" && saved.query.trim()) setQuery(saved.query);
+          if (typeof saved.query === "string" && (hasSavedResults || saved.query.trim() !== "tổng tài")) {
+            setQuery(saved.query);
+          }
           if (Array.isArray(saved.cnPlatforms) && saved.cnPlatforms.length) setCnPlatforms(saved.cnPlatforms);
           if (typeof saved.preferSeries === "boolean") setPreferSeries(saved.preferSeries);
           if (typeof saved.searchLang === "string") setSearchLang(saved.searchLang);
@@ -234,7 +237,10 @@ export function DiscoverPage() {
 
   const runSearch = async (overrideQuery = null, overrideOpts = {}) => {
     const q = (overrideQuery !== null ? overrideQuery : query).trim();
-    if (!q) return;
+    if (!q) {
+      setError("Hãy nhập từ khóa muốn tìm hoặc bấm một gợi ý bên dưới.");
+      return;
+    }
     if (!connected || !client) {
       setError("Hãy kết nối Local Engine trước khi tìm video.");
       return;
@@ -355,18 +361,14 @@ export function DiscoverPage() {
 
   const switchSource = (nextSource) => {
     if (nextSource === source) return;
-    const prevDefaults = QUICK_TOPICS[source] || [];
     const trimmed = query.trim();
-    const keepCustom = trimmed && !prevDefaults.includes(trimmed);
-    const nextQ = keepCustom ? trimmed : (QUICK_TOPICS[nextSource]?.[0] || trimmed);
     setSource(nextSource);
-    setQuery(nextQ);
     setPage(1);
     setHasMore(false);
     setError("");
     setNotice("");
-    if (connected && client && nextQ) {
-      void runSearch(nextQ, { source: nextSource });
+    if (connected && client && trimmed) {
+      void runSearch(trimmed, { source: nextSource });
     } else {
       setResult(null);
       lastSearchPayload.current = null;
@@ -639,21 +641,48 @@ export function DiscoverPage() {
           onSubmit={(e) => { e.preventDefault(); runSearch(); }}
           style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "10px" }}
         >
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Nhập chủ đề tiếng Việt (VD: tổng tài, hoạt hình tiên hiệp, xuyên không…)"
-            style={{
-              flex: "1 1 260px",
-              minHeight: "38px",
-              padding: "0 12px",
-              borderRadius: "8px 2px 8px 2px",
-              border: "1px solid rgb(255 255 255 / 14%)",
-              background: "#0d0d10",
-              color: "#f8fafc",
-              fontSize: "13px",
-            }}
-          />
+          <div style={{ flex: "1 1 260px", position: "relative", display: "flex", alignItems: "center" }}>
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Nhập chủ đề muốn tìm (tiếng Việt, Trung, Anh…) hoặc chọn gợi ý bên dưới"
+              style={{
+                width: "100%",
+                minHeight: "38px",
+                padding: query ? "0 34px 0 12px" : "0 12px",
+                borderRadius: "8px 2px 8px 2px",
+                border: "1px solid rgb(255 255 255 / 14%)",
+                background: "#0d0d10",
+                color: "#f8fafc",
+                fontSize: "13px",
+              }}
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="Xóa từ khóa tìm kiếm"
+                onClick={() => { setQuery(""); setError(""); }}
+                title="Xóa từ khóa"
+                style={{
+                  position: "absolute",
+                  right: "8px",
+                  width: "22px",
+                  height: "22px",
+                  display: "grid",
+                  placeItems: "center",
+                  borderRadius: "6px 2px 6px 2px",
+                  border: "1px solid rgb(255 255 255 / 12%)",
+                  background: "rgb(255 255 255 / 6%)",
+                  color: "#cbd5e1",
+                  fontSize: "13px",
+                  lineHeight: 1,
+                  cursor: "pointer",
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
           {source === "youtube" && (
             <select
               value={searchLang}

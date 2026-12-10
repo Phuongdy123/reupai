@@ -1404,8 +1404,13 @@ export function StudioPage({ mode = "youtube" }) {
                     aria-pressed={hotSort === k}
                     onClick={() => {
                       setHotSort(k);
-                      const kw = sourceUrl.trim() && !/^https?:\/\//i.test(sourceUrl.trim()) ? sourceUrl.trim() : "tổng tài";
-                      void searchHotInStudio(kw, { sort: k });
+                      const rawKw = sourceUrl.trim();
+                      const kw = (rawKw && !/^https?:\/\//i.test(rawKw))
+                        ? rawKw
+                        : String(hotLastPayloadRef.current?.query || "").trim();
+                      if (kw) {
+                        void searchHotInStudio(kw, { sort: k });
+                      }
                     }}
                     style={{
                       padding: "3px 9px",
