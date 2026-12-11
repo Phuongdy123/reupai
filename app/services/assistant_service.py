@@ -9,12 +9,15 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import os
 import re
 import threading
 import time
 
 import requests
+from dotenv import dotenv_values
 
+from runtime_paths import get_config_dir
 from services.gemini_oauth import authorized_request, get_credentials, get_project_id, status as oauth_status
 
 _IMAGE_PATTERN = re.compile(r"^data:(image/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$")
@@ -130,6 +133,19 @@ def _safe_settings(raw: object, mode: str) -> dict[str, object]:
     return settings
 
 
+def _configured_gemini_api_key() -> str:
+    env_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if env_key:
+        return env_key
+    try:
+        config_path = get_config_dir() / "engine.env"
+        if config_path.is_file():
+            return str(dotenv_values(config_path).get("GEMINI_API_KEY") or "").strip()
+    except (OSError, UnicodeError):
+        pass
+    return ""
+
+
 def ask_assistant(*, message: str, kind: str = "question", mode: str = "subtitle",
                   image_data: str | None = None, video_context: dict | None = None) -> dict:
     message = message.strip()
@@ -138,12 +154,13 @@ def ask_assistant(*, message: str, kind: str = "question", mode: str = "subtitle
     if kind not in {"question", "config", "blur_sample"} or mode not in {"subtitle", "voiceover"}:
         raise ValueError("Loại yêu cầu không hợp lệ.")
     credentials = get_credentials()
-    if not credentials or not credentials.token:
-        temporary = oauth_status().get("temporary_error")
-        raise RuntimeError("Chưa làm mới được phiên Google. Kiểm tra Internet rồi thử lại." if temporary
-                           else "Cần kết nối lại Google cho Gemini trong Cài đặt.")
-    project_id = get_project_id()
-    if not project_id:
+    project_id = get_project_id() if (credentials and credentials.token) else None
+    api_key = "" if (credentials and credentials.token and project_id) else _configured_gemini_api_key()
+    if not ((credentials and credentials.token and project_id) or api_key):
+        if not credentials or not credentials.token:
+            temporary = oauth_status().get("temporary_error")
+            raise RuntimeError("Chưa làm mới được phiên Google. Kiểm tra Internet rồi thử lại." if temporary
+                               else "Cần kết nối lại Google cho Gemini trong Cài đặt.")
         raise RuntimeError("Hãy chọn Google Cloud project trong Cài đặt để dùng Gemini.")
 
     instruction = (
@@ -185,15 +202,24 @@ def ask_assistant(*, message: str, kind: str = "question", mode: str = "subtitle
     for model in _MODELS:
         if is_model_exhausted(model):
             continue
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         try:
-            response = authorized_request(
-                "POST",
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                project_id=project_id,
-                headers={"Content-Type": "application/json"},
-                json=request_body,
-                timeout=60,
-            )
+            if credentials and credentials.token and project_id:
+                response = authorized_request(
+                    "POST",
+                    url,
+                    project_id=project_id,
+                    headers={"Content-Type": "application/json"},
+                    json=request_body,
+                    timeout=60,
+                )
+            else:
+                response = requests.post(
+                    url,
+                    headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                    json=request_body,
+                    timeout=60,
+                )
         except requests.RequestException as error:
             raise RuntimeError("Chưa kết nối được Gemini. Kiểm tra Internet rồi thử lại.") from error
         if response.status_code in {404, 429}:

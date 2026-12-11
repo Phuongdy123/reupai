@@ -366,7 +366,11 @@ export function SettingsPage() {
             if (!connected) return;
             setGroqSaving(true); setGroqNotice(""); setError("");
             try {
-              const res = await client.json("/api/engine/groq-key", { method: "POST", body: JSON.stringify({ groq_api_key: groqKeyInput.trim() }) });
+              const res = await client.json("/api/engine/groq-key", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ groq_api_key: groqKeyInput.trim() }),
+              });
               setDiagnostics((prev) => prev ? { ...prev, configuration: { ...prev.configuration, groq_api_key_configured: Boolean(res?.groq_api_key_configured) } } : prev);
               setGroqKeyInput("");
               setGroqNotice(res?.groq_api_key_configured ? "Đã lưu Groq API Key trên máy này." : "Đã xóa Groq API Key.");

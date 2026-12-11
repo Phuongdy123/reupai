@@ -743,8 +743,15 @@ def diagnostics_whisper(_: bool = Depends(require_token)):
 
 
 @app.post("/api/engine/groq-key")
-def save_groq_api_key(payload: dict[str, Any], _: bool = Depends(require_token)):
+async def save_groq_api_key(request: Request, _: bool = Depends(require_token)):
     """Save or clear optional free Groq API key in local engine.env for fallback translation."""
+    try:
+        raw_body = await request.body()
+        payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise HTTPException(status_code=422, detail="Dữ liệu Groq API Key gửi lên không hợp lệ.") from error
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="Dữ liệu Groq API Key phải là JSON object.")
     raw_key = str(payload.get("groq_api_key") or "").strip()
     if raw_key and (len(raw_key) < 12 or any(ch.isspace() for ch in raw_key)):
         raise HTTPException(status_code=422, detail="Groq API Key không hợp lệ (không chứa khoảng trắng, tối thiểu 12 ký tự).")

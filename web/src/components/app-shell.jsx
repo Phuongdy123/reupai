@@ -182,7 +182,7 @@ function DesktopStatusPill({ collapsed }) {
 }
 
 function DesktopStatusBar() {
-  const { status, client, capabilities, health } = useEngine();
+  const { status, client, capabilities, version } = useEngine();
   const [snap, setSnap] = useState(null);
   const supported = status === "connected" && Boolean(capabilities?.desktop_power_suite);
 
@@ -252,7 +252,7 @@ function DesktopStatusBar() {
         <span>GPU: <strong style={{ color: "#cbd5e1", fontWeight: 600 }}>{gpuShort}</strong></span>
       </span>
       <span style={{ display: "inline-flex", alignItems: "center", gap: "12px", whiteSpace: "nowrap" }}>
-        <span>ReupAI v{health?.version || "0.2.72"}</span>
+        <span>ReupAI v{version || "0.2.77"}</span>
         {mem.total_mb > 0 && <span>RAM: {(mem.used_mb / 1024).toFixed(1)} / {(mem.total_mb / 1024).toFixed(1)} GB</span>}
       </span>
     </Link>

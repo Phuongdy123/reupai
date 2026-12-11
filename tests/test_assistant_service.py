@@ -110,6 +110,27 @@ class AssistantServiceTests(unittest.TestCase):
         self.assertNotIn("blur_mode", invalid)
         self.assertNotIn("blur_region_pct", invalid)
 
+    @patch.object(assistant_service, "get_credentials", return_value=None)
+    @patch.object(assistant_service, "oauth_status", return_value={"temporary_error": False})
+    def test_api_key_fallback_allows_assistant_without_oauth_and_requires_key_when_empty(self, _status, _creds):
+        with patch.object(assistant_service, "_configured_gemini_api_key", return_value=""):
+            with self.assertRaisesRegex(RuntimeError, "Cần kết nối lại Google"):
+                assistant_service.ask_assistant(message="Xin chào")
+
+        with (
+            patch.object(assistant_service, "_configured_gemini_api_key", return_value="AIza-test-key"),
+            patch("services.assistant_service.requests.post") as post,
+        ):
+            post.return_value = SimpleNamespace(
+                ok=True, status_code=200,
+                json=lambda: {"candidates": [{"content": {"parts": [{"text": json.dumps({
+                    "answer": "Đã nhận API key.", "settings": {},
+                })}]}}]},
+            )
+            result = assistant_service.ask_assistant(message="Xin chào")
+        self.assertEqual(result["answer"], "Đã nhận API key.")
+        self.assertEqual(post.call_args.kwargs["headers"]["x-goog-api-key"], "AIza-test-key")
+
 
 if __name__ == "__main__":
     unittest.main()

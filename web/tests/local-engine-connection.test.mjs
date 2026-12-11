@@ -97,3 +97,32 @@ test("an expired grant is replaced without asking the user to install again", as
     delete globalThis.CustomEvent;
   }
 });
+
+test("client.json defaults Content-Type to application/json for string request bodies", async () => {
+  let capturedContentType = null;
+  globalThis.window = {
+    location: { origin: "https://www.reupai.cloud" },
+    localStorage: storage(),
+    setTimeout,
+    clearTimeout,
+    dispatchEvent: () => {},
+    fetch: async (_url, options = {}) => {
+      capturedContentType = new Headers(options.headers || {}).get("content-type");
+      return Response.json({ ok: true, groq_api_key_configured: true });
+    },
+  };
+  globalThis.CustomEvent = class { constructor(type, options) { this.type = type; this.detail = options.detail; } };
+
+  try {
+    const client = new LocalEngineClient("http://127.0.0.1:17888");
+    const res = await client.json("/api/engine/groq-key", {
+      method: "POST",
+      body: JSON.stringify({ groq_api_key: "gsk_example_key_123456" }),
+    });
+    assert.equal(res.groq_api_key_configured, true);
+    assert.equal(capturedContentType, "application/json");
+  } finally {
+    delete globalThis.window;
+    delete globalThis.CustomEvent;
+  }
+});

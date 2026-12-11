@@ -119,6 +119,9 @@ export class LocalEngineClient {
 
   async request(path, options = {}) {
     const headers = new Headers(options.headers || {});
+    if (typeof options.body === "string" && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
     if (this.sessionToken) headers.set("Authorization", `Bearer ${this.sessionToken}`);
     let response;
     try {
