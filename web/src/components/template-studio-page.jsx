@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEngine } from "./engine-provider";
-import { EngineGate, stageLabel } from "./library-ui";
+import { ACTIVE_JOBS, EngineGate, jobVideoId, progressValue, stageLabel } from "./library-ui";
 import { VIETNAMESE_TTS_VOICES, playVoicePreview } from "../lib/tts-voices";
 import { releaseBillingToken, reserveBillingToken } from "../lib/billing-reserve";
 import {
@@ -217,7 +217,27 @@ export function TemplateStudioPage() {
   const [busyProcess, setBusyProcess] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
-  const [activeJobTrack, setActiveJobTrack] = useState(null); // { video_id, channel, mode, title, status, stage, progress, error }
+  const [activeJobTrack, setActiveJobTrack] = useState(null);
+  const [runningJobsList, setRunningJobsList] = useState([]);
+
+  // Auto-discover any running jobs on Local Engine so progress is always visible on the page
+  useEffect(() => {
+    if (status !== "connected") return undefined;
+    let alive = true;
+    const pollAll = async () => {
+      try {
+        const res = await client.json("/api/jobs", { cache: "no-store" });
+        const list = Array.isArray(res?.jobs) ? res.jobs : (Array.isArray(res) ? res : []);
+        const running = list.filter((j) => ACTIVE_JOBS.has(String(j?.status || "").toLowerCase()));
+        if (alive) setRunningJobsList(running);
+      } catch {
+        // ignore
+      }
+    };
+    pollAll();
+    const timer = setInterval(pollAll, 3000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [client, status]);
 
   useEffect(() => {
     if (!activeJobTrack?.video_id || status !== "connected") return undefined;
@@ -694,6 +714,31 @@ export function TemplateStudioPage() {
 
       {errorMessage && <div className="notice error">{errorMessage}</div>}
       {statusMessage && <div className="notice">{statusMessage}</div>}
+      {runningJobsList.length > 0 && !activeJobTrack && (
+        <div className="tpl-card" style={{ padding: "12px 16px", borderColor: "rgba(239,68,68,0.35)" }}>
+          <div className="tpl-card-head">
+            <strong>Đang xử lý ({runningJobsList.length} video)</strong>
+            <Link className="btn secondary" style={{ padding: "4px 10px", fontSize: 11.5 }} href="/outputs">
+              Xem Thành phẩm
+            </Link>
+          </div>
+          {runningJobsList.map((j) => {
+            const jid = jobVideoId(j);
+            const pct = progressValue(j.progress);
+            return (
+              <div key={j.job_key || jid} style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}>
+                  <span>{j.title || jid}</span>
+                  <span>{stageLabel(j.stage)} · {pct}%</span>
+                </div>
+                <div style={{ width: "100%", height: 6, borderRadius: 999, background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
+                  <div style={{ width: `${Math.max(4, pct)}%`, height: "100%", background: "#ef4444", transition: "width 0.35s ease" }} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
       {activeJobTrack && (
         <div
           className="tpl-card"

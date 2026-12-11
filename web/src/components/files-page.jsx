@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./icon";
 import { useEngine } from "./engine-provider";
-import { EngineGate, ErrorMessage, Loading, Notice, Pager, PreviewDialog, VideoCover, dateText, outputPath, sourceHref, sourcePath } from "./library-ui";
+import { ACTIVE_JOBS, EngineGate, ErrorMessage, Loading, Notice, Pager, PreviewDialog, VideoCover, dateText, jobVideoId, modeLabel, outputPath, progressValue, sourceHref, sourcePath, stageLabel } from "./library-ui";
 import { OutputEditor } from "./output-editor";
 import { openCapCutManualEditor } from "./capcut-manual-editor";
 import { useYoutubeConnection } from "./youtube-connection";
@@ -28,6 +28,8 @@ export function FilesPage({ kind }) {
   const youtube = useYoutubeConnection(isOutputs);
   const social = useSocialConnections(isOutputs);
   const [publishTarget, setPublishTarget] = useState(null);
+  const [activeJobs, setActiveJobs] = useState([]);
+  const prevActiveCountRef = useRef(0);
   const title = isOutputs ? "Thành phẩm" : "Video đã tải";
   const load = useCallback(async (refresh = false) => {
     if (status !== "connected") return;
@@ -37,6 +39,39 @@ export function FilesPage({ kind }) {
     finally { setLoading(false); }
   }, [client, isOutputs, status, title]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!isOutputs || status !== "connected") return undefined;
+    let alive = true;
+    const pollJobs = async () => {
+      try {
+        const res = await client.json("/api/jobs", { cache: "no-store" });
+        const list = Array.isArray(res?.jobs) ? res.jobs : (Array.isArray(res) ? res : []);
+        const running = list.filter((j) => ACTIVE_JOBS.has(String(j?.status || "").toLowerCase()));
+        if (!alive) return;
+        setActiveJobs(running);
+        if (prevActiveCountRef.current > 0 && running.length < prevActiveCountRef.current) {
+          load(true);
+        }
+        prevActiveCountRef.current = running.length;
+      } catch {
+        // ignore transient polling error
+      }
+    };
+    pollJobs();
+    const timer = setInterval(pollJobs, 3000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [client, isOutputs, status, load]);
+  const stopActiveJob = async (job) => {
+    const id = jobVideoId(job);
+    if (!id) return;
+    try {
+      const q = new URLSearchParams({ channel: job.channel_key || job.channel || "default", mode: job.mode || "voiceover" });
+      await client.json(`/api/jobs/${encodeURIComponent(id)}/stop?${q.toString()}`, { method: "POST" });
+      setNotice(`Đã gửi lệnh dừng cho ${id}.`);
+    } catch (err) {
+      setError(err?.message || "Chưa dừng được job.");
+    }
+  };
   useEffect(() => { setPage(1); }, [mode, query]);
   const filtered = useMemo(() => items.filter((item) => (!mode || item.mode === mode) && (!query.trim() || `${item.title || ""} ${item.video_id || ""} ${item.channel || ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))), [items, mode, query]);
   const normalized = (item) => ({ ...item, file_path: isOutputs ? outputPath(item) : sourcePath(item), mode_label: isOutputs ? item.mode_label : "Video gốc" });
@@ -76,6 +111,50 @@ export function FilesPage({ kind }) {
   if (status !== "connected") return <EngineGate status={status} connect={connect} check={check} title={title} />;
   return <>
     <ErrorMessage error={error} retry={load} /><Notice>{notice}</Notice>
+    {isOutputs && activeJobs.length > 0 && (
+      <section className="panel" style={{ marginBottom: 14, borderColor: "rgba(239, 68, 68, 0.35)" }}>
+        <div className="panel-head" style={{ marginBottom: 10 }}>
+          <div>
+            <h2>Đang xử lý ({activeJobs.length} video)</h2>
+            <p>Tiến độ cập nhật trực tiếp mỗi 3 giây — video xong sẽ tự động hiện ngay trong Thành phẩm.</p>
+          </div>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {activeJobs.map((job) => {
+            const jid = jobVideoId(job);
+            const pct = progressValue(job.progress);
+            return (
+              <div
+                key={job.job_key || `${jid}-${job.mode || "voiceover"}`}
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 12,
+                  border: "1px solid rgba(255,255,255,0.1)",
+                  background: "rgba(255,255,255,0.03)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <strong>{job.title || jid}</strong>
+                    <span className="mode-badge">{modeLabel(job.mode)}</span>
+                    <span style={{ fontSize: 12, opacity: 0.85 }}>{stageLabel(job.stage)} · {pct}%</span>
+                  </div>
+                  <button type="button" className="btn secondary" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={() => stopActiveJob(job)}>
+                    Dừng
+                  </button>
+                </div>
+                <div style={{ width: "100%", height: 6, borderRadius: 999, background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
+                  <div style={{ width: `${Math.max(4, pct)}%`, height: "100%", background: "#ef4444", transition: "width 0.35s ease" }} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    )}
     <section className="panel"><div className="panel-head"><div><h2>{isOutputs ? "Thành phẩm" : "Thư viện video đã tải"}</h2><p>{items.length} {isOutputs ? "file final hiện có." : "video nguồn đang có trên máy."}</p></div><div className="library-actions"><button className="btn secondary" onClick={() => load(true)} disabled={loading}><Icon name="refresh" size={16} />Làm mới</button>{!isOutputs && <Link className="btn primary" href="/sources">Lấy thêm video</Link>}</div></div>
       <div className="control-bar files-control-bar"><label className="files-search-field"><Icon name="search" size={16} /><input aria-label={`Tìm ${title.toLowerCase()}`} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Tìm theo tên video, ID hoặc kênh..." /></label>{isOutputs && <select aria-label="Lọc chế độ" value={mode} onChange={(event) => setMode(event.target.value)}><option value="">Tất cả thành phẩm</option><option value="subtitle">Vietsub</option><option value="voiceover">Vietsub + Voice</option><option value="srt">Chỉ SRT</option></select>}</div>
       {loading && <Loading label="Đang đọc thư viện trên máy" />}
