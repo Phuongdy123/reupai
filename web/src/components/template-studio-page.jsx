@@ -85,35 +85,49 @@ function VideoThumbCard({ vid, client, isPreviewing, isChecked, onSelect, onTogg
   const [thumbUrl, setThumbUrl] = useState("");
   const [fallbackVideoUrl, setFallbackVideoUrl] = useState("");
 
+  const loadVideoFrameFallback = useCallback(() => {
+    if (!vid.is_downloaded || !vid.video_id || !client) return;
+    const ch = encodeURIComponent(vid.channel_key || vid.channel || "default");
+    client
+      .mediaUrl(`/api/preview/source/${encodeURIComponent(vid.video_id)}?channel=${ch}`, { refresh: true })
+      .then((u) => { if (u) setFallbackVideoUrl(u); })
+      .catch(() => {});
+  }, [vid.is_downloaded, vid.video_id, vid.channel_key, vid.channel, client]);
+
   useEffect(() => {
     let alive = true;
+    let objectUrl = "";
+    setThumbUrl("");
+    setFallbackVideoUrl("");
     const rawCover = String(vid.cover_url || vid.thumbnail || "").trim();
     if (rawCover && /^https?:\/\//i.test(rawCover) && client) {
       client
-        .mediaUrl(`/api/cover?url=${encodeURIComponent(rawCover)}`)
-        .then((u) => { if (alive && u) setThumbUrl(u); })
-        .catch(() => {});
+        .request(`/api/cover?url=${encodeURIComponent(rawCover)}`)
+        .then(async (resp) => {
+          if (!resp.ok) throw new Error("cover_failed");
+          const blob = await resp.blob();
+          if (!blob.type.startsWith("image/") || !blob.size) throw new Error("not_image");
+          objectUrl = URL.createObjectURL(blob);
+          if (alive) setThumbUrl(objectUrl);
+          else URL.revokeObjectURL(objectUrl);
+        })
+        .catch(() => {
+          if (alive) loadVideoFrameFallback();
+        });
     } else if (rawCover) {
       setThumbUrl(rawCover);
-    } else if (vid.is_downloaded && vid.video_id && client) {
-      const ch = encodeURIComponent(vid.channel_key || vid.channel || "default");
-      client
-        .mediaUrl(`/api/preview/source/${encodeURIComponent(vid.video_id)}?channel=${ch}`)
-        .then((u) => { if (alive && u) setFallbackVideoUrl(`${u}#t=1.0`); })
-        .catch(() => {});
+    } else {
+      loadVideoFrameFallback();
     }
-    return () => { alive = false; };
-  }, [vid.video_id, vid.cover_url, vid.thumbnail, vid.is_downloaded, vid.channel_key, vid.channel, client]);
+    return () => {
+      alive = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [vid.video_id, vid.cover_url, vid.thumbnail, client, loadVideoFrameFallback]);
 
   const handleThumbError = () => {
     setThumbUrl("");
-    if (vid.is_downloaded && vid.video_id && client && !fallbackVideoUrl) {
-      const ch = encodeURIComponent(vid.channel_key || vid.channel || "default");
-      client
-        .mediaUrl(`/api/preview/source/${encodeURIComponent(vid.video_id)}?channel=${ch}`)
-        .then((u) => { if (u) setFallbackVideoUrl(`${u}#t=1.0`); })
-        .catch(() => {});
-    }
+    loadVideoFrameFallback();
   };
 
   return (
@@ -133,7 +147,17 @@ function VideoThumbCard({ vid, client, isPreviewing, isChecked, onSelect, onTogg
         {thumbUrl ? (
           <img src={thumbUrl} alt={vid.title || vid.video_id} loading="lazy" onError={handleThumbError} />
         ) : fallbackVideoUrl ? (
-          <video src={fallbackVideoUrl} muted playsInline preload="metadata" />
+          <video
+            src={fallbackVideoUrl}
+            muted
+            playsInline
+            preload="auto"
+            crossOrigin="anonymous"
+            onLoadedMetadata={(e) => {
+              const dur = e.currentTarget.duration || 0;
+              e.currentTarget.currentTime = dur > 1 ? Math.min(3, dur * 0.2) : 0.2;
+            }}
+          />
         ) : null}
         <span className={`tpl-video-thumb-badge ${vid.is_downloaded ? "" : "is-pending"}`}>
           {vid.is_downloaded ? "✓ Đã tải" : "Chưa tải"}
