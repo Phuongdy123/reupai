@@ -194,9 +194,12 @@ export function TemplateStudioPage() {
   const [aiPrompt, setAiPrompt] = useState("Phân tích bố cục, màu nền phụ đề, vị trí logo từ mẫu và đối chiếu với video gốc.");
   const [aiBusy, setAiBusy] = useState(false);
   const [aiAnswer, setAiAnswer] = useState("");
+  const [lastAiSettings, setLastAiSettings] = useState(null);
+  const [lastAiCompared, setLastAiCompared] = useState(false);
   const [targetBlurPct, setTargetBlurPct] = useState(null);
   const [targetCustomBlurPct, setTargetCustomBlurPct] = useState(null);
   const [comparedWithTarget, setComparedWithTarget] = useState(false);
+  const previewStageCardRef = useRef(null);
 
   // Video library & target selection
   const [videos, setVideos] = useState([]);
@@ -422,11 +425,13 @@ export function TemplateStudioPage() {
       });
       const settings = res?.settings || {};
       setAiAnswer(res?.answer || "AI đã phân tích xong mẫu.");
+      setLastAiSettings(settings);
+      setLastAiCompared(Boolean(activeSample && targetFrame));
       setConfig((prev) => mergeAiSettingsIntoTemplateConfig(prev, settings));
       setComparedWithTarget(Boolean(activeSample && targetFrame));
       setTargetBlurPct(settings.source_subtitle_mode === "none" ? null : (settings.blur_region_pct || null));
       setTargetCustomBlurPct(settings.custom_blur_region_pct || null);
-      setStatusMessage("Đã áp dụng phân tích AI vào khung xem trước — bấm Lưu thành Mẫu để dùng nhiều lần!");
+      setStatusMessage("AI đã phân tích xong! Bấm “Áp dụng mẫu này vào video” hoặc “Lưu mẫu” để dùng lại.");
     } catch (err) {
       setErrorMessage(err?.message || "Không thể gọi Gemini. Kiểm tra kết nối trong Cài đặt.");
     } finally {
@@ -472,13 +477,26 @@ export function TemplateStudioPage() {
     setStatusMessage(`Đã lưu mẫu “${cleanName}”${res.synced ? " và đồng bộ lên Local Engine" : ""}.`);
   };
 
-  const handleSelectTemplate = (tpl) => {
+  const handleApplyLastAiAnalysis = () => {
+    if (!lastAiSettings) return;
+    setConfig((prev) => mergeAiSettingsIntoTemplateConfig(prev, lastAiSettings));
+    setComparedWithTarget(lastAiCompared);
+    setTargetBlurPct(lastAiSettings.source_subtitle_mode === "none" ? null : (lastAiSettings.blur_region_pct || null));
+    setTargetCustomBlurPct(lastAiSettings.custom_blur_region_pct || null);
+    setStatusMessage("Đã áp dụng phân tích AI vào video xem trước!");
+    previewStageCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const handleSelectTemplate = (tpl, { scrollToPreview = false } = {}) => {
     setActiveTemplateId(tpl.id);
     setTemplateName(tpl.name);
     setConfig(normalizeTemplateConfig(tpl.config));
     if (tpl.sample_thumbnail) setSampleImageData(tpl.sample_thumbnail);
     if (tpl.ai_summary) setAiAnswer(tpl.ai_summary);
-    setStatusMessage(`Đã nạp mẫu “${tpl.name}”. Chọn video và bấm Xử lý ngay!`);
+    setStatusMessage(`Đã áp dụng mẫu “${tpl.name}” vào video xem trước!`);
+    if (scrollToPreview) {
+      previewStageCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   };
 
   const handleDeleteTemplate = async (tplId, e) => {
@@ -633,7 +651,7 @@ export function TemplateStudioPage() {
         {/* CỘT CHÍNH: XEM TRƯỚC 16:9 + PHÂN TÍCH & MẪU ĐÃ LƯU + CHỌN VIDEO */}
         <div className="tpl-main-col">
           {/* 1. XEM TRƯỚC TRỰC TIẾP 16:9 */}
-          <section className="tpl-card">
+          <section className="tpl-card" ref={previewStageCardRef}>
             <div className="tpl-card-head">
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                 <h3>Xem trước trực tiếp trên Video thật</h3>
@@ -834,7 +852,23 @@ export function TemplateStudioPage() {
                   </button>
                 </div>
 
-                {aiAnswer && <div className="tpl-ai-box">{aiAnswer}</div>}
+                {aiAnswer && (
+                  <div className="tpl-ai-box" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div>{aiAnswer}</div>
+                    {lastAiSettings && Object.keys(lastAiSettings).length > 0 && (
+                      <div className="tpl-row-actions">
+                        <button
+                          type="button"
+                          className="btn primary"
+                          style={{ padding: "6px 12px", fontSize: 12 }}
+                          onClick={handleApplyLastAiAnalysis}
+                        >
+                          Áp dụng mẫu này vào video
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -885,14 +919,27 @@ export function TemplateStudioPage() {
                             <span>· {tpl.config.mode === "voiceover" ? tpl.config.voice : "Vietsub"}</span>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          className="btn secondary"
-                          style={{ padding: "4px 8px", fontSize: 11 }}
-                          onClick={(e) => handleDeleteTemplate(tpl.id, e)}
-                        >
-                          Xóa
-                        </button>
+                        <div className="tpl-row-actions" style={{ gap: 5 }}>
+                          <button
+                            type="button"
+                            className="btn primary"
+                            style={{ padding: "4px 9px", fontSize: 11 }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSelectTemplate(tpl, { scrollToPreview: true });
+                            }}
+                          >
+                            Áp dụng
+                          </button>
+                          <button
+                            type="button"
+                            className="btn secondary"
+                            style={{ padding: "4px 8px", fontSize: 11 }}
+                            onClick={(e) => handleDeleteTemplate(tpl.id, e)}
+                          >
+                            Xóa
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
