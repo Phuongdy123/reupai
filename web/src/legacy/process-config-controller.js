@@ -3883,10 +3883,33 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         const targetLogoBox = aiSuggestion.logo_region_pct
             || (activeLogoMode !== 'none' ? aiSuggestion.custom_blur_region_pct : null);
         if (targetLogoBox) {
-            const lw = Math.max(24, Math.round((targetLogoBox.width / 100) * vidW));
-            const lh = Math.max(24, Math.round((targetLogoBox.height / 100) * vidH));
-            set('processLogoX', Math.max(0, Math.round((targetLogoBox.x / 100) * vidW)));
-            set('processLogoY', Math.max(0, Math.round((targetLogoBox.y / 100) * vidH)));
+            const shortSide = Math.min(vidW, vidH);
+            const maxLogoSide = Math.max(48, Math.round(shortSide * 0.16));
+            const rawW = Math.max(24, Math.round((targetLogoBox.width / 100) * vidW));
+            const rawH = Math.max(24, Math.round((targetLogoBox.height / 100) * vidH));
+            const ratio = (Number.isFinite(logoAspectRatio) && logoAspectRatio > 0) ? logoAspectRatio : (rawW / Math.max(1, rawH));
+            let lw = Math.min(rawW, maxLogoSide);
+            let lh = Math.max(24, Math.round(lw / ratio));
+            if (lh > maxLogoSide) {
+                lh = maxLogoSide;
+                lw = Math.max(24, Math.round(lh * ratio));
+            }
+            const marginX = Math.max(12, Math.round(vidW * 0.03));
+            const marginY = Math.max(12, Math.round(vidH * 0.03));
+            const lx = targetLogoBox.x >= 50
+                ? Math.max(0, vidW - lw - marginX)
+                : Math.max(0, Math.round((targetLogoBox.x / 100) * vidW));
+            let ly = targetLogoBox.y >= 60
+                ? Math.max(0, vidH - lh - marginY)
+                : Math.max(0, Math.round((targetLogoBox.y / 100) * vidH));
+            // Keep bottom corner logo cleanly below the subtitle band when subtitle_y_pct is set
+            if (targetLogoBox.y >= 60 && aiSuggestion.subtitle_y_pct) {
+                const minBelowSubY = Math.round(((Number(aiSuggestion.subtitle_y_pct) + 6) / 100) * vidH);
+                ly = Math.min(vidH - lh - marginY, Math.max(ly, minBelowSubY));
+                ly = Math.max(0, ly);
+            }
+            set('processLogoX', lx);
+            set('processLogoY', ly);
             set('processLogoWidth', lw);
             set('processLogoHeight', lh);
             set('processLogoSize', '');

@@ -201,6 +201,7 @@ def ask_assistant(*, message: str, kind: str = "question", mode: str = "subtitle
         "1) Ảnh mẫu thường chia làm 2 tầng chữ: chữ/hộp ở PHÍA TRÊN màn hình (y < 40%) thường là TIÊU ĐỀ CTR/headline; chữ ở PHÍA DƯỚI màn hình (y >= 55%) mới là PHỤ ĐỀ CHÍNH (lời thoại dịch). "
         "   LUÔN xác định dòng phụ đề ở PHÍA DƯỚI để đặt subtitle_y_pct (ví dụ 80-86), TUYỆT ĐỐI KHÔNG lấy tiêu đề CTR ở trên làm vùng phụ đề chính nếu bên dưới vẫn còn phụ đề! "
         "2) Logo/nhãn kênh ở góc (ví dụ góc dưới phải/trái hoặc góc trên) trên ảnh mẫu: trả tọa độ vào logo_region_pct để đặt đúng vị trí Logo (KHÔNG đưa vào blur_region_pct). "
+        "   Logo ở góc phải nhỏ gọn (width 10-16%, height 6-10%); nếu logo nằm góc dưới thì đặt y sát đáy (y >= 88%) thấp hơn dòng phụ đề chính (subtitle_y_pct ~78-82%) để logo KHÔNG bao giờ đè lên chữ phụ đề! "
         "3) Quan sát màu nền sau phụ đề chính trong ảnh mẫu: nếu phụ đề nằm trong thanh/pill nền tím (hoặc xanh/đỏ/đen), đặt subtitle_style='box' và trả đúng subtitle_box_color hex (ví dụ tím '#7c3aed', xanh '#2563eb', đỏ '#dc2626', đen '#101010'). "
         "4) BẮT BUỘC ĐỐI CHIẾU VỚI KHUNG HÌNH VIDEO GỐC KHI CÓ [ẢNH 2 - KHUNG HÌNH VIDEO GỐC]: "
         "   - Chỉ học PHONG CÁCH & BỐ CỤC từ [ẢNH 1 - ẢNH MẪU] (aspect_ratio, subtitle_style, subtitle_box_color, subtitle_y_pct, logo_region_pct). "

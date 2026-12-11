@@ -196,7 +196,9 @@ class AssistantServiceTests(unittest.TestCase):
                 })
                 ass_text = ass.read_text(encoding="utf-8")
                 self.assertIn("&H14ED3A7C", ass_text)
-                self.assertIn(",3,8,0,", ass_text)
+                self.assertIn("Style: PillBg,", ass_text)
+                self.assertIn("&H0AED3A7C", ass_text)
+                self.assertIn(r"\p1}", ass_text)
                 self.assertIn(r"\pos(360,1050)", ass_text)
 
                 final_renderer.OUTPUT_ASPECT_RATIO = "shorts"

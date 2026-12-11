@@ -1282,6 +1282,70 @@ def _ass_color_from_hex(value, alpha_hex="14"):
     return f"&H{alpha_hex}{bb}{gg}{rr}"
 
 
+_PILL_FONT_CACHE = {}
+
+
+def _ass_rounded_rect_path(width_px, height_px, radius_px):
+    w = max(24, int(round(width_px)))
+    h = max(24, int(round(height_px)))
+    r = max(6, min(int(round(radius_px)), w // 2, h // 2))
+    c = int(round(r * 0.5523))
+    return (
+        f"m {r} 0 "
+        f"l {w - r} 0 "
+        f"b {w - r + c} 0 {w} {r - c} {w} {r} "
+        f"l {w} {h - r} "
+        f"b {w} {h - r + c} {w - r + c} {h} {w - r} {h} "
+        f"l {r} {h} "
+        f"b {r - c} {h} 0 {h - r + c} 0 {h - r} "
+        f"l 0 {r} "
+        f"b 0 {r - c} {r - c} 0 {r} 0"
+    )
+
+
+def _measure_pill_box_px(lines, font_size, max_video_w):
+    fs = max(16, int(round(font_size)))
+    pil_font = _PILL_FONT_CACHE.get(fs)
+    if pil_font is None and fs not in _PILL_FONT_CACHE:
+        try:
+            from PIL import ImageFont
+            for candidate in (
+                "C:/Windows/Fonts/arialbd.ttf",
+                "C:/Windows/Fonts/segoeuib.ttf",
+                "C:/Windows/Fonts/arial.ttf",
+            ):
+                if Path(candidate).is_file():
+                    pil_font = ImageFont.truetype(candidate, fs)
+                    break
+        except Exception:
+            pil_font = None
+        _PILL_FONT_CACHE[fs] = pil_font
+
+    max_line_w = 0.0
+    for line in (lines or [""]):
+        raw = str(line or "").strip()
+        if not raw:
+            continue
+        if pil_font is not None:
+            try:
+                bbox = pil_font.getbbox(raw)
+                w = float(bbox[2] - bbox[0])
+            except Exception:
+                w = float(estimate_text_width(raw, fs)) * 1.05
+        else:
+            w = float(estimate_text_width(raw, fs)) * 1.05
+        if w > max_line_w:
+            max_line_w = w
+
+    pad_x = max(24, int(round(fs * 0.62)))
+    pad_y = max(14, int(round(fs * 0.34)))
+    pill_w = min(int(max_video_w * 0.92), max(int(fs * 3.2), int(round(max_line_w + pad_x * 2))))
+    line_h = int(round(fs * 1.18))
+    pill_h = int(round(max(1, len(lines or [""])) * line_h + pad_y * 2))
+    radius = max(12, min(24, int(round(pill_h * 0.28))))
+    return pill_w, pill_h, radius
+
+
 def _scale_override(val, src_dim, dst_dim):
     if val is None or src_dim <= 0 or dst_dim <= 0 or src_dim == dst_dim:
         return val
@@ -5499,18 +5563,23 @@ def create_ass(region):
         "bold": ("&H00FFFFFF", "&H000A0A0A", "&H80000000", 1, max(3, outline + 1), 0, -1),
         "cinema": ("&H00E9F3FF", "&H00181818", "&H80000000", 1, max(2, outline - 1), 2, 0),
         "neon": ("&H007346FF", "&H0020102A", "&H80000000", 1, outline, 2, -1),
-        "box": ("&H00FFFFFF", "&H00101010", "&H99101010", 3, 6, 0, -1),
+        "box": ("&H00FFFFFF", "&H00180826", "&H99101010", 1, 2.4, 1.2, -1),
     }
     style_profile = style_profiles.get(SUBTITLE_STYLE, style_profiles["minimal"])
     primary_color, outline_color, back_color, border_style, style_outline, shadow, style_bold = style_profile
-    if SUBTITLE_STYLE == "box":
+    use_rounded_pill = SUBTITLE_STYLE == "box"
+    pill_fill_color = "&H26101010"
+    if use_rounded_pill:
+        if not FONT_SIZE_OVERRIDE:
+            font_size = max(font_size, int(round(min(width, height) * 0.052)))
         custom_box = _ass_color_from_hex(SUBTITLE_BOX_COLOR, "14")
         if custom_box:
-            outline_color = custom_box
             back_color = custom_box
-            border_style = 3
-            style_outline = 8
-            shadow = 0
+            pill_fill_color = _ass_color_from_hex(SUBTITLE_BOX_COLOR, "0A") or custom_box
+            outline_color = "&H00180826"
+            border_style = 1
+            style_outline = 2.4
+            shadow = 1.2
             style_bold = -1
 
     sec_style_profile = style_profiles.get(SECONDARY_SUB_STYLE, style_profiles["box"])
@@ -5570,6 +5639,8 @@ Style: Brand,{FONT_NAME},{brand_font_size},&H00FFFFFF,&H000000FF,&H00202020,&H00
 
 
 Style: SecondarySub,{FONT_NAME},{sec_font_size},{sec_primary},&H000000FF,{sec_outline_col},{sec_back},{sec_bold},0,0,0,100,100,0,0,{sec_border_style},{sec_outline},{sec_shadow},5,16,16,10,1
+
+Style: PillBg,{FONT_NAME},{font_size},{pill_fill_color},&H000000FF,&H00000000,&H99000000,0,0,0,0,100,100,0,0,1,0,3,5,0,0,0,1
 
 
 
@@ -5935,6 +6006,13 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
             end = _format_ass_time(page["end"])
             escaped_lines = [escape_ass_text(line) for line in page["lines"]]
             text = r"\N".join(escaped_lines)
+            if use_rounded_pill:
+                pill_w, pill_h, pill_r = _measure_pill_box_px(page["lines"], font_size, width)
+                pill_path = _ass_rounded_rect_path(pill_w, pill_h, pill_r)
+                events.append(
+                    f"Dialogue: 0,{start},{end},PillBg,,0,0,0,,"
+                    f"{{\\an5\\pos({sub_x},{sub_y})\\p1}}{pill_path}{{\\p0}}"
+                )
             # \an5 = center, \q2 = explicit balanced wrapping at fixed \fs{font_size}.
             override = (
                 r"{\an5"
@@ -5942,7 +6020,8 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
                 f"\\fs{font_size}"
                 r"\q2}"
             )
-            events.append(f"Dialogue: 0,{start},{end},Default,,0,0,0,,{override}{text}")
+            layer = 1 if use_rounded_pill else 0
+            events.append(f"Dialogue: {layer},{start},{end},Default,,0,0,0,,{override}{text}")
 
     if SECONDARY_SUBTITLES:
         sec_reg = SECONDARY_SUB_REGION if isinstance(SECONDARY_SUB_REGION, dict) else {}
