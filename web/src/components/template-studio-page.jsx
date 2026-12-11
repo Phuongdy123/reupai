@@ -81,6 +81,72 @@ function inferVideoRatioClass(aspectRatio) {
   return "ratio-auto";
 }
 
+function VideoThumbCard({ vid, client, isPreviewing, isChecked, onSelect, onToggleCheck }) {
+  const [thumbUrl, setThumbUrl] = useState("");
+  const [fallbackVideoUrl, setFallbackVideoUrl] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    const rawCover = String(vid.cover_url || vid.thumbnail || "").trim();
+    if (rawCover && /^https?:\/\//i.test(rawCover) && client) {
+      client
+        .mediaUrl(`/api/cover?url=${encodeURIComponent(rawCover)}`)
+        .then((u) => { if (alive && u) setThumbUrl(u); })
+        .catch(() => {});
+    } else if (rawCover) {
+      setThumbUrl(rawCover);
+    } else if (vid.is_downloaded && vid.video_id && client) {
+      const ch = encodeURIComponent(vid.channel_key || vid.channel || "default");
+      client
+        .mediaUrl(`/api/preview/source/${encodeURIComponent(vid.video_id)}?channel=${ch}`)
+        .then((u) => { if (alive && u) setFallbackVideoUrl(`${u}#t=1.0`); })
+        .catch(() => {});
+    }
+    return () => { alive = false; };
+  }, [vid.video_id, vid.cover_url, vid.thumbnail, vid.is_downloaded, vid.channel_key, vid.channel, client]);
+
+  const handleThumbError = () => {
+    setThumbUrl("");
+    if (vid.is_downloaded && vid.video_id && client && !fallbackVideoUrl) {
+      const ch = encodeURIComponent(vid.channel_key || vid.channel || "default");
+      client
+        .mediaUrl(`/api/preview/source/${encodeURIComponent(vid.video_id)}?channel=${ch}`)
+        .then((u) => { if (u) setFallbackVideoUrl(`${u}#t=1.0`); })
+        .catch(() => {});
+    }
+  };
+
+  return (
+    <div
+      className={`tpl-video-card ${isPreviewing ? "is-previewing" : ""}`}
+      onClick={onSelect}
+    >
+      <div className="tpl-video-thumb-box">
+        <input
+          type="checkbox"
+          className="tpl-video-thumb-check"
+          checked={isChecked}
+          onClick={(e) => e.stopPropagation()}
+          onChange={onToggleCheck}
+        />
+        {isPreviewing && <span className="tpl-video-thumb-playing">Đang xem</span>}
+        {thumbUrl ? (
+          <img src={thumbUrl} alt={vid.title || vid.video_id} loading="lazy" onError={handleThumbError} />
+        ) : fallbackVideoUrl ? (
+          <video src={fallbackVideoUrl} muted playsInline preload="metadata" />
+        ) : null}
+        <span className={`tpl-video-thumb-badge ${vid.is_downloaded ? "" : "is-pending"}`}>
+          {vid.is_downloaded ? "✓ Đã tải" : "Chưa tải"}
+        </span>
+      </div>
+      <div className="tpl-video-card-body">
+        <div className="tpl-video-row-title">{vid.title || vid.video_id}</div>
+        <div className="tpl-video-row-meta">{vid.video_id}</div>
+      </div>
+    </div>
+  );
+}
+
 export function TemplateStudioPage() {
   const { client, status, connect, check } = useEngine();
   const storage = typeof window !== "undefined" ? window.localStorage : null;
@@ -843,29 +909,15 @@ export function TemplateStudioPage() {
 
             <div className="tpl-video-grid">
               {filteredVideos.slice(0, 60).map((vid) => (
-                <div
+                <VideoThumbCard
                   key={vid.video_id}
-                  className={`tpl-video-row ${previewVideo?.video_id === vid.video_id ? "is-previewing" : ""}`}
-                  onClick={() => setPreviewVideo(vid)}
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedBatchIds.has(vid.video_id)}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={() => toggleBatchVideo(vid.video_id)}
-                  />
-                  <img
-                    src={vid.cover_url || vid.thumbnail || "/favicon.ico"}
-                    alt=""
-                    onError={(e) => { e.currentTarget.style.visibility = "hidden"; }}
-                  />
-                  <div style={{ minWidth: 0 }}>
-                    <div className="tpl-video-row-title">{vid.title || vid.video_id}</div>
-                    <div className="tpl-video-row-meta">
-                      {vid.is_downloaded ? "✓ Đã tải" : "Chưa tải"} · {vid.video_id}
-                    </div>
-                  </div>
-                </div>
+                  vid={vid}
+                  client={client}
+                  isPreviewing={previewVideo?.video_id === vid.video_id}
+                  isChecked={selectedBatchIds.has(vid.video_id)}
+                  onSelect={() => setPreviewVideo(vid)}
+                  onToggleCheck={() => toggleBatchVideo(vid.video_id)}
+                />
               ))}
             </div>
 
