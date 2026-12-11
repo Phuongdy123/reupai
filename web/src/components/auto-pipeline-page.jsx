@@ -116,7 +116,32 @@ export function AutoPipelinePage() {
   const [sourceSubtitleMode, setSourceSubtitleMode] = useState("auto");
   const [savedStyleTemplates, setSavedStyleTemplates] = useState([]);
   const [configPopupTarget, setConfigPopupTarget] = useState(null);
+  const [popupTab, setPopupTab] = useState("sub"); // sub | logo | audio | extra
   const [popupPreviewUrl, setPopupPreviewUrl] = useState("");
+  // Logo
+  const [logoEnabled, setLogoEnabled] = useState(false);
+  const [logoData, setLogoData] = useState(null);
+  const [logoFilename, setLogoFilename] = useState("");
+  const [logoShape, setLogoShape] = useState("rect");
+  const [logoCorner, setLogoCorner] = useState("br"); // br | bl | tr | tl
+  // Nhạc nền & Âm thanh
+  const [musicData, setMusicData] = useState(null);
+  const [musicFilename, setMusicFilename] = useState("");
+  const [musicUrl, setMusicUrl] = useState("");
+  const [musicVolume, setMusicVolume] = useState(0.25);
+  const [originalVolume, setOriginalVolume] = useState(0.15);
+  const [voiceVolume, setVoiceVolume] = useState(1.0);
+  const [ttsSpeed, setTtsSpeed] = useState(1.0);
+  const [vocalSeparation, setVocalSeparation] = useState(false);
+  const [trimSilence, setTrimSilence] = useState(false);
+  // Chữ phụ, Tag bay, Outro CTA & Chống Reup
+  const [floatingTagEnabled, setFloatingTagEnabled] = useState(false);
+  const [floatingTagText, setFloatingTagText] = useState("");
+  const [outroCtaEnabled, setOutroCtaEnabled] = useState(false);
+  const [outroCtaText, setOutroCtaText] = useState("Đăng ký kênh để xem tập tiếp theo!");
+  const [antiReuse, setAntiReuse] = useState(false);
+  const [antiReuseMirror, setAntiReuseMirror] = useState(false);
+  const [antiReuseColor, setAntiReuseColor] = useState(false);
   const [scheduleTime, setScheduleTime] = useState("");
   // Default: chọn 1 nền tảng (YouTube) thay vì đăng hết 3 nền tảng; có thể chọn/bỏ từng nền tảng hoặc "Chỉ xuất máy"
   const [platforms, setPlatforms] = useState(["youtube"]);
@@ -303,6 +328,86 @@ export function AutoPipelinePage() {
     } catch {}
   }, [client, resolveThumbPath]);
 
+  const buildFullExtraProcessFields = (vidW = 1920, vidH = 1080) => {
+    const out = {
+      translation_model: translationModel,
+      subtitle_style: subtitleStyle,
+      subtitle_box_color: subtitleStyle === "box" ? subtitleBoxColor : null,
+      subtitle_y_pct: subtitleYPct,
+      source_subtitle_mode: sourceSubtitleMode,
+      original_volume: originalVolume,
+      voice_volume: voiceVolume,
+      tts_speed: ttsSpeed,
+      music_volume: musicVolume,
+      vocal_separation: vocalSeparation,
+      trim_silence: trimSilence,
+      floating_tag_enabled: floatingTagEnabled && Boolean(floatingTagText.trim()),
+      floating_tag_text: floatingTagText.trim() || null,
+      outro_cta_enabled: outroCtaEnabled && Boolean(outroCtaText.trim()),
+      outro_cta_text: outroCtaText.trim() || null,
+      anti_reuse: antiReuse,
+      anti_reuse_mirror: antiReuseMirror,
+      anti_reuse_color: antiReuseColor,
+    };
+    if (musicData) {
+      out.music_data = musicData;
+      out.music_filename = musicFilename || "bgm.mp3";
+    } else if (musicUrl.trim()) {
+      out.music_url = musicUrl.trim();
+    }
+    if (logoEnabled && logoData) {
+      const shortSide = Math.min(vidW, vidH);
+      const size = Math.max(48, Math.round(shortSide * 0.15));
+      const mx = Math.max(12, Math.round(vidW * 0.03));
+      const my = Math.max(12, Math.round(vidH * 0.03));
+      const isRight = logoCorner === "br" || logoCorner === "tr";
+      const isBottom = logoCorner === "br" || logoCorner === "bl";
+      out.logo_mode = "custom";
+      out.logo_shape = logoShape;
+      out.logo_data = logoData;
+      out.logo_filename = logoFilename || "logo.png";
+      out.logo_width = size;
+      out.logo_height = size;
+      out.logo_x = isRight ? Math.max(0, vidW - size - mx) : mx;
+      out.logo_y = isBottom ? Math.max(0, vidH - size - my) : my;
+    } else {
+      out.logo_mode = "none";
+    }
+    return out;
+  };
+
+  const handlePopupLogoFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const b64 = await new Promise((resolve) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || ""));
+      r.onerror = () => resolve(null);
+      r.readAsDataURL(file);
+    });
+    if (b64) {
+      setLogoData(b64);
+      setLogoFilename(file.name);
+      setLogoEnabled(true);
+    }
+  };
+
+  const handlePopupMusicFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const b64 = await new Promise((resolve) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || ""));
+      r.onerror = () => resolve(null);
+      r.readAsDataURL(file);
+    });
+    if (b64) {
+      setMusicData(b64);
+      setMusicFilename(file.name);
+      setMusicUrl("");
+    }
+  };
+
   const buildCurrentPayload = () => {
     const chosenSource = savedSources.find((s) => String(s.id) === String(selectedSourceId));
     const chosenVideo = savedVideos.find((v) => String(v.video_id) === String(selectedVideoId));
@@ -357,6 +462,7 @@ export function AutoPipelinePage() {
         gpu_boost_level: boostLevel,
         aspect_ratio: aspectRatio || null,
         voice,
+        ...buildFullExtraProcessFields(1920, 1080),
         platforms: [...platforms],
         schedule_time: scheduleTime || null,
         thumbnail_template: (() => {
@@ -527,11 +633,7 @@ export function AutoPipelinePage() {
       gpu_boost_level: boostLevel,
       aspect_ratio: aspectRatio || null,
       voice,
-      translation_model: translationModel,
-      subtitle_style: subtitleStyle,
-      subtitle_box_color: subtitleStyle === "box" ? subtitleBoxColor : null,
-      subtitle_y_pct: subtitleYPct,
-      source_subtitle_mode: sourceSubtitleMode,
+      ...buildFullExtraProcessFields(video?.width || 1920, video?.height || 1080),
       platforms: [...platforms],
       schedule_time: scheduleTime || null,
       thumbnail_template: (() => {
@@ -604,6 +706,20 @@ export function AutoPipelinePage() {
     if (c.blur_mode) setBlurMode(c.blur_mode);
     if (c.translation_model) setTranslationModel(c.translation_model);
     if (c.voice) setVoice(c.voice);
+    if (c.tts_speed !== undefined) setTtsSpeed(Number(c.tts_speed));
+    if (c.original_volume !== undefined) setOriginalVolume(Number(c.original_volume));
+    if (c.voice_volume !== undefined) setVoiceVolume(Number(c.voice_volume));
+    if (c.logo_enabled && c.logo_data) {
+      setLogoEnabled(true);
+      setLogoData(c.logo_data);
+      setLogoFilename(c.logo_filename || "template_logo.png");
+      setLogoShape(c.logo_shape === "circle" ? "circle" : "rect");
+      if (c.logo_region_pct) {
+        const isR = Number(c.logo_region_pct.x) >= 50;
+        const isB = Number(c.logo_region_pct.y) >= 60;
+        setLogoCorner(isR ? (isB ? "br" : "tr") : (isB ? "bl" : "tl"));
+      }
+    }
     setNotice(`Đã nạp Mẫu Video AI “${tpl.name}” vào cấu hình Auto Đăng.`);
   };
 
@@ -1015,7 +1131,16 @@ export function AutoPipelinePage() {
                 )}
               </div>
 
-              {/* Action Buttons: Run Now + Add to Queue */}
+              {/* Action Buttons: Run Now + Add to Queue + Full Popup */}
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={!connected}
+                onClick={() => setConfigPopupTarget({ video: selectedVideoObj || null, url: directVideoUrl.trim() || selectedVideoObj?.url || "" })}
+                style={{ minHeight: "36px", fontSize: "12px", fontWeight: 700, borderColor: "rgb(255 255 255 / 18%)" }}
+              >
+                ⚙ Tùy chỉnh đầy đủ (Logo · Nhạc nền · Chữ phụ · Groq)
+              </button>
               <div style={{ display: "grid", gridTemplateColumns: "1.35fr 1fr", gap: "8px" }}>
                 <button
                   type="submit"
@@ -1538,89 +1663,251 @@ export function AutoPipelinePage() {
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                    <span>Chế độ AI</span>
-                    <select value={mode} onChange={(e) => setMode(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
-                      <option value="voice">Vietsub + Lồng tiếng AI</option>
-                      <option value="subtitle">Chỉ Vietsub</option>
-                    </select>
-                  </label>
-                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                    <span>Khung hình xuất</span>
-                    <select value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
-                      <option value="">Giữ tỷ lệ gốc</option>
-                      <option value="youtube">16:9 Ngang (YouTube)</option>
-                      <option value="shorts">9:16 Dọc (Shorts / TikTok)</option>
-                      <option value="facebook">4:5 Facebook</option>
-                    </select>
-                  </label>
+                {/* 4 Tabs: Phụ đề & AI | Logo & Xóa chữ | Nhạc nền & Âm | Chữ phụ & Nâng cao */}
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "4px", padding: "3px", borderRadius: "9px", background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)" }}>
+                  {[
+                    ["sub", "Phụ đề & AI"],
+                    ["logo", "Logo & Xóa"],
+                    ["audio", "Nhạc & Âm"],
+                    ["extra", "Chữ phụ"],
+                  ].map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setPopupTab(k)}
+                      style={{
+                        border: "none",
+                        borderRadius: "7px",
+                        padding: "6px 4px",
+                        fontSize: "11.5px",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        background: popupTab === k ? "#ef4444" : "transparent",
+                        color: popupTab === k ? "#fff" : "#94a3b8",
+                      }}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
                 </div>
 
-                <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                  <span>Model AI dịch</span>
-                  <select value={translationModel} onChange={(e) => setTranslationModel(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
-                    <option value="gemini-3.6-flash">Gemini 3.6 Flash · Khuyên dùng (Thông minh)</option>
-                    <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
-                    <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite · Tiết kiệm</option>
-                    <option value="groq:llama-3.3-70b-versatile">Groq Llama 3.3 70B · Siêu nhanh (Miễn phí)</option>
-                    <option value="groq:qwen/qwen3-32b">Groq Qwen 3 32B · Chuyên Trung–Việt (Miễn phí)</option>
-                  </select>
-                </label>
+                {popupTab === "sub" && (
+                  <>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                        <span>Chế độ AI</span>
+                        <select value={mode} onChange={(e) => setMode(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
+                          <option value="voice">Vietsub + Lồng tiếng AI</option>
+                          <option value="subtitle">Chỉ Vietsub</option>
+                        </select>
+                      </label>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                        <span>Khung hình xuất</span>
+                        <select value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
+                          <option value="">Giữ tỷ lệ gốc</option>
+                          <option value="youtube">16:9 Ngang (YouTube)</option>
+                          <option value="shorts">9:16 Dọc (Shorts / TikTok)</option>
+                          <option value="facebook">4:5 Facebook</option>
+                        </select>
+                      </label>
+                    </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                    <span>Kiểu phụ đề</span>
-                    <select value={subtitleStyle} onChange={(e) => setSubtitleStyle(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
-                      <option value="box">Hộp bo góc (Pill)</option>
-                      <option value="minimal">Minimal</option>
-                      <option value="bold">Bold (Viền đậm)</option>
-                      <option value="cinema">Cinema</option>
-                      <option value="neon">Neon</option>
-                    </select>
-                  </label>
-                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                    <span>Màu nền bo góc ({subtitleBoxColor})</span>
-                    <input type="color" value={subtitleBoxColor} onChange={(e) => setSubtitleBoxColor(e.target.value)} style={{ width: "100%", height: "36px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", cursor: "pointer" }} />
-                  </label>
-                </div>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                      <span>Model AI dịch</span>
+                      <select value={translationModel} onChange={(e) => setTranslationModel(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
+                        <option value="gemini-3.6-flash">Gemini 3.6 Flash · Khuyên dùng (Thông minh)</option>
+                        <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
+                        <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite · Tiết kiệm</option>
+                        <option value="groq:llama-3.3-70b-versatile">Groq Llama 3.3 70B · Siêu nhanh (Miễn phí)</option>
+                        <option value="groq:qwen/qwen3-32b">Groq Qwen 3 32B · Chuyên Trung–Việt (Miễn phí)</option>
+                      </select>
+                    </label>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                    <span>Phụ đề gốc</span>
-                    <select value={sourceSubtitleMode} onChange={(e) => setSourceSubtitleMode(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
-                      <option value="auto">Tự dò &amp; xóa sub gốc</option>
-                      <option value="none">Không có sub gốc (Không mờ)</option>
-                    </select>
-                  </label>
-                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                    <span>Kiểu xóa chữ</span>
-                    <select value={blurMode} onChange={(e) => setBlurMode(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
-                      <option value="delogo">Delogo (Nhanh)</option>
-                      <option value="inpaint">AI Inpaint (LaMa HD)</option>
-                      <option value="blur">Boxblur</option>
-                    </select>
-                  </label>
-                </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                        <span>Kiểu phụ đề</span>
+                        <select value={subtitleStyle} onChange={(e) => setSubtitleStyle(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
+                          <option value="box">Hộp bo góc (Pill)</option>
+                          <option value="minimal">Minimal</option>
+                          <option value="bold">Bold (Viền đậm)</option>
+                          <option value="cinema">Cinema</option>
+                          <option value="neon">Neon</option>
+                        </select>
+                      </label>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                        <span>Màu nền bo góc ({subtitleBoxColor})</span>
+                        <input type="color" value={subtitleBoxColor} onChange={(e) => setSubtitleBoxColor(e.target.value)} style={{ width: "100%", height: "36px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", cursor: "pointer" }} />
+                      </label>
+                    </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                    <span>Giọng đọc AI</span>
-                    <select value={voice} onChange={(e) => setVoice(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
-                      <option value="Trúc Ly">Trúc Ly (Nữ truyền cảm)</option>
-                      <option value="Hải Đăng">Hải Đăng (Nam)</option>
-                      <option value="Thùy Dung">Thùy Dung (Nữ)</option>
-                      <option value="Minh Đức">Minh Đức (Nam)</option>
-                      {customVoices.map((cv) => (
-                        <option key={cv.id} value={`custom:${cv.id}`}>🎙 {cv.name}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                    <span>Vị trí phụ đề: {subtitleYPct}%</span>
-                    <input type="range" min={12} max={92} value={subtitleYPct} onChange={(e) => setSubtitleYPct(Number(e.target.value))} />
-                  </label>
-                </div>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                      <span>Vị trí dọc phụ đề dịch: {subtitleYPct}%</span>
+                      <input type="range" min={12} max={92} value={subtitleYPct} onChange={(e) => setSubtitleYPct(Number(e.target.value))} />
+                    </label>
+                  </>
+                )}
+
+                {popupTab === "logo" && (
+                  <>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                        <span>Phụ đề gốc trên video</span>
+                        <select value={sourceSubtitleMode} onChange={(e) => setSourceSubtitleMode(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
+                          <option value="auto">Tự dò &amp; xóa sub gốc</option>
+                          <option value="none">Không có sub gốc (Không mờ)</option>
+                        </select>
+                      </label>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                        <span>Kiểu xóa chữ</span>
+                        <select value={blurMode} onChange={(e) => setBlurMode(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
+                          <option value="delogo">Delogo (Nhanh)</option>
+                          <option value="inpaint">AI Inpaint (LaMa HD)</option>
+                          <option value="blur">Boxblur</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 10px", borderRadius: "8px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.09)", fontSize: "12px" }}>
+                      <span>Bật Logo thương hiệu</span>
+                      <input type="checkbox" checked={logoEnabled} onChange={(e) => setLogoEnabled(e.target.checked)} />
+                    </label>
+
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                      <span>Chọn ảnh Logo (PNG / JPG){logoFilename ? ` · ${logoFilename}` : ""}</span>
+                      <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handlePopupLogoFile} />
+                    </label>
+
+                    {logoEnabled && (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                        <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                          <span>Góc đặt Logo</span>
+                          <select value={logoCorner} onChange={(e) => setLogoCorner(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
+                            <option value="br">Góc dưới phải</option>
+                            <option value="bl">Góc dưới trái</option>
+                            <option value="tr">Góc trên phải</option>
+                            <option value="tl">Góc trên trái</option>
+                          </select>
+                        </label>
+                        <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                          <span>Khung Logo</span>
+                          <select value={logoShape} onChange={(e) => setLogoShape(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
+                            <option value="rect">Vuông / Bo góc</option>
+                            <option value="circle">Hình tròn</option>
+                          </select>
+                        </label>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {popupTab === "audio" && (
+                  <>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                        <span>Giọng đọc AI</span>
+                        <select value={voice} onChange={(e) => setVoice(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }}>
+                          <option value="Trúc Ly">Trúc Ly (Nữ truyền cảm)</option>
+                          <option value="Hải Đăng">Hải Đăng (Nam)</option>
+                          <option value="Thùy Dung">Thùy Dung (Nữ)</option>
+                          <option value="Minh Đức">Minh Đức (Nam)</option>
+                          {customVoices.map((cv) => (
+                            <option key={cv.id} value={`custom:${cv.id}`}>🎙 {cv.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                        <span>Tốc độ giọng: {ttsSpeed}x</span>
+                        <input type="range" min={0.6} max={1.5} step={0.05} value={ttsSpeed} onChange={(e) => setTtsSpeed(Number(e.target.value))} />
+                      </label>
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                        <span>Âm lượng gốc: {Math.round(originalVolume * 100)}%</span>
+                        <input type="range" min={0} max={1} step={0.05} value={originalVolume} onChange={(e) => setOriginalVolume(Number(e.target.value))} />
+                      </label>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                        <span>Âm lượng Voice: {Math.round(voiceVolume * 100)}%</span>
+                        <input type="range" min={0} max={2} step={0.05} value={voiceVolume} onChange={(e) => setVoiceVolume(Number(e.target.value))} />
+                      </label>
+                    </div>
+
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                      <span>Nhạc nền (Tải MP3/WAV){musicFilename ? ` · ${musicFilename}` : ""}</span>
+                      <input type="file" accept="audio/*" onChange={handlePopupMusicFile} />
+                    </label>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                        <span>Hoặc dán link nhạc nền</span>
+                        <input type="url" value={musicUrl} onChange={(e) => { setMusicUrl(e.target.value); if (e.target.value) { setMusicData(null); setMusicFilename(""); } }} placeholder="https://..." style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }} />
+                      </label>
+                      <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                        <span>Âm lượng nhạc nền: {Math.round(musicVolume * 100)}%</span>
+                        <input type="range" min={0} max={1} step={0.05} value={musicVolume} onChange={(e) => setMusicVolume(Number(e.target.value))} />
+                      </label>
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                      <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px" }}>
+                        <input type="checkbox" checked={vocalSeparation} onChange={(e) => setVocalSeparation(e.target.checked)} />
+                        Tách giọng gốc giữ SFX
+                      </label>
+                      <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px" }}>
+                        <input type="checkbox" checked={trimSilence} onChange={(e) => setTrimSilence(e.target.checked)} />
+                        Cắt khoảng lặng thừa
+                      </label>
+                    </div>
+                  </>
+                )}
+
+                {popupTab === "extra" && (
+                  <>
+                    <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "7px 10px", borderRadius: "8px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.09)", fontSize: "12px" }}>
+                      <span>Chữ phụ / Tag bay chống Reup</span>
+                      <input type="checkbox" checked={floatingTagEnabled} onChange={(e) => setFloatingTagEnabled(e.target.checked)} />
+                    </label>
+                    {floatingTagEnabled && (
+                      <input
+                        type="text"
+                        value={floatingTagText}
+                        onChange={(e) => setFloatingTagText(e.target.value)}
+                        placeholder="VD: @TenKenhCuaBan · Vietsub Độc Quyền"
+                        style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
+                      />
+                    )}
+
+                    <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "7px 10px", borderRadius: "8px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.09)", fontSize: "12px" }}>
+                      <span>Chữ kêu gọi cuối video (Outro CTA)</span>
+                      <input type="checkbox" checked={outroCtaEnabled} onChange={(e) => setOutroCtaEnabled(e.target.checked)} />
+                    </label>
+                    {outroCtaEnabled && (
+                      <input
+                        type="text"
+                        value={outroCtaText}
+                        onChange={(e) => setOutroCtaText(e.target.value)}
+                        placeholder="VD: Đăng ký kênh để xem tập tiếp theo!"
+                        style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
+                      />
+                    )}
+
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "8px 10px", borderRadius: "8px", background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.08)", fontSize: "12px" }}>
+                      <strong>Chống Reused Content</strong>
+                      <label style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <input type="checkbox" checked={antiReuse} onChange={(e) => setAntiReuse(e.target.checked)} />
+                        Gói chống Reused (Zoom 1.04x + Tốc độ 1.03x)
+                      </label>
+                      <label style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <input type="checkbox" checked={antiReuseMirror} onChange={(e) => setAntiReuseMirror(e.target.checked)} />
+                        Lật gương video (Mirror)
+                      </label>
+                      <label style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <input type="checkbox" checked={antiReuseColor} onChange={(e) => setAntiReuseColor(e.target.checked)} />
+                        Chỉnh màu nhẹ đổi chữ ký hình
+                      </label>
+                    </div>
+                  </>
+                )}
 
                 <div style={{ display: "flex", gap: "8px", marginTop: "6px" }}>
                   <button
