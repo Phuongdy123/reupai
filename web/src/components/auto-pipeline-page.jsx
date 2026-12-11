@@ -602,38 +602,45 @@ export function AutoPipelinePage() {
     enqueueTarget(true);
   };
 
-  const enqueueDirectVideo = ({ video = null, url = "" }, runImmediately = true) => {
+  const enqueueDirectVideo = ({ video = null, url = "", fullConfigOverride = null, modeOverride = null }, runImmediately = true) => {
     if (!connected || !client) {
       setError("Hãy kết nối Local Engine trước.");
       return;
     }
     const cleanUrl = String(url || video?.url || "").trim();
-    const vidId = !url && video?.video_id ? String(video.video_id) : null;
+    const vidId = !url && video?.video_id ? String(video.video_id) : (video?.video_id ? String(video.video_id) : null);
     if (!cleanUrl && !vidId) {
       setError("Hãy dán link video Bilibili / Douyin / TikTok / YouTube hoặc chọn 1 video.");
       return;
     }
     setError("");
     const label = video?.title || (cleanUrl.length > 56 ? `${cleanUrl.slice(0, 56)}…` : cleanUrl) || vidId;
+    const effectiveMode = modeOverride
+      ? (modeOverride === "subtitle" ? "subtitle" : "voice")
+      : mode;
+    const baseExtras = buildFullExtraProcessFields(video?.width || 1920, video?.height || 1080);
+    const mergedProcessFields = fullConfigOverride
+      ? { ...baseExtras, ...fullConfigOverride }
+      : baseExtras;
     const payload = {
+      ...mergedProcessFields,
       target_kind: "video",
       source_id: null,
       series_name: null,
       video_id: vidId,
       video_url: cleanUrl || null,
-      channel: video?.channel || "default",
+      channel: video?.active_channel || video?.channel || "default",
       target_label: label,
       cover_path: video?.cover_path || "",
       thumbnail: video?.thumbnail || "",
       max_videos: 1,
       only_unprocessed: false,
-      mode,
-      blur_mode: blurMode,
-      auto_brand_blur: true,
-      gpu_boost_level: boostLevel,
-      aspect_ratio: aspectRatio || null,
-      voice,
-      ...buildFullExtraProcessFields(video?.width || 1920, video?.height || 1080),
+      mode: effectiveMode,
+      blur_mode: mergedProcessFields.blur_mode || blurMode,
+      auto_brand_blur: mergedProcessFields.auto_brand_blur !== undefined ? mergedProcessFields.auto_brand_blur : true,
+      gpu_boost_level: mergedProcessFields.gpu_boost_level ?? boostLevel,
+      aspect_ratio: mergedProcessFields.aspect_ratio !== undefined ? (mergedProcessFields.aspect_ratio || null) : (aspectRatio || null),
+      voice: mergedProcessFields.voice || voice,
       platforms: [...platforms],
       schedule_time: scheduleTime || null,
       thumbnail_template: (() => {
@@ -669,6 +676,103 @@ export function AutoPipelinePage() {
 
   const removeQueueItem = (id) => {
     setQueue((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  // Mở thẳng hộp thoại Thiết lập video ĐẦY ĐỦ 100% tính năng từ trang Nguồn video,
+  // khi bấm "Bắt đầu xử lý" sẽ tự chạy Auto-Pipeline + Auto Đăng đa nền tảng!
+  const openFullSourceConfigDialog = async ({ video = null, url = "" } = {}) => {
+    if (!connected || !client) {
+      setError("Hãy kết nối Local Engine trước.");
+      return;
+    }
+    const cleanUrl = String(url || video?.url || "").trim();
+    const vidId = String(video?.video_id || "").trim()
+      || (cleanUrl.match(/BV[0-9A-Za-z]+/)?.[0] || `auto_${Date.now()}`);
+    const targetVideoObj = {
+      video_id: vidId,
+      title: video?.title || cleanUrl || vidId,
+      url: cleanUrl,
+      channel: video?.active_channel || video?.channel || "default",
+      duration: Number(video?.duration || 0),
+      width: Number(video?.width || 0),
+      height: Number(video?.height || 0),
+      downloaded: Boolean(video?.video_id && !url),
+    };
+    try {
+      const existing = document.getElementById("processConfigDialog");
+      if (existing?.open) { existing.focus(); return; }
+      const [{ openProcessConfig: openController }, dialogModule] = await Promise.all([
+        import("../legacy/process-config-controller"),
+        import("../legacy/process-config-dialog"),
+      ]);
+      const uiIcon = (name, size = 18) =>
+        `<svg class="ui-icon" width="${size}" height="${size}" style="--icon-size:${size}px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ui-${name}"></use></svg>`;
+      const formatDuration = (sec) => {
+        const s = Math.max(0, Math.round(Number(sec) || 0));
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        return `${m}:${String(r).padStart(2, "0")}`;
+      };
+      const formatVideoRatio = (w, h) => (w && h ? `${w}×${h}` : "Chưa rõ");
+      const hiddenCard = document.createElement("div");
+      hiddenCard.dataset.videoId = vidId;
+      hiddenCard.style.display = "none";
+      document.body.appendChild(hiddenCard);
+
+      await openController(targetVideoObj, hiddenCard, mode === "subtitle" ? "subtitle" : "voiceover", {
+        document,
+        window,
+        localStorage,
+        uiIcon,
+        formatDuration,
+        formatVideoRatio,
+        processConfigDefaults: {
+          translation_model: translationModel,
+          voice,
+          blur_mode: blurMode,
+          aspect_ratio: aspectRatio,
+          subtitle_style: subtitleStyle,
+          subtitle_box_color: subtitleBoxColor,
+          subtitle_y_pct: subtitleYPct,
+          source_subtitle_mode: sourceSubtitleMode,
+          original_volume: originalVolume,
+          voice_volume: voiceVolume,
+          tts_speed: ttsSpeed,
+        },
+        downloadVideo: async (vObj) => {
+          await client.json("/api/download", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              video_id: vObj.video_id,
+              channel: vObj.channel || "default",
+              url: vObj.url || cleanUrl,
+              title: vObj.title || "",
+            }),
+            timeoutMs: 120000,
+          });
+          vObj.downloaded = true;
+          return true;
+        },
+        processVideo: async (vObj, _cardEl, chosenMode, fullConfig) => {
+          hiddenCard.remove();
+          enqueueDirectVideo(
+            {
+              video: { ...targetVideoObj, ...vObj },
+              url: vObj.url || cleanUrl,
+              fullConfigOverride: fullConfig || {},
+              modeOverride: chosenMode,
+            },
+            true,
+          );
+        },
+        ensureProcessConfigDialog: async () => dialogModule.createProcessConfigDialog({ document, uiIcon }),
+      });
+      const dlg = document.getElementById("processConfigDialog");
+      dlg?.addEventListener("close", () => hiddenCard.remove(), { once: true });
+    } catch (err) {
+      setError(err?.message || "Chưa mở được hộp thoại Thiết lập đầy đủ.");
+    }
   };
 
   const stopPipelineRun = async (runId, queueItemId = null) => {
@@ -880,7 +984,7 @@ export function AutoPipelinePage() {
               type="button"
               className="btn primary"
               disabled={!connected || !directVideoUrl.trim()}
-              onClick={() => setConfigPopupTarget({ video: null, url: directVideoUrl.trim() })}
+              onClick={() => openFullSourceConfigDialog({ video: null, url: directVideoUrl.trim() })}
               style={{ minHeight: "42px", padding: "0 16px", fontWeight: 800, fontSize: "13px" }}
             >
               ⚡ Xử lý &amp; Auto Đăng
@@ -1131,15 +1235,15 @@ export function AutoPipelinePage() {
                 )}
               </div>
 
-              {/* Action Buttons: Run Now + Add to Queue + Full Popup */}
+              {/* Action Buttons: Run Now + Add to Queue + Full Nguồn-video Dialog */}
               <button
                 type="button"
                 className="btn secondary"
                 disabled={!connected}
-                onClick={() => setConfigPopupTarget({ video: selectedVideoObj || null, url: directVideoUrl.trim() || selectedVideoObj?.url || "" })}
-                style={{ minHeight: "36px", fontSize: "12px", fontWeight: 700, borderColor: "rgb(255 255 255 / 18%)" }}
+                onClick={() => openFullSourceConfigDialog({ video: selectedVideoObj || null, url: directVideoUrl.trim() || selectedVideoObj?.url || "" })}
+                style={{ minHeight: "36px", fontSize: "12px", fontWeight: 700, borderColor: "rgb(239 68 68 / 45%)", color: "#fecaca" }}
               >
-                ⚙ Tùy chỉnh đầy đủ (Logo · Nhạc nền · Chữ phụ · Groq)
+                ⚙ Mở đầy đủ tính năng như Nguồn video (Vẽ vùng · Logo · Nhạc · Chữ phụ · AI)
               </button>
               <div style={{ display: "grid", gridTemplateColumns: "1.35fr 1fr", gap: "8px" }}>
                 <button
@@ -1346,7 +1450,7 @@ export function AutoPipelinePage() {
                                   className="btn primary"
                                   disabled={!connected}
                                   style={{ padding: "6px 8px", fontSize: "11.5px", fontWeight: 700 }}
-                                  onClick={() => setConfigPopupTarget({ video: v, url: v.url || "" })}
+                                  onClick={() => openFullSourceConfigDialog({ video: v, url: v.url || "" })}
                                 >
                                   ⚡ Xử lý &amp; Auto Đăng
                                 </button>
