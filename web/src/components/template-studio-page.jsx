@@ -75,7 +75,7 @@ function inferVideoRatioClass(aspectRatio) {
 }
 
 export function TemplateStudioPage() {
-  const { client, status } = useEngine();
+  const { client, status, connect, check } = useEngine();
   const storage = typeof window !== "undefined" ? window.localStorage : null;
 
   const [templates, setTemplates] = useState([]);
@@ -483,8 +483,11 @@ export function TemplateStudioPage() {
     [videos, selectedBatchIds],
   );
 
+  if (status !== "connected") {
+    return <EngineGate status={status} connect={connect} check={check} title="Mẫu Video AI" />;
+  }
+
   return (
-    <EngineGate title="Mẫu Video AI — Phân tích & Áp Mẫu">
       <div className="tpl-studio-root">
         <div className="tpl-studio-hero">
           <div>
@@ -1153,6 +1156,5 @@ export function TemplateStudioPage() {
           </section>
         </div>
       </div>
-    </EngineGate>
   );
 }
