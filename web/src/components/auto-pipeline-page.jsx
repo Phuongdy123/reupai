@@ -726,7 +726,7 @@ export function AutoPipelinePage() {
         uiIcon,
         formatDuration,
         formatVideoRatio,
-        processConfigDefaults: {
+        processConfigDefaults: () => ({
           translation_model: translationModel,
           voice,
           blur_mode: blurMode,
@@ -738,7 +738,7 @@ export function AutoPipelinePage() {
           original_volume: originalVolume,
           voice_volume: voiceVolume,
           tts_speed: ttsSpeed,
-        },
+        }),
         downloadVideo: async (vObj) => {
           await client.json("/api/download", {
             method: "POST",
@@ -1045,13 +1045,13 @@ export function AutoPipelinePage() {
                   value={scheduleTime}
                   onChange={(e) => setScheduleTime(e.target.value)}
                   title="Hẹn giờ đăng (để trống = đăng ngay khi xong)"
-                  style={{ minHeight: "32px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
+                  style={{ width: "auto", minHeight: "32px", padding: "0 10px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
                 />
               )}
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-              <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", cursor: "pointer", fontWeight: 600 }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", cursor: "pointer", fontWeight: 600, whiteSpace: "nowrap" }}>
                 <input type="checkbox" checked={autoThumbEnabled} onChange={(e) => setAutoThumbEnabled(e.target.checked)} style={{ accentColor: "#ef4444" }} />
                 <span>Thumbnail 1280×720</span>
               </label>
@@ -1060,7 +1060,7 @@ export function AutoPipelinePage() {
                   aria-label="Chọn bố cục Thumbnail nhanh"
                   value={autoThumbPreset}
                   onChange={(e) => setAutoThumbPreset(e.target.value)}
-                  style={{ minHeight: "32px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "11.5px" }}
+                  style={{ width: "auto", minHeight: "32px", padding: "0 10px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "11.5px" }}
                 >
                   <option value="review">Review phim (Đỏ · Vàng)</option>
                   <option value="shock">Sốc / Drama (Cam · Vàng)</option>
