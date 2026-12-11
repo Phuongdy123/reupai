@@ -43,7 +43,8 @@ export function AutoPipelinePage() {
   const [savedSources, setSavedSources] = useState([]);
   const [savedSeries, setSavedSeries] = useState([]);
   const [savedVideos, setSavedVideos] = useState([]);
-  const [targetKind, setTargetKind] = useState("source"); // "source" | "series" | "video"
+  const [videoSearch, setVideoSearch] = useState("");
+  const [targetKind, setTargetKind] = useState("video"); // "video" | "source" | "series"
   const [selectedSourceId, setSelectedSourceId] = useState("");
   const [selectedSeriesName, setSelectedSeriesName] = useState("");
   const [selectedVideoId, setSelectedVideoId] = useState("");
@@ -89,7 +90,10 @@ export function AutoPipelinePage() {
         return await client.mediaUrl(p);
       }
       if (p.startsWith("http://") || p.startsWith("https://")) {
-        return await client.mediaUrl(`/api/cover?url=${encodeURIComponent(p)}`);
+        const resp = await client.request(`/api/cover?url=${encodeURIComponent(p)}`);
+        if (!resp.ok) return "";
+        const blob = await resp.blob();
+        return blob.type.startsWith("image/") && blob.size ? URL.createObjectURL(blob) : "";
       }
       return await client.mediaUrl(`/api/files/${p.replace(/^\/+/, "")}`);
     } catch {
@@ -406,6 +410,70 @@ export function AutoPipelinePage() {
     enqueueTarget(true);
   };
 
+  const enqueueDirectVideo = ({ video = null, url = "" }, runImmediately = true) => {
+    if (!connected || !client) {
+      setError("Hãy kết nối Local Engine trước.");
+      return;
+    }
+    const cleanUrl = String(url || video?.url || "").trim();
+    const vidId = !url && video?.video_id ? String(video.video_id) : null;
+    if (!cleanUrl && !vidId) {
+      setError("Hãy dán link video Bilibili / Douyin / TikTok / YouTube hoặc chọn 1 video.");
+      return;
+    }
+    setError("");
+    const label = video?.title || (cleanUrl.length > 56 ? `${cleanUrl.slice(0, 56)}…` : cleanUrl) || vidId;
+    const payload = {
+      target_kind: "video",
+      source_id: null,
+      series_name: null,
+      video_id: vidId,
+      video_url: cleanUrl || null,
+      channel: video?.channel || "default",
+      target_label: label,
+      cover_path: video?.cover_path || "",
+      thumbnail: video?.thumbnail || "",
+      max_videos: 1,
+      only_unprocessed: false,
+      mode,
+      blur_mode: blurMode,
+      auto_brand_blur: true,
+      gpu_boost_level: boostLevel,
+      aspect_ratio: aspectRatio || null,
+      voice,
+      platforms: [...platforms],
+      schedule_time: scheduleTime || null,
+      thumbnail_template: (() => {
+        if (!autoThumbEnabled) return { enabled: false };
+        const custom = savedThumbLayouts.find((x) => x.id === autoThumbPreset);
+        return custom
+          ? { ...custom, enabled: true, auto_ctr: true }
+          : { enabled: true, preset: autoThumbPreset, auto_ctr: true };
+      })(),
+    };
+    const newItem = {
+      id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label,
+      kind: "video",
+      platforms: payload.platforms,
+      payload,
+      previewThumb: (video?.video_id ? thumbCache[`vid:${video.video_id}`] : "") || "",
+      status: "pending",
+      progress: 0,
+      message: runImmediately && !isRunningRef.current ? "Đang khởi chạy…" : "Đang chờ trong hàng đợi…",
+      run_id: null,
+      runObj: null,
+    };
+    setQueue((prev) => [...prev, newItem]);
+    setNotice(
+      runImmediately
+        ? (isRunningRef.current
+          ? `Đã thêm “${label}” vào hàng chờ Auto Đăng (tự chạy ngay sau lượt hiện tại).`
+          : `Đang chạy Xử lý AI & Auto Đăng cho “${label}”…`)
+        : `Đã thêm “${label}” vào hàng chờ Auto Đăng.`,
+    );
+  };
+
   const removeQueueItem = (id) => {
     setQueue((prev) => prev.filter((item) => item.id !== id));
   };
@@ -537,6 +605,52 @@ export function AutoPipelinePage() {
             );
           })}
         </div>
+
+        {/* DIRECT LINK BAR (NHƯ TRANG NGUỒN VIDEO NHƯNG AUTO ĐĂNG) */}
+        {tab === "pipeline" && (
+          <div style={{ display: "flex", gap: "8px", marginTop: "14px", flexWrap: "wrap", alignItems: "center" }}>
+            <input
+              type="url"
+              value={directVideoUrl}
+              onChange={(e) => { setDirectVideoUrl(e.target.value); setTargetKind("video"); }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && directVideoUrl.trim()) {
+                  e.preventDefault();
+                  enqueueDirectVideo({ url: directVideoUrl.trim() }, true);
+                }
+              }}
+              placeholder="Dán link video Bilibili / Douyin / TikTok / YouTube để Xử lý AI & Auto Đăng ngay (y hệt Nguồn video)..."
+              style={{
+                flex: "1 1 320px",
+                minHeight: "42px",
+                padding: "0 14px",
+                borderRadius: "10px",
+                border: "1px solid rgb(239 68 68 / 45%)",
+                background: "rgba(9, 10, 14, 0.9)",
+                color: "#f8fafc",
+                fontSize: "13px",
+              }}
+            />
+            <button
+              type="button"
+              className="btn primary"
+              disabled={!connected || !directVideoUrl.trim()}
+              onClick={() => enqueueDirectVideo({ url: directVideoUrl.trim() }, true)}
+              style={{ minHeight: "42px", padding: "0 16px", fontWeight: 800, fontSize: "13px" }}
+            >
+              ⚡ Xử lý &amp; Auto Đăng ngay
+            </button>
+            <button
+              type="button"
+              className="btn secondary"
+              disabled={!connected || !directVideoUrl.trim()}
+              onClick={() => enqueueDirectVideo({ url: directVideoUrl.trim() }, false)}
+              style={{ minHeight: "42px", padding: "0 14px", fontWeight: 700, fontSize: "12.5px" }}
+            >
+              + Hàng chờ Auto
+            </button>
+          </div>
+        )}
       </section>
 
       {error && <p role="alert" style={{ color: "#fda4af", margin: 0, fontSize: "12.5px" }}>{error}</p>}
@@ -894,15 +1008,108 @@ export function AutoPipelinePage() {
             </section>
           </div>
 
-          {/* RIGHT COLUMN: Live 5-Stage Progress & Real Rendered Output */}
+          {/* RIGHT COLUMN: Nguồn-video style 16:9 Video Grid OR Live 5-Stage Progress & Output */}
           <section className="panel" style={{ padding: "16px 18px", display: "flex", flexDirection: "column", gap: "12px" }}>
             {!activeRun ? (
-              <div style={{ padding: "26px 12px", textAlign: "center" }}>
-                <strong style={{ display: "block", fontSize: "14px" }}>Chọn Nguồn, Series hoặc 1 Video lẻ ở bên trái rồi bấm 1 chạm</strong>
-                <p className="muted" style={{ fontSize: "12px", marginTop: "6px" }}>
-                  Hệ thống sẽ tự động tải video thật, xóa sub/watermark, dịch &amp; lồng tiếng, cắt khung tạo Thumbnail 1280×720, viết SEO và chuẩn bị đăng đúng nền tảng bạn chọn.
-                </p>
-              </div>
+              <>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                  <div>
+                    <strong style={{ display: "block", fontSize: "15px" }}>Video sẵn sàng Xử lý &amp; Auto Đăng ({savedVideos.length})</strong>
+                    <small className="muted" style={{ fontSize: "12px" }}>
+                      Bấm <strong>⚡ Xử lý &amp; Auto Đăng</strong> trên bất kỳ thẻ nào — chạy trọn gói Vietsub/Voice + Thumbnail + SEO + tự đăng ({formatPlatformsLabel(platforms)}).
+                    </small>
+                  </div>
+                  <input
+                    type="text"
+                    value={videoSearch}
+                    onChange={(e) => setVideoSearch(e.target.value)}
+                    placeholder="Tìm video..."
+                    style={{
+                      minHeight: "34px",
+                      padding: "0 10px",
+                      borderRadius: "8px",
+                      border: "1px solid rgba(255,255,255,0.14)",
+                      background: "#0d0d10",
+                      color: "#f8fafc",
+                      fontSize: "12px",
+                      width: "200px",
+                    }}
+                  />
+                </div>
+
+                {savedVideos.length === 0 ? (
+                  <div style={{ padding: "28px 16px", textAlign: "center", borderRadius: "12px", border: "1px dashed rgba(255,255,255,0.14)", background: "rgba(255,255,255,0.02)" }}>
+                    <strong style={{ display: "block", fontSize: "14px" }}>Dán link video ở thanh phía trên để Xử lý &amp; Auto Đăng ngay</strong>
+                    <p className="muted" style={{ fontSize: "12px", marginTop: "6px" }}>
+                      Hệ thống sẽ tự động tải video, xóa sub/watermark, dịch &amp; lồng tiếng, cắt Thumbnail 1280×720, viết SEO và tự đăng lên {formatPlatformsLabel(platforms)}.
+                    </p>
+                  </div>
+                ) : (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "12px", maxHeight: "560px", overflowY: "auto", paddingRight: "2px" }}>
+                    {savedVideos
+                      .filter((v) => !videoSearch.trim() || `${v.title || ""} ${v.video_id || ""}`.toLowerCase().includes(videoSearch.trim().toLowerCase()))
+                      .slice(0, 30)
+                      .map((v) => {
+                        const cardThumb = thumbCache[`vid:${v.video_id}`] || "";
+                        return (
+                          <article
+                            key={v.video_id}
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              borderRadius: "12px",
+                              overflow: "hidden",
+                              border: "1px solid rgba(255,255,255,0.1)",
+                              background: "rgba(14, 16, 22, 0.92)",
+                            }}
+                          >
+                            <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", background: "#090b10", overflow: "hidden" }}>
+                              {cardThumb ? (
+                                <img src={cardThumb} alt={v.title || v.video_id} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                              ) : (
+                                <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", fontSize: "11px", color: "#64748b" }}>
+                                  {v.video_id}
+                                </div>
+                              )}
+                              {v.voice_done && (
+                                <span style={{ position: "absolute", top: 6, right: 6, padding: "2px 7px", borderRadius: 6, fontSize: 10, fontWeight: 700, background: "rgba(16,185,129,0.9)", color: "#fff" }}>
+                                  ✓ Đã xuất
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ padding: "10px", display: "flex", flexDirection: "column", gap: "8px", flex: 1 }}>
+                              <div style={{ fontSize: "12.5px", fontWeight: 700, lineHeight: 1.35, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                                {v.title || v.video_id}
+                              </div>
+                              <div className="muted" style={{ fontSize: "10.5px" }}>{v.video_id} · {v.channel || "default"}</div>
+                              <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: "6px", marginTop: "auto" }}>
+                                <button
+                                  type="button"
+                                  className="btn primary"
+                                  disabled={!connected}
+                                  style={{ padding: "6px 8px", fontSize: "11.5px", fontWeight: 700 }}
+                                  onClick={() => enqueueDirectVideo({ video: v }, true)}
+                                >
+                                  ⚡ Xử lý &amp; Auto Đăng
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn secondary"
+                                  disabled={!connected}
+                                  style={{ padding: "6px 8px", fontSize: "11px" }}
+                                  onClick={() => enqueueDirectVideo({ video: v }, false)}
+                                  title="Thêm vào hàng chờ Auto"
+                                >
+                                  + Chờ
+                                </button>
+                              </div>
+                            </div>
+                          </article>
+                        );
+                      })}
+                  </div>
+                )}
+              </>
             ) : (
               <>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
@@ -923,7 +1130,17 @@ export function AutoPipelinePage() {
                       </small>
                     </div>
                   </div>
-                  <span className="setting-status">{activeRun.progress || 0}%</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <span className="setting-status">{activeRun.progress || 0}%</span>
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      style={{ padding: "4px 10px", fontSize: "11.5px" }}
+                      onClick={() => setActiveRun(null)}
+                    >
+                      ← Danh sách video
+                    </button>
+                  </div>
                 </div>
 
                 <div style={{ height: "7px", borderRadius: "999px", background: "rgb(255 255 255 / 10%)", overflow: "hidden" }}>
