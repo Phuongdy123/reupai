@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEngine } from "./engine-provider";
-import { EngineGate } from "./library-ui";
+import { EngineGate, stageLabel } from "./library-ui";
 import { VIETNAMESE_TTS_VOICES, playVoicePreview } from "../lib/tts-voices";
 import { releaseBillingToken, reserveBillingToken } from "../lib/billing-reserve";
 import {
@@ -217,6 +217,41 @@ export function TemplateStudioPage() {
   const [busyProcess, setBusyProcess] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+  const [activeJobTrack, setActiveJobTrack] = useState(null); // { video_id, channel, mode, title, status, stage, progress, error }
+
+  useEffect(() => {
+    if (!activeJobTrack?.video_id || status !== "connected") return undefined;
+    if (["completed", "failed", "stopped", "cancelled"].includes(activeJobTrack.status)) return undefined;
+    let alive = true;
+    const poll = async () => {
+      try {
+        const qs = new URLSearchParams({
+          channel: activeJobTrack.channel || "default",
+          mode: activeJobTrack.mode || "voiceover",
+        });
+        const st = await client.json(
+          `/api/jobs/${encodeURIComponent(activeJobTrack.video_id)}?${qs.toString()}`,
+          { cache: "no-store" },
+        );
+        if (!alive || !st) return;
+        setActiveJobTrack((prev) => (prev ? {
+          ...prev,
+          status: st.status || prev.status,
+          stage: st.stage || prev.stage,
+          progress: Number(st.progress ?? prev.progress ?? 0),
+          error: st.error || st.error_message || "",
+        } : prev));
+      } catch {
+        // ignore transient poll errors
+      }
+    };
+    poll();
+    const timer = setInterval(poll, 2500);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [activeJobTrack?.video_id, activeJobTrack?.channel, activeJobTrack?.mode, activeJobTrack?.status, client, status]);
 
   useEffect(() => {
     setTemplates(readStyleTemplatesLocal(storage));
@@ -568,12 +603,25 @@ export function TemplateStudioPage() {
           targetBlurRegionPct: isCurrentPreview ? targetBlurPct : null,
           targetCustomBlurPct: isCurrentPreview ? targetCustomBlurPct : null,
         });
-        await client.json("/api/process", {
+        const procRes = await client.json("/api/process", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...payload, ...(billingToken ? { billing_token: billingToken } : {}) }),
         });
         okCount += 1;
+        const trackedId = procRes?.video_id || vid.video_id;
+        if (trackedId) {
+          setActiveJobTrack({
+            video_id: trackedId,
+            channel: procRes?.channel || vid.channel_key || vid.channel || "default",
+            mode: config.mode,
+            title: vid.title || trackedId,
+            status: "processing",
+            stage: "starting",
+            progress: 5,
+            error: "",
+          });
+        }
       } catch (err) {
         await releaseBillingToken(billingToken);
         lastErr = err?.message || lastErr;
@@ -646,6 +694,63 @@ export function TemplateStudioPage() {
 
       {errorMessage && <div className="notice error">{errorMessage}</div>}
       {statusMessage && <div className="notice">{statusMessage}</div>}
+      {activeJobTrack && (
+        <div
+          className="tpl-card"
+          style={{
+            padding: "12px 16px",
+            borderColor: activeJobTrack.status === "completed"
+              ? "rgba(34,197,94,0.5)"
+              : activeJobTrack.status === "failed"
+                ? "rgba(239,68,68,0.6)"
+                : "rgba(239,68,68,0.35)",
+          }}
+        >
+          <div className="tpl-card-head">
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <strong>
+                {activeJobTrack.status === "completed"
+                  ? "✓ Đã xuất xong:"
+                  : activeJobTrack.status === "failed"
+                    ? "✕ Xử lý thất bại:"
+                    : "Đang xử lý:"}
+              </strong>
+              <span style={{ fontSize: 13 }}>{activeJobTrack.title}</span>
+              <span className={`tpl-pill ${activeJobTrack.status === "completed" ? "is-clean" : ""}`}>
+                {stageLabel(activeJobTrack.stage)} · {Math.round(activeJobTrack.progress || 0)}%
+              </span>
+            </div>
+            <div className="tpl-row-actions">
+              {activeJobTrack.status === "completed" && (
+                <Link className="btn primary" style={{ padding: "5px 12px", fontSize: 12 }} href="/outputs">
+                  Mở Thành phẩm ngay
+                </Link>
+              )}
+              <button
+                type="button"
+                className="btn secondary"
+                style={{ padding: "4px 8px", fontSize: 11 }}
+                onClick={() => setActiveJobTrack(null)}
+              >
+                Ẩn
+              </button>
+            </div>
+          </div>
+          <div style={{ width: "100%", height: 6, borderRadius: 999, background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
+            <div
+              style={{
+                width: `${Math.max(4, Math.min(100, Math.round(activeJobTrack.progress || 0)))}%`,
+                height: "100%",
+                background: activeJobTrack.status === "completed" ? "#22c55e" : "#ef4444",
+                transition: "width 0.35s ease",
+              }}
+            />
+          </div>
+          {activeJobTrack.error && (
+            <div style={{ fontSize: 12, color: "#fca5a5" }}>{activeJobTrack.error}</div>
+          )}
+        </div>
+      )}
 
       <div className="tpl-studio-layout">
         {/* CỘT CHÍNH: XEM TRƯỚC 16:9 + PHÂN TÍCH & MẪU ĐÃ LƯU + CHỌN VIDEO */}
