@@ -1494,12 +1494,18 @@ def translate_batch(
     effective_target = target_language or TARGET_LANGUAGE
     if _is_offline_mode():
         print("\n[OFFLINE] Dich cuc bo bang model NLLB noi bo...")
-        return translate_batch_local(
-            batch,
-            previous_context,
-            source_language=effective_source,
-            target_language=effective_target,
-        )
+        try:
+            return translate_batch_local(
+                batch,
+                previous_context,
+                source_language=effective_source,
+                target_language=effective_target,
+            )
+        except Exception as offline_err:
+            has_online = bool(OAUTH_CREDENTIALS or client is not None or _get_groq_api_key())
+            if not has_online:
+                raise
+            print(f"[OFFLINE FALLBACK] Chuyen sang dich online (Gemini/Groq) do chua co NLLB local: {offline_err}")
 
     groq_primary = _is_groq_model(translation_model)
     if not OAUTH_CREDENTIALS and client is None and not (groq_primary and _get_groq_api_key()):
