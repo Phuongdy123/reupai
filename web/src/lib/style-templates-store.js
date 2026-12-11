@@ -3,7 +3,7 @@ export const ENGINE_STYLE_TEMPLATES_KEY = "style_templates_v1";
 
 export const DEFAULT_TEMPLATE_CONFIG = {
   mode: "voiceover",
-  aspect_ratio: "shorts",
+  aspect_ratio: "youtube",
   subtitle_style: "box",
   subtitle_box_color: "#7c3aed",
   subtitle_y_pct: 82,

@@ -25,6 +25,13 @@ const BOX_COLOR_SWATCHES = [
   { hex: "#db2777", label: "Hồng" },
 ];
 
+const RATIO_QUICK_OPTIONS = [
+  { value: "youtube", label: "16:9 Ngang" },
+  { value: "shorts", label: "9:16 Dọc" },
+  { value: "facebook", label: "4:5 Vuông" },
+  { value: "", label: "Gốc" },
+];
+
 const LOGO_CORNERS = [
   { id: "br", label: "Góc dưới phải", box: { x: 81, y: 88, width: 15, height: 9 } },
   { id: "bl", label: "Góc dưới trái", box: { x: 3, y: 88, width: 15, height: 9 } },
@@ -80,9 +87,10 @@ export function TemplateStudioPage() {
 
   const [templates, setTemplates] = useState([]);
   const [activeTemplateId, setActiveTemplateId] = useState("");
-  const [templateName, setTemplateName] = useState("Mẫu Video Tím 9:16");
+  const [templateName, setTemplateName] = useState("Mẫu Video 16:9 Tím");
   const [config, setConfig] = useState(() => normalizeTemplateConfig(DEFAULT_TEMPLATE_CONFIG));
   const [logoAspectRatio, setLogoAspectRatio] = useState(1);
+  const [inspectorTab, setInspectorTab] = useState("sub"); // sub | logo | audio
 
   // Sample upload (image OR video)
   const [sampleImageData, setSampleImageData] = useState(null);
@@ -103,7 +111,7 @@ export function TemplateStudioPage() {
   // Video library & target selection
   const [videos, setVideos] = useState([]);
   const [videoSearch, setVideoSearch] = useState("");
-  const [videoFilter, setVideoFilter] = useState("all"); // all | downloaded
+  const [videoFilter, setVideoFilter] = useState("all");
   const [previewVideo, setPreviewVideo] = useState(null);
   const [previewStreamUrl, setPreviewStreamUrl] = useState("");
   const [previewDownloading, setPreviewDownloading] = useState(false);
@@ -117,7 +125,6 @@ export function TemplateStudioPage() {
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
-  // Load saved templates
   useEffect(() => {
     setTemplates(readStyleTemplatesLocal(storage));
   }, [storage]);
@@ -131,7 +138,6 @@ export function TemplateStudioPage() {
     return () => { alive = false; };
   }, [status, client, storage]);
 
-  // Load library videos
   const loadLibraryVideos = useCallback(async () => {
     if (status !== "connected") return;
     try {
@@ -157,7 +163,6 @@ export function TemplateStudioPage() {
     loadLibraryVideos();
   }, [loadLibraryVideos]);
 
-  // Resolve target video preview stream URL when previewVideo changes
   useEffect(() => {
     let alive = true;
     setPreviewStreamUrl("");
@@ -178,7 +183,6 @@ export function TemplateStudioPage() {
     return () => { alive = false; };
   }, [previewVideo, client, status]);
 
-  // Probe uploaded logo aspect ratio
   useEffect(() => {
     if (!config.logo_data) {
       setLogoAspectRatio(1);
@@ -193,7 +197,6 @@ export function TemplateStudioPage() {
     img.src = config.logo_data;
   }, [config.logo_data]);
 
-  // Cleanup sample video blob URL
   useEffect(() => () => {
     if (sampleVideoUrl) URL.revokeObjectURL(sampleVideoUrl);
   }, [sampleVideoUrl]);
@@ -291,8 +294,8 @@ export function TemplateStudioPage() {
           target_image_data: activeSample && targetFrame ? targetFrame : null,
           video_context: {
             title: previewVideo?.title || templateName || "Video mẫu",
-            width: targetVideoRef.current?.videoWidth || previewVideo?.width || 1080,
-            height: targetVideoRef.current?.videoHeight || previewVideo?.height || 1920,
+            width: targetVideoRef.current?.videoWidth || previewVideo?.width || 1920,
+            height: targetVideoRef.current?.videoHeight || previewVideo?.height || 1080,
             has_target_frame: Boolean(activeSample && targetFrame),
             sample_is_video_frame: !activeSample && Boolean(targetFrame),
           },
@@ -305,7 +308,7 @@ export function TemplateStudioPage() {
       setComparedWithTarget(Boolean(activeSample && targetFrame));
       setTargetBlurPct(settings.source_subtitle_mode === "none" ? null : (settings.blur_region_pct || null));
       setTargetCustomBlurPct(settings.custom_blur_region_pct || null);
-      setStatusMessage("Đã áp dụng phân tích AI vào xem trước — bạn có thể lưu lại thành Mẫu để dùng nhiều lần!");
+      setStatusMessage("Đã áp dụng phân tích AI vào khung xem trước — bấm Lưu thành Mẫu để dùng nhiều lần!");
     } catch (err) {
       setErrorMessage(err?.message || "Không thể gọi Gemini. Kiểm tra kết nối trong Cài đặt.");
     } finally {
@@ -357,7 +360,7 @@ export function TemplateStudioPage() {
     setConfig(normalizeTemplateConfig(tpl.config));
     if (tpl.sample_thumbnail) setSampleImageData(tpl.sample_thumbnail);
     if (tpl.ai_summary) setAiAnswer(tpl.ai_summary);
-    setStatusMessage(`Đã nạp mẫu “${tpl.name}”. Chọn video và bấm Xử lý ngay hoặc đối chiếu AI!`);
+    setStatusMessage(`Đã nạp mẫu “${tpl.name}”. Chọn video và bấm Xử lý ngay!`);
   };
 
   const handleDeleteTemplate = async (tplId, e) => {
@@ -458,25 +461,28 @@ export function TemplateStudioPage() {
   const previewLogoStyle = useMemo(() => {
     if (!config.logo_enabled || !config.logo_data) return null;
     const box = config.logo_region_pct || DEFAULT_TEMPLATE_CONFIG.logo_region_pct;
-    const widthPct = Math.min(18, Math.max(8, Number(box.width || 14)));
+    const isLandscape = !["shorts", "tiktok"].includes(config.aspect_ratio);
+    const widthPct = Math.min(isLandscape ? 12 : 17, Math.max(7, Number(box.width || 11)));
     const isRight = Number(box.x) >= 50;
     const isBottom = Number(box.y) >= 60;
     return {
       width: `${widthPct}%`,
       aspectRatio: `${Math.max(0.4, Math.min(3, logoAspectRatio))}`,
-      ...(isRight ? { right: "3%" } : { left: `${Math.max(2, box.x)}%` }),
-      ...(isBottom ? { bottom: "3%" } : { top: `${Math.max(2, box.y)}%` }),
+      ...(isRight ? { right: "2.5%" } : { left: `${Math.max(2, box.x)}%` }),
+      ...(isBottom ? { bottom: "3.5%" } : { top: `${Math.max(2, box.y)}%` }),
     };
-  }, [config.logo_enabled, config.logo_data, config.logo_region_pct, logoAspectRatio]);
+  }, [config.logo_enabled, config.logo_data, config.logo_region_pct, config.aspect_ratio, logoAspectRatio]);
 
   const previewSubStyle = useMemo(() => {
-    const fs = config.font_size ? Math.max(12, Math.min(26, Math.round(config.font_size * 0.36))) : 15;
+    const isLandscape = !["shorts", "tiktok"].includes(config.aspect_ratio);
+    const basePx = isLandscape ? 17 : 14;
+    const fs = config.font_size ? Math.max(12, Math.min(28, Math.round(config.font_size * 0.38))) : basePx;
     return {
       top: `${config.subtitle_y_pct}%`,
       fontSize: `${fs}px`,
       ...(config.subtitle_style === "box" ? { background: config.subtitle_box_color || "#7c3aed" } : {}),
     };
-  }, [config.subtitle_y_pct, config.font_size, config.subtitle_style, config.subtitle_box_color]);
+  }, [config.subtitle_y_pct, config.font_size, config.subtitle_style, config.subtitle_box_color, config.aspect_ratio]);
 
   const batchSelectedVideos = useMemo(
     () => videos.filter((v) => selectedBatchIds.has(v.video_id)),
@@ -488,39 +494,155 @@ export function TemplateStudioPage() {
   }
 
   return (
-      <div className="tpl-studio-root">
-        <div className="tpl-studio-hero">
-          <div>
-            <h2>Phân tích Ảnh / Video Mẫu & Lưu Cấu Hình Tái Sử Dụng</h2>
-            <p>
-              Tải lên 1 ảnh mẫu hoặc video mẫu → AI phân tích bố cục, màu nền phụ đề bo góc, vị trí logo → lưu thành Mẫu → chọn 1 hoặc nhiều video để đối chiếu & xử lý tức thì.
-            </p>
-          </div>
-          <div className="tpl-row-actions">
-            <Link className="btn secondary" href="/outputs">Xem Thành phẩm</Link>
-            <Link className="btn secondary" href="/history">Lịch sử Job</Link>
-          </div>
+    <div className="tpl-studio-root">
+      <div className="tpl-studio-hero">
+        <div>
+          <h2>Mẫu Video AI · Phân tích Ảnh / Video Mẫu &amp; Áp Cấu Hình 1 Chạm</h2>
+          <p>
+            Tải ảnh hoặc video mẫu để AI học phong cách → lưu thành Mẫu dùng lại → xem trước trực tiếp 16:9 / 9:16 trên video thật và xử lý ngay.
+          </p>
         </div>
+        <div className="tpl-row-actions">
+          <Link className="btn secondary" href="/outputs">Xem Thành phẩm</Link>
+          <Link className="btn secondary" href="/history">Lịch sử Job</Link>
+        </div>
+      </div>
 
-        {errorMessage && <div className="notice error">{errorMessage}</div>}
-        {statusMessage && <div className="notice">{statusMessage}</div>}
+      {errorMessage && <div className="notice error">{errorMessage}</div>}
+      {statusMessage && <div className="notice">{statusMessage}</div>}
 
-        <div className="tpl-studio-grid">
-          {/* CỘT 1: PHÂN TÍCH MẪU & THƯ VIỆN MẪU ĐÃ LƯU */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <section className="tpl-card">
-              <div className="tpl-card-head">
-                <h3>1. Tải ảnh / video mẫu</h3>
-                <span className="tpl-badge">Gemini Vision</span>
+      <div className="tpl-studio-layout">
+        {/* CỘT CHÍNH: XEM TRƯỚC 16:9 + PHÂN TÍCH & MẪU ĐÃ LƯU + CHỌN VIDEO */}
+        <div className="tpl-main-col">
+          {/* 1. XEM TRƯỚC TRỰC TIẾP 16:9 */}
+          <section className="tpl-card">
+            <div className="tpl-card-head">
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <h3>Xem trước trực tiếp trên Video thật</h3>
+                {comparedWithTarget && (
+                  <span className={`tpl-pill ${targetBlurPct ? "is-warn" : "is-clean"}`}>
+                    {targetBlurPct ? "Đã định vị vùng xóa sub gốc" : "✓ Video gốc sạch — không mờ thừa"}
+                  </span>
+                )}
               </div>
+              <div className="tpl-ratio-bar">
+                {RATIO_QUICK_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value || "auto"}
+                    type="button"
+                    className={`tpl-ratio-btn ${config.aspect_ratio === opt.value ? "is-active" : ""}`}
+                    onClick={() => setConfig((p) => ({ ...p, aspect_ratio: opt.value }))}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-              <div className="tpl-upload-zone">
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime"
-                  onChange={handleSampleFileChange}
-                />
-                {sampleFileName && <span style={{ fontSize: 11.5, opacity: 0.8 }}>{sampleFileName}</span>}
+            <div className="tpl-stage-wrap">
+              <div className={`tpl-stage-frame ${inferVideoRatioClass(config.aspect_ratio)}`}>
+                {previewStreamUrl ? (
+                  <video
+                    ref={targetVideoRef}
+                    className="tpl-stage-video"
+                    src={previewStreamUrl}
+                    controls
+                    crossOrigin="anonymous"
+                    playsInline
+                  />
+                ) : (
+                  <div className="tpl-stage-placeholder">
+                    <strong>{previewVideo ? previewVideo.title || previewVideo.video_id : "Chưa chọn video xem trước"}</strong>
+                    <span>
+                      {previewVideo
+                        ? "Video này chưa tải file gốc về máy. Bấm nút bên dưới để tải xem trước ngay."
+                        : "Chọn 1 video từ thư viện bên dưới để xem trước trực tiếp."}
+                    </span>
+                    {previewVideo && (
+                      <button
+                        type="button"
+                        className="btn primary"
+                        disabled={previewDownloading}
+                        onClick={handleDownloadPreviewVideo}
+                      >
+                        {previewDownloading ? "Đang tải video..." : "Tải video để xem trước"}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {targetBlurPct && config.source_subtitle_mode !== "none" && (
+                  <div
+                    className="tpl-stage-blur-box"
+                    style={{
+                      left: `${targetBlurPct.x}%`,
+                      top: `${targetBlurPct.y}%`,
+                      width: `${targetBlurPct.width}%`,
+                      height: `${targetBlurPct.height}%`,
+                    }}
+                  >
+                    <span>Vùng xóa sub gốc</span>
+                  </div>
+                )}
+
+                <div
+                  className={`tpl-stage-sub-overlay style-${config.subtitle_style}`}
+                  style={previewSubStyle}
+                >
+                  {previewCaption || "Phụ đề mẫu xem trước"}
+                </div>
+
+                {previewLogoStyle && (
+                  <div
+                    className={`tpl-stage-logo-overlay ${config.logo_shape === "circle" ? "is-circle" : "is-rect"}`}
+                    style={previewLogoStyle}
+                  >
+                    <img src={config.logo_data} alt="Logo preview" />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="tpl-row-actions">
+              <input
+                type="text"
+                className="tpl-input"
+                style={{ flex: 1 }}
+                value={previewCaption}
+                onChange={(e) => setPreviewCaption(e.target.value)}
+                placeholder="Nhập câu phụ đề mẫu để xem thử hiển thị..."
+              />
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={aiBusy || !previewStreamUrl}
+                onClick={handleAnalyzeSample}
+              >
+                {aiBusy ? "Đang đối chiếu..." : "Đối chiếu AI với video này"}
+              </button>
+            </div>
+          </section>
+
+          {/* 2. PHÂN TÍCH ẢNH/VIDEO MẪU + THƯ VIỆN MẪU ĐÃ LƯU */}
+          <section className="tpl-card">
+            <div className="tpl-card-head">
+              <h3>Phân tích Ảnh / Video Mẫu &amp; Thư viện Mẫu đã lưu</h3>
+              <span className="tpl-pill">{templates.length} mẫu đã lưu</span>
+            </div>
+
+            <div className="tpl-sample-split">
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <label className="tpl-dropzone">
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime"
+                    onChange={handleSampleFileChange}
+                  />
+                  <span className="tpl-dropzone-title">
+                    {sampleFileName ? `Đã chọn: ${sampleFileName}` : "Bấm chọn Ảnh mẫu hoặc Video mẫu"}
+                  </span>
+                  <span className="tpl-dropzone-sub">Hỗ trợ PNG, JPG, WebP (&lt;4 MB) hoặc MP4, WebM</span>
+                </label>
 
                 {sampleVideoUrl && (
                   <div className="tpl-sample-video-bar">
@@ -561,7 +683,7 @@ export function TemplateStudioPage() {
                           }}
                         />
                         <button type="button" className="btn secondary" onClick={handleCaptureSampleVideoFrame}>
-                          Chụp frame mẫu
+                          Chụp frame
                         </button>
                       </div>
                     )}
@@ -571,569 +693,469 @@ export function TemplateStudioPage() {
                 {sampleImageData && (
                   <img className="tpl-sample-thumb" src={sampleImageData} alt="Ảnh mẫu" />
                 )}
-              </div>
 
-              <div className="tpl-field">
-                <label>Ghi chú thêm cho AI (tùy chọn)</label>
-                <textarea
-                  rows={2}
-                  value={aiPrompt}
-                  onChange={(e) => setAiPrompt(e.target.value)}
-                  placeholder="Ví dụ: Làm sub bo góc tím giống mẫu, đặt logo góc dưới phải..."
-                />
-              </div>
-
-              <button
-                type="button"
-                className="btn primary"
-                disabled={aiBusy}
-                onClick={handleAnalyzeSample}
-              >
-                {aiBusy ? "Đang phân tích & đối chiếu..." : "Phân tích mẫu bằng AI"}
-              </button>
-
-              {aiAnswer && <div className="tpl-ai-box">{aiAnswer}</div>}
-
-              <div className="tpl-field">
-                <label>Tên mẫu để lưu</label>
-                <input
-                  type="text"
-                  value={templateName}
-                  onChange={(e) => setTemplateName(e.target.value)}
-                  placeholder="VD: Chiikawa Tím 9:16"
-                />
-              </div>
-
-              <div className="tpl-row-actions">
-                <button type="button" className="btn primary" onClick={() => handleSaveTemplate({ asNew: false })}>
-                  {activeTemplateId ? "Cập nhật mẫu" : "Lưu thành Mẫu"}
-                </button>
-                {activeTemplateId && (
-                  <button type="button" className="btn secondary" onClick={() => handleSaveTemplate({ asNew: true })}>
-                    Lưu thành mẫu mới
-                  </button>
-                )}
-              </div>
-            </section>
-
-            <section className="tpl-card">
-              <div className="tpl-card-head">
-                <h3>Mẫu đã lưu ({templates.length})</h3>
-              </div>
-              {templates.length === 0 ? (
-                <p style={{ fontSize: 12.5, opacity: 0.72, margin: 0 }}>
-                  Chưa có mẫu nào. Tải ảnh/video mẫu ở trên, bấm phân tích rồi bấm Lưu thành Mẫu để tái sử dụng 1 chạm.
-                </p>
-              ) : (
-                <div className="tpl-saved-list">
-                  {templates.map((tpl) => (
-                    <div
-                      key={tpl.id}
-                      className={`tpl-saved-item ${activeTemplateId === tpl.id ? "is-active" : ""}`}
-                      onClick={() => handleSelectTemplate(tpl)}
-                    >
-                      {tpl.sample_thumbnail ? (
-                        <img src={tpl.sample_thumbnail} alt={tpl.name} />
-                      ) : (
-                        <div className="tpl-saved-thumb-empty">Mẫu</div>
-                      )}
-                      <div className="tpl-saved-meta">
-                        <div className="tpl-saved-name">{tpl.name}</div>
-                        <div className="tpl-saved-sub">
-                          <span
-                            className="tpl-color-dot"
-                            style={{ background: tpl.config.subtitle_box_color || "#7c3aed" }}
-                          />
-                          <span>{tpl.config.aspect_ratio || "Gốc"}</span>
-                          <span>· {tpl.config.mode === "voiceover" ? tpl.config.voice : "Vietsub"}</span>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn secondary"
-                        style={{ padding: "4px 8px", fontSize: 11 }}
-                        onClick={(e) => handleDeleteTemplate(tpl.id, e)}
-                      >
-                        Xóa
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
-
-          {/* CỘT 2: XEM TRƯỚC TRỰC TIẾP & CHỌN VIDEO XỬ LÝ */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <section className="tpl-card">
-              <div className="tpl-card-head">
-                <h3>2. Xem trước trực tiếp trên Video thật</h3>
-                {comparedWithTarget ? (
-                  <span className={`tpl-badge ${targetBlurPct ? "is-warn" : "is-clean"}`}>
-                    {targetBlurPct ? "Đã định vị vùng sub gốc" : "Video gốc sạch — không mờ thừa"}
-                  </span>
-                ) : (
-                  <span className="tpl-badge">Live Preview</span>
-                )}
-              </div>
-
-              <div className="tpl-stage-wrap">
-                <div className={`tpl-stage-frame ${inferVideoRatioClass(config.aspect_ratio)}`}>
-                  {previewStreamUrl ? (
-                    <video
-                      ref={targetVideoRef}
-                      className="tpl-stage-video"
-                      src={previewStreamUrl}
-                      controls
-                      crossOrigin="anonymous"
-                      playsInline
-                    />
-                  ) : (
-                    <div className="tpl-stage-placeholder">
-                      <strong>{previewVideo ? previewVideo.title || previewVideo.video_id : "Chưa chọn video xem trước"}</strong>
-                      <span>
-                        {previewVideo
-                          ? "Video này chưa tải file gốc về máy. Bấm nút bên dưới để tải xem trước ngay."
-                          : "Chọn 1 video từ danh sách bên dưới để xem trước trực tiếp."}
-                      </span>
-                      {previewVideo && (
-                        <button
-                          type="button"
-                          className="btn primary"
-                          disabled={previewDownloading}
-                          onClick={handleDownloadPreviewVideo}
-                        >
-                          {previewDownloading ? "Đang tải video..." : "Tải video để xem trước"}
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {targetBlurPct && config.source_subtitle_mode !== "none" && (
-                    <div
-                      className="tpl-stage-blur-box"
-                      style={{
-                        left: `${targetBlurPct.x}%`,
-                        top: `${targetBlurPct.y}%`,
-                        width: `${targetBlurPct.width}%`,
-                        height: `${targetBlurPct.height}%`,
-                      }}
-                    >
-                      <span>Vùng xóa sub gốc</span>
-                    </div>
-                  )}
-
-                  <div
-                    className={`tpl-stage-sub-overlay style-${config.subtitle_style}`}
-                    style={previewSubStyle}
-                  >
-                    {previewCaption || "Phụ đề mẫu xem trước"}
-                  </div>
-
-                  {previewLogoStyle && (
-                    <div
-                      className={`tpl-stage-logo-overlay ${config.logo_shape === "circle" ? "is-circle" : "is-rect"}`}
-                      style={previewLogoStyle}
-                    >
-                      <img src={config.logo_data} alt="Logo preview" />
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="tpl-row-actions">
-                <input
-                  type="text"
-                  value={previewCaption}
-                  onChange={(e) => setPreviewCaption(e.target.value)}
-                  placeholder="Nhập câu phụ đề test hiển thị..."
-                  style={{
-                    flex: 1,
-                    borderRadius: 10,
-                    border: "1px solid var(--border, rgba(255,255,255,0.14))",
-                    background: "var(--surface-soft, rgba(12,14,20,0.8))",
-                    color: "var(--text, #f3f5f8)",
-                    padding: "7px 10px",
-                    fontSize: 12.5,
-                  }}
-                />
-                <button
-                  type="button"
-                  className="btn secondary"
-                  disabled={aiBusy || !previewStreamUrl}
-                  onClick={handleAnalyzeSample}
-                  title="Soi khung hình video đang mở so với ảnh mẫu để chỉ làm mờ phần có thật"
-                >
-                  Đối chiếu AI với video này
-                </button>
-              </div>
-            </section>
-
-            <section className="tpl-card">
-              <div className="tpl-card-head">
-                <h3>3. Chọn video muốn xử lý theo mẫu</h3>
-                <span className="tpl-badge">{selectedBatchIds.size} đã tích</span>
-              </div>
-
-              <div className="tpl-row-actions">
-                <input
-                  type="text"
-                  value={videoSearch}
-                  onChange={(e) => setVideoSearch(e.target.value)}
-                  placeholder="Tìm video trong thư viện..."
-                  style={{
-                    flex: 1,
-                    borderRadius: 10,
-                    border: "1px solid var(--border, rgba(255,255,255,0.14))",
-                    background: "var(--surface-soft, rgba(12,14,20,0.8))",
-                    color: "var(--text, #f3f5f8)",
-                    padding: "7px 10px",
-                    fontSize: 12.5,
-                  }}
-                />
-                <select
-                  value={videoFilter}
-                  onChange={(e) => setVideoFilter(e.target.value)}
-                  style={{
-                    borderRadius: 10,
-                    border: "1px solid var(--border, rgba(255,255,255,0.14))",
-                    background: "var(--surface-soft, rgba(12,14,20,0.8))",
-                    color: "var(--text, #f3f5f8)",
-                    padding: "7px 10px",
-                    fontSize: 12.5,
-                  }}
-                >
-                  <option value="all">Tất cả ({videos.length})</option>
-                  <option value="downloaded">Đã tải sẵn</option>
-                </select>
-                <button type="button" className="btn secondary" onClick={loadLibraryVideos}>
-                  Làm mới
-                </button>
-              </div>
-
-              <div className="tpl-video-picker-list">
-                {filteredVideos.slice(0, 60).map((vid) => (
-                  <div
-                    key={vid.video_id}
-                    className={`tpl-video-row ${previewVideo?.video_id === vid.video_id ? "is-previewing" : ""}`}
-                    onClick={() => setPreviewVideo(vid)}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selectedBatchIds.has(vid.video_id)}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={() => toggleBatchVideo(vid.video_id)}
-                    />
-                    <img
-                      src={vid.cover_url || vid.thumbnail || "/favicon.ico"}
-                      alt=""
-                      onError={(e) => { e.currentTarget.style.visibility = "hidden"; }}
-                    />
-                    <div style={{ minWidth: 0 }}>
-                      <div className="tpl-video-row-title">{vid.title || vid.video_id}</div>
-                      <div className="tpl-video-row-meta">
-                        {vid.video_id} · {vid.is_downloaded ? "✓ Đã tải" : "Chưa tải"}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn secondary"
-                      style={{ padding: "4px 8px", fontSize: 11 }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setPreviewVideo(vid);
-                      }}
-                    >
-                      Xem trước
-                    </button>
-                  </div>
-                ))}
-              </div>
-
-              <div className="tpl-row-actions">
-                <input
-                  type="text"
-                  value={customUrlInput}
-                  onChange={(e) => setCustomUrlInput(e.target.value)}
-                  placeholder="Hoặc dán link Bilibili / Douyin để xử lý thẳng theo mẫu..."
-                  style={{
-                    flex: 1,
-                    borderRadius: 10,
-                    border: "1px solid var(--border, rgba(255,255,255,0.14))",
-                    background: "var(--surface-soft, rgba(12,14,20,0.8))",
-                    color: "var(--text, #f3f5f8)",
-                    padding: "7px 10px",
-                    fontSize: 12.5,
-                  }}
-                />
-                <button
-                  type="button"
-                  className="btn secondary"
-                  disabled={busyProcess || !customUrlInput.trim()}
-                  onClick={handleRunFromCustomUrl}
-                >
-                  Chạy link
-                </button>
-              </div>
-            </section>
-          </div>
-
-          {/* CỘT 3: ĐẦY ĐỦ TÍNH NĂNG TINH CHỈNH & XỬ LÝ */}
-          <section className="tpl-card">
-            <div className="tpl-card-head">
-              <h3>4. Tinh chỉnh đủ tính năng</h3>
-            </div>
-
-            <div className="tpl-field-grid">
-              <div className="tpl-field">
-                <label>Chế độ xử lý</label>
-                <select
-                  value={config.mode}
-                  onChange={(e) => setConfig((p) => ({ ...p, mode: e.target.value }))}
-                >
-                  <option value="voiceover">Vietsub + Lồng tiếng</option>
-                  <option value="subtitle">Chỉ Vietsub</option>
-                </select>
-              </div>
-              <div className="tpl-field">
-                <label>Tỷ lệ đầu ra</label>
-                <select
-                  value={config.aspect_ratio}
-                  onChange={(e) => setConfig((p) => ({ ...p, aspect_ratio: e.target.value }))}
-                >
-                  <option value="">Giữ tỷ lệ gốc</option>
-                  <option value="shorts">9:16 YouTube Shorts</option>
-                  <option value="tiktok">9:16 TikTok</option>
-                  <option value="youtube">16:9 YouTube</option>
-                  <option value="facebook">4:5 Facebook</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="tpl-field">
-              <label>Model AI dịch</label>
-              <select
-                value={config.translation_model}
-                onChange={(e) => setConfig((p) => ({ ...p, translation_model: e.target.value }))}
-              >
-                <option value="gemini-3.6-flash">Gemini 3.6 Flash · Khuyên dùng (Thông minh)</option>
-                <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
-                <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
-                <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro · Chuẩn nhất (Tốn quota)</option>
-                <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite · Tiết kiệm</option>
-                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite</option>
-                <option value="groq:llama-3.3-70b-versatile">Groq Llama 3.3 70B · Siêu nhanh (Miễn phí)</option>
-                <option value="groq:qwen/qwen3-32b">Groq Qwen 3 32B · Chuyên Trung–Việt (Miễn phí)</option>
-              </select>
-            </div>
-
-            <div className="tpl-field-grid">
-              <div className="tpl-field">
-                <label>Kiểu phụ đề</label>
-                <select
-                  value={config.subtitle_style}
-                  onChange={(e) => setConfig((p) => ({ ...p, subtitle_style: e.target.value }))}
-                >
-                  <option value="box">Hộp bo góc (Pill)</option>
-                  <option value="minimal">Minimal</option>
-                  <option value="bold">Bold (Viền đậm)</option>
-                  <option value="cinema">Cinema</option>
-                  <option value="neon">Neon</option>
-                </select>
-              </div>
-              <div className="tpl-field">
-                <label>Cỡ chữ (trống = tự động)</label>
-                <input
-                  type="number"
-                  min={18}
-                  max={96}
-                  value={config.font_size ?? ""}
-                  placeholder="Tự động"
-                  onChange={(e) => setConfig((p) => ({
-                    ...p,
-                    font_size: e.target.value === "" ? null : Number(e.target.value),
-                  }))}
-                />
-              </div>
-            </div>
-
-            {config.subtitle_style === "box" && (
-              <div className="tpl-field">
-                <label>Màu nền hộp phụ đề bo góc</label>
-                <div className="tpl-color-swatches">
-                  {BOX_COLOR_SWATCHES.map((sw) => (
-                    <button
-                      key={sw.hex}
-                      type="button"
-                      title={sw.label}
-                      className={`tpl-swatch ${config.subtitle_box_color === sw.hex ? "is-active" : ""}`}
-                      style={{ background: sw.hex }}
-                      onClick={() => setConfig((p) => ({ ...p, subtitle_box_color: sw.hex }))}
-                    />
-                  ))}
+                <div className="tpl-field">
+                  <label>Ghi chú thêm cho AI</label>
                   <input
-                    type="color"
-                    value={config.subtitle_box_color || "#7c3aed"}
-                    onChange={(e) => setConfig((p) => ({ ...p, subtitle_box_color: e.target.value }))}
-                    style={{ width: 30, height: 24, padding: 0, border: "none", background: "transparent" }}
+                    type="text"
+                    value={aiPrompt}
+                    onChange={(e) => setAiPrompt(e.target.value)}
+                    placeholder="VD: Sub bo góc tím, logo góc dưới phải..."
                   />
                 </div>
-              </div>
-            )}
 
-            <div className="tpl-field">
-              <label>Vị trí dọc phụ đề dịch: {config.subtitle_y_pct}%</label>
-              <input
-                type="range"
-                min={12}
-                max={92}
-                step={1}
-                value={config.subtitle_y_pct}
-                onChange={(e) => setConfig((p) => ({ ...p, subtitle_y_pct: Number(e.target.value) }))}
-              />
-            </div>
-
-            <div className="tpl-field-grid">
-              <div className="tpl-field">
-                <label>Phụ đề gốc trên video</label>
-                <select
-                  value={config.source_subtitle_mode}
-                  onChange={(e) => setConfig((p) => ({ ...p, source_subtitle_mode: e.target.value }))}
-                >
-                  <option value="auto">Tự dò & xóa sub gốc</option>
-                  <option value="none">Không có sub gốc (Không mờ)</option>
-                </select>
-              </div>
-              <div className="tpl-field">
-                <label>Kiểu xóa chữ gốc</label>
-                <select
-                  value={config.blur_mode}
-                  onChange={(e) => setConfig((p) => ({ ...p, blur_mode: e.target.value }))}
-                >
-                  <option value="inpaint">AI Inpaint</option>
-                  <option value="delogo">Delogo</option>
-                  <option value="blur">Boxblur</option>
-                </select>
-              </div>
-            </div>
-
-            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
-              <input
-                type="checkbox"
-                checked={config.auto_brand_blur}
-                onChange={(e) => setConfig((p) => ({ ...p, auto_brand_blur: e.target.checked }))}
-              />
-              Tự làm mờ watermark/logo góc của video gốc
-            </label>
-
-            <hr style={{ border: "none", borderTop: "1px solid rgba(255,255,255,0.08)", margin: "2px 0" }} />
-
-            <div className="tpl-field">
-              <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <span>Logo thương hiệu (lưu kèm mẫu)</span>
-                <input
-                  type="checkbox"
-                  checked={config.logo_enabled}
-                  onChange={(e) => setConfig((p) => ({ ...p, logo_enabled: e.target.checked }))}
-                />
-              </label>
-              <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleLogoUpload} />
-              {config.logo_filename && <span style={{ fontSize: 11, opacity: 0.75 }}>{config.logo_filename}</span>}
-            </div>
-
-            {config.logo_enabled && (
-              <div className="tpl-field-grid">
-                <div className="tpl-field">
-                  <label>Góc đặt Logo</label>
-                  <select
-                    value={
-                      config.logo_region_pct.x >= 50
-                        ? (config.logo_region_pct.y >= 60 ? "br" : "tr")
-                        : (config.logo_region_pct.y >= 60 ? "bl" : "tl")
-                    }
-                    onChange={(e) => {
-                      const found = LOGO_CORNERS.find((c) => c.id === e.target.value);
-                      if (found) setConfig((p) => ({ ...p, logo_region_pct: { ...found.box } }));
-                    }}
+                <div className="tpl-row-actions">
+                  <button
+                    type="button"
+                    className="btn primary"
+                    style={{ flex: 1 }}
+                    disabled={aiBusy}
+                    onClick={handleAnalyzeSample}
                   >
-                    {LOGO_CORNERS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-                  </select>
+                    {aiBusy ? "Đang phân tích..." : "Phân tích mẫu bằng AI"}
+                  </button>
                 </div>
-                <div className="tpl-field">
-                  <label>Kiểu khung Logo</label>
-                  <select
-                    value={config.logo_shape}
-                    onChange={(e) => setConfig((p) => ({ ...p, logo_shape: e.target.value }))}
-                  >
-                    <option value="rect">Vuông / Bo góc</option>
-                    <option value="circle">Hình tròn</option>
-                  </select>
-                </div>
-              </div>
-            )}
 
-            {config.mode === "voiceover" && (
-              <>
-                <hr style={{ border: "none", borderTop: "1px solid rgba(255,255,255,0.08)", margin: "2px 0" }} />
-                <div className="tpl-field">
-                  <label>Giọng đọc tiếng Việt</label>
-                  <div className="tpl-row-actions">
-                    <select
-                      style={{ flex: 1 }}
-                      value={config.voice}
-                      onChange={(e) => setConfig((p) => ({ ...p, voice: e.target.value }))}
-                    >
-                      {VIETNAMESE_TTS_VOICES.map((v) => (
-                        <option key={v.id} value={v.id}>{v.label}</option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      className="btn secondary"
-                      onClick={() => playVoicePreview(config.voice)}
-                    >
-                      Nghe thử
+                {aiAnswer && <div className="tpl-ai-box">{aiAnswer}</div>}
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <div className="tpl-row-actions">
+                  <input
+                    type="text"
+                    className="tpl-input"
+                    style={{ flex: 1 }}
+                    value={templateName}
+                    onChange={(e) => setTemplateName(e.target.value)}
+                    placeholder="Đặt tên mẫu (VD: Review 16:9 Tím)"
+                  />
+                  <button type="button" className="btn primary" onClick={() => handleSaveTemplate({ asNew: false })}>
+                    {activeTemplateId ? "Cập nhật" : "Lưu mẫu"}
+                  </button>
+                  {activeTemplateId && (
+                    <button type="button" className="btn secondary" onClick={() => handleSaveTemplate({ asNew: true })}>
+                      + Mới
                     </button>
+                  )}
+                </div>
+
+                {templates.length === 0 ? (
+                  <div className="tpl-ai-box" style={{ opacity: 0.78 }}>
+                    Chưa có mẫu nào được lưu. Tải ảnh/video mẫu bên trái → bấm <strong>Phân tích mẫu bằng AI</strong> → đặt tên và bấm <strong>Lưu mẫu</strong> để lần sau chỉ cần chọn 1 chạm.
+                  </div>
+                ) : (
+                  <div className="tpl-saved-list">
+                    {templates.map((tpl) => (
+                      <div
+                        key={tpl.id}
+                        className={`tpl-saved-item ${activeTemplateId === tpl.id ? "is-active" : ""}`}
+                        onClick={() => handleSelectTemplate(tpl)}
+                      >
+                        {tpl.sample_thumbnail ? (
+                          <img src={tpl.sample_thumbnail} alt={tpl.name} />
+                        ) : (
+                          <div className="tpl-saved-thumb-empty">Mẫu</div>
+                        )}
+                        <div className="tpl-saved-meta">
+                          <div className="tpl-saved-name">{tpl.name}</div>
+                          <div className="tpl-saved-sub">
+                            <span
+                              className="tpl-color-dot"
+                              style={{ background: tpl.config.subtitle_box_color || "#7c3aed" }}
+                            />
+                            <span>{tpl.config.aspect_ratio === "youtube" ? "16:9" : (tpl.config.aspect_ratio || "Gốc")}</span>
+                            <span>· {tpl.config.mode === "voiceover" ? tpl.config.voice : "Vietsub"}</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn secondary"
+                          style={{ padding: "4px 8px", fontSize: 11 }}
+                          onClick={(e) => handleDeleteTemplate(tpl.id, e)}
+                        >
+                          Xóa
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* 3. CHỌN VIDEO MUỐN XỬ LÝ */}
+          <section className="tpl-card">
+            <div className="tpl-card-head">
+              <h3>Chọn video muốn xử lý theo mẫu</h3>
+              <span className="tpl-pill">{selectedBatchIds.size} video đã tích</span>
+            </div>
+
+            <div className="tpl-row-actions">
+              <input
+                type="text"
+                className="tpl-input"
+                style={{ flex: 1 }}
+                value={videoSearch}
+                onChange={(e) => setVideoSearch(e.target.value)}
+                placeholder="Tìm video trong thư viện..."
+              />
+              <select
+                className="tpl-input"
+                style={{ width: "auto" }}
+                value={videoFilter}
+                onChange={(e) => setVideoFilter(e.target.value)}
+              >
+                <option value="all">Tất cả ({videos.length})</option>
+                <option value="downloaded">Đã tải sẵn</option>
+              </select>
+              <button type="button" className="btn secondary" onClick={loadLibraryVideos}>
+                Làm mới
+              </button>
+            </div>
+
+            <div className="tpl-video-grid">
+              {filteredVideos.slice(0, 60).map((vid) => (
+                <div
+                  key={vid.video_id}
+                  className={`tpl-video-row ${previewVideo?.video_id === vid.video_id ? "is-previewing" : ""}`}
+                  onClick={() => setPreviewVideo(vid)}
+                >
+                  <input
+                    type="checkbox"
+                    checked={selectedBatchIds.has(vid.video_id)}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => toggleBatchVideo(vid.video_id)}
+                  />
+                  <img
+                    src={vid.cover_url || vid.thumbnail || "/favicon.ico"}
+                    alt=""
+                    onError={(e) => { e.currentTarget.style.visibility = "hidden"; }}
+                  />
+                  <div style={{ minWidth: 0 }}>
+                    <div className="tpl-video-row-title">{vid.title || vid.video_id}</div>
+                    <div className="tpl-video-row-meta">
+                      {vid.is_downloaded ? "✓ Đã tải" : "Chưa tải"} · {vid.video_id}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="tpl-row-actions">
+              <input
+                type="text"
+                className="tpl-input"
+                style={{ flex: 1 }}
+                value={customUrlInput}
+                onChange={(e) => setCustomUrlInput(e.target.value)}
+                placeholder="Hoặc dán trực tiếp link Bilibili / Douyin để xử lý theo mẫu..."
+              />
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={busyProcess || !customUrlInput.trim()}
+                onClick={handleRunFromCustomUrl}
+              >
+                Chạy link
+              </button>
+            </div>
+          </section>
+        </div>
+
+        {/* CỘT PHẢI STICKY: BẢNG TINH CHỈNH GỌN THEO TAB & NÚT XỬ LÝ */}
+        <aside className="tpl-inspector-col">
+          <section className="tpl-card">
+            <div className="tpl-card-head">
+              <h3>Tinh chỉnh cấu hình mẫu</h3>
+            </div>
+
+            <div className="tpl-tabs">
+              <button
+                type="button"
+                className={`tpl-tab-btn ${inspectorTab === "sub" ? "is-active" : ""}`}
+                onClick={() => setInspectorTab("sub")}
+              >
+                Phụ đề &amp; Khung
+              </button>
+              <button
+                type="button"
+                className={`tpl-tab-btn ${inspectorTab === "logo" ? "is-active" : ""}`}
+                onClick={() => setInspectorTab("logo")}
+              >
+                Logo &amp; Xóa chữ
+              </button>
+              <button
+                type="button"
+                className={`tpl-tab-btn ${inspectorTab === "audio" ? "is-active" : ""}`}
+                onClick={() => setInspectorTab("audio")}
+              >
+                Giọng &amp; AI dịch
+              </button>
+            </div>
+
+            {inspectorTab === "sub" && (
+              <>
+                <div className="tpl-field-grid">
+                  <div className="tpl-field">
+                    <label>Chế độ xử lý</label>
+                    <select
+                      value={config.mode}
+                      onChange={(e) => setConfig((p) => ({ ...p, mode: e.target.value }))}
+                    >
+                      <option value="voiceover">Vietsub + Lồng tiếng</option>
+                      <option value="subtitle">Chỉ Vietsub</option>
+                    </select>
+                  </div>
+                  <div className="tpl-field">
+                    <label>Tỷ lệ đầu ra</label>
+                    <select
+                      value={config.aspect_ratio}
+                      onChange={(e) => setConfig((p) => ({ ...p, aspect_ratio: e.target.value }))}
+                    >
+                      <option value="youtube">16:9 YouTube (Đẹp chuẩn)</option>
+                      <option value="shorts">9:16 YouTube Shorts</option>
+                      <option value="tiktok">9:16 TikTok</option>
+                      <option value="facebook">4:5 Facebook</option>
+                      <option value="">Giữ tỷ lệ gốc</option>
+                    </select>
                   </div>
                 </div>
 
                 <div className="tpl-field-grid">
                   <div className="tpl-field">
-                    <label>Tốc độ giọng: {config.tts_speed}x</label>
-                    <input
-                      type="range"
-                      min={0.6}
-                      max={1.5}
-                      step={0.05}
-                      value={config.tts_speed}
-                      onChange={(e) => setConfig((p) => ({ ...p, tts_speed: Number(e.target.value) }))}
-                    />
+                    <label>Kiểu phụ đề</label>
+                    <select
+                      value={config.subtitle_style}
+                      onChange={(e) => setConfig((p) => ({ ...p, subtitle_style: e.target.value }))}
+                    >
+                      <option value="box">Hộp bo góc (Pill)</option>
+                      <option value="minimal">Minimal</option>
+                      <option value="bold">Bold (Viền đậm)</option>
+                      <option value="cinema">Cinema</option>
+                      <option value="neon">Neon</option>
+                    </select>
                   </div>
                   <div className="tpl-field">
-                    <label>Âm gốc: {Math.round(config.original_volume * 100)}%</label>
+                    <label>Cỡ chữ (trống = tự động)</label>
                     <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={config.original_volume}
-                      onChange={(e) => setConfig((p) => ({ ...p, original_volume: Number(e.target.value) }))}
+                      type="number"
+                      min={18}
+                      max={96}
+                      value={config.font_size ?? ""}
+                      placeholder="Tự động"
+                      onChange={(e) => setConfig((p) => ({
+                        ...p,
+                        font_size: e.target.value === "" ? null : Number(e.target.value),
+                      }))}
                     />
                   </div>
+                </div>
+
+                {config.subtitle_style === "box" && (
+                  <div className="tpl-field">
+                    <label>Màu nền hộp phụ đề bo góc</label>
+                    <div className="tpl-color-swatches">
+                      {BOX_COLOR_SWATCHES.map((sw) => (
+                        <button
+                          key={sw.hex}
+                          type="button"
+                          title={sw.label}
+                          className={`tpl-swatch ${config.subtitle_box_color === sw.hex ? "is-active" : ""}`}
+                          style={{ background: sw.hex }}
+                          onClick={() => setConfig((p) => ({ ...p, subtitle_box_color: sw.hex }))}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        value={config.subtitle_box_color || "#7c3aed"}
+                        onChange={(e) => setConfig((p) => ({ ...p, subtitle_box_color: e.target.value }))}
+                        style={{ width: 32, height: 26, padding: 0, border: "none", background: "transparent", cursor: "pointer" }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="tpl-field">
+                  <label>Vị trí dọc phụ đề dịch: {config.subtitle_y_pct}%</label>
+                  <input
+                    type="range"
+                    min={12}
+                    max={92}
+                    step={1}
+                    value={config.subtitle_y_pct}
+                    onChange={(e) => setConfig((p) => ({ ...p, subtitle_y_pct: Number(e.target.value) }))}
+                  />
                 </div>
               </>
             )}
 
-            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
-              <input
-                type="checkbox"
-                checked={config.boost_gpu}
-                onChange={(e) => setConfig((p) => ({ ...p, boost_gpu: e.target.checked }))}
-              />
-              Bật tăng tốc GPU (NVENC / CUDA)
-            </label>
+            {inspectorTab === "logo" && (
+              <>
+                <div className="tpl-field-grid">
+                  <div className="tpl-field">
+                    <label>Phụ đề gốc trên video</label>
+                    <select
+                      value={config.source_subtitle_mode}
+                      onChange={(e) => setConfig((p) => ({ ...p, source_subtitle_mode: e.target.value }))}
+                    >
+                      <option value="auto">Tự dò &amp; xóa sub gốc</option>
+                      <option value="none">Không có sub gốc (Không mờ)</option>
+                    </select>
+                  </div>
+                  <div className="tpl-field">
+                    <label>Kiểu xóa chữ gốc</label>
+                    <select
+                      value={config.blur_mode}
+                      onChange={(e) => setConfig((p) => ({ ...p, blur_mode: e.target.value }))}
+                    >
+                      <option value="inpaint">AI Inpaint</option>
+                      <option value="delogo">Delogo</option>
+                      <option value="blur">Boxblur</option>
+                    </select>
+                  </div>
+                </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
+                <label className="tpl-toggle-row">
+                  <span>Tự làm mờ watermark / logo góc gốc</span>
+                  <input
+                    type="checkbox"
+                    checked={config.auto_brand_blur}
+                    onChange={(e) => setConfig((p) => ({ ...p, auto_brand_blur: e.target.checked }))}
+                  />
+                </label>
+
+                <label className="tpl-toggle-row">
+                  <span>Bật Logo thương hiệu (lưu kèm mẫu)</span>
+                  <input
+                    type="checkbox"
+                    checked={config.logo_enabled}
+                    onChange={(e) => setConfig((p) => ({ ...p, logo_enabled: e.target.checked }))}
+                  />
+                </label>
+
+                <label className="tpl-dropzone" style={{ padding: "12px 10px" }}>
+                  <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleLogoUpload} />
+                  <span className="tpl-dropzone-title">
+                    {config.logo_filename ? `Logo: ${config.logo_filename}` : "Tải ảnh Logo thương hiệu"}
+                  </span>
+                  <span className="tpl-dropzone-sub">PNG nền trong suốt là đẹp nhất</span>
+                </label>
+
+                {config.logo_enabled && (
+                  <div className="tpl-field-grid">
+                    <div className="tpl-field">
+                      <label>Góc đặt Logo</label>
+                      <select
+                        value={
+                          config.logo_region_pct.x >= 50
+                            ? (config.logo_region_pct.y >= 60 ? "br" : "tr")
+                            : (config.logo_region_pct.y >= 60 ? "bl" : "tl")
+                        }
+                        onChange={(e) => {
+                          const found = LOGO_CORNERS.find((c) => c.id === e.target.value);
+                          if (found) setConfig((p) => ({ ...p, logo_region_pct: { ...found.box } }));
+                        }}
+                      >
+                        {LOGO_CORNERS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                      </select>
+                    </div>
+                    <div className="tpl-field">
+                      <label>Kiểu khung Logo</label>
+                      <select
+                        value={config.logo_shape}
+                        onChange={(e) => setConfig((p) => ({ ...p, logo_shape: e.target.value }))}
+                      >
+                        <option value="rect">Vuông / Bo góc</option>
+                        <option value="circle">Hình tròn</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {inspectorTab === "audio" && (
+              <>
+                <div className="tpl-field">
+                  <label>Model AI dịch</label>
+                  <select
+                    value={config.translation_model}
+                    onChange={(e) => setConfig((p) => ({ ...p, translation_model: e.target.value }))}
+                  >
+                    <option value="gemini-3.6-flash">Gemini 3.6 Flash · Khuyên dùng (Thông minh)</option>
+                    <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
+                    <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+                    <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro · Chuẩn nhất (Tốn quota)</option>
+                    <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite · Tiết kiệm</option>
+                    <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite</option>
+                    <option value="groq:llama-3.3-70b-versatile">Groq Llama 3.3 70B · Siêu nhanh (Miễn phí)</option>
+                    <option value="groq:qwen/qwen3-32b">Groq Qwen 3 32B · Chuyên Trung–Việt (Miễn phí)</option>
+                  </select>
+                </div>
+
+                {config.mode === "voiceover" && (
+                  <>
+                    <div className="tpl-field">
+                      <label>Giọng đọc tiếng Việt</label>
+                      <div className="tpl-row-actions">
+                        <select
+                          style={{ flex: 1 }}
+                          value={config.voice}
+                          onChange={(e) => setConfig((p) => ({ ...p, voice: e.target.value }))}
+                        >
+                          {VIETNAMESE_TTS_VOICES.map((v) => (
+                            <option key={v.id} value={v.id}>{v.label}</option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="btn secondary"
+                          onClick={() => playVoicePreview(config.voice)}
+                        >
+                          Nghe thử
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="tpl-field-grid">
+                      <div className="tpl-field">
+                        <label>Tốc độ giọng: {config.tts_speed}x</label>
+                        <input
+                          type="range"
+                          min={0.6}
+                          max={1.5}
+                          step={0.05}
+                          value={config.tts_speed}
+                          onChange={(e) => setConfig((p) => ({ ...p, tts_speed: Number(e.target.value) }))}
+                        />
+                      </div>
+                      <div className="tpl-field">
+                        <label>Âm gốc: {Math.round(config.original_volume * 100)}%</label>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={config.original_volume}
+                          onChange={(e) => setConfig((p) => ({ ...p, original_volume: Number(e.target.value) }))}
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <label className="tpl-toggle-row">
+                  <span>Bật tăng tốc GPU (NVENC / CUDA)</span>
+                  <input
+                    type="checkbox"
+                    checked={config.boost_gpu}
+                    onChange={(e) => setConfig((p) => ({ ...p, boost_gpu: e.target.checked }))}
+                  />
+                </label>
+              </>
+            )}
+
+            <div className="tpl-cta-stack">
               <button
                 type="button"
                 className="btn primary"
@@ -1154,7 +1176,8 @@ export function TemplateStudioPage() {
               )}
             </div>
           </section>
-        </div>
+        </aside>
       </div>
+    </div>
   );
 }
