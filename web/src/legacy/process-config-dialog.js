@@ -534,6 +534,8 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                         <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro · Chuẩn nhất (Tốn quota)</option>
                         <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite · Tiết kiệm</option>
                         <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite</option>
+                        <option value="groq:llama-3.3-70b-versatile">Groq Llama 3.3 70B · Siêu nhanh (Miễn phí)</option>
+                        <option value="groq:qwen/qwen3-32b">Groq Qwen 3 32B · Chuyên Trung–Việt (Miễn phí)</option>
                     </select>
                     <small>Ưu tiên Flash đầy đủ để dịch tự nhiên; quá tải sẽ tự chuyển dự phòng (hoặc Groq miễn phí nếu đã cài key).</small>
                 </label>

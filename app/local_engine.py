@@ -1726,7 +1726,16 @@ class ManualSubtitleTranslationRequest(BaseModel):
     lines: list[ManualSubtitleTranslationLine] = Field(min_length=1, max_length=20)
     source_language: str = "auto"
     target_language: Literal["vi", "en", "zh", "ja", "ko", "th", "id", "es", "pt", "fr", "de", "ru"] = "vi"
-    translation_model: Literal["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"] = "gemini-3.6-flash"
+    translation_model: Literal[
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3.8-flash",
+        "gemini-3.1-pro-preview",
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "groq:llama-3.3-70b-versatile",
+        "groq:qwen/qwen3-32b",
+    ] = "gemini-3.6-flash"
     translation_tone: Literal["faithful", "auto", "comedy", "drama", "xianxia", "review"] = "faithful"
     video_title: str = ""
     glossary: str = ""

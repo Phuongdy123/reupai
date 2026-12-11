@@ -1433,11 +1433,23 @@ def _get_groq_api_key() -> str:
     return ""
 
 
-def _groq_generate_content(prompt: str) -> str:
+def _is_groq_model(model_name: str | None) -> bool:
+    return str(model_name or "").strip().lower().startswith("groq:")
+
+
+def _groq_generate_content(prompt: str, preferred_model: str | None = None) -> str:
     api_key = _get_groq_api_key()
     if not api_key:
-        raise RuntimeError("GROQ_API_KEY chua duoc cau hinh.")
-    groq_models = ["llama-3.3-70b-versatile", "qwen/qwen3-32b"]
+        raise RuntimeError("GROQ_API_KEY chua duoc cau hinh. Hay nhap Groq API Key trong Cai dat.")
+    default_groq_models = ["llama-3.3-70b-versatile", "qwen/qwen3-32b"]
+    pref = str(preferred_model or "").strip()
+    if pref.lower().startswith("groq:"):
+        pref = pref[5:].strip()
+    groq_models = (
+        list(dict.fromkeys([pref, *default_groq_models]))
+        if pref and pref.lower() != "auto"
+        else default_groq_models
+    )
     last_err: Exception | None = None
     for model_id in groq_models:
         try:
@@ -1489,7 +1501,8 @@ def translate_batch(
             target_language=effective_target,
         )
 
-    if not OAUTH_CREDENTIALS and client is None:
+    groq_primary = _is_groq_model(translation_model)
+    if not OAUTH_CREDENTIALS and client is None and not (groq_primary and _get_groq_api_key()):
         if _local_fallback_active():
             return translate_batch_local(
                 batch,
@@ -1529,10 +1542,12 @@ def translate_batch(
                     f"{MAX_RETRIES}"
                 )
 
-                response_text = (
-                    _oauth_generate_content(model_name, prompt)
-                    if OAUTH_CREDENTIALS
-                    else client.models.generate_content(
+                if _is_groq_model(model_name):
+                    response_text = _groq_generate_content(prompt, preferred_model=model_name)
+                elif OAUTH_CREDENTIALS:
+                    response_text = _oauth_generate_content(model_name, prompt)
+                elif client is not None:
+                    response_text = client.models.generate_content(
                         model=model_name,
                         contents=prompt,
                         config=types.GenerateContentConfig(
@@ -1540,7 +1555,8 @@ def translate_batch(
                             response_mime_type="application/json",
                         ),
                     ).text
-                )
+                else:
+                    raise _require_gemini_credentials_error()
 
                 if not response_text:
                     raise ValueError(
@@ -2171,10 +2187,12 @@ OUTPUT JSON:
         if not model_name or _is_model_exhausted(model_name):
             continue
         try:
-            raw_text = (
-                _oauth_generate_content(model_name, qa_prompt)
-                if OAUTH_CREDENTIALS
-                else client.models.generate_content(
+            if _is_groq_model(model_name):
+                raw_text = _groq_generate_content(qa_prompt, preferred_model=model_name)
+            elif OAUTH_CREDENTIALS:
+                raw_text = _oauth_generate_content(model_name, qa_prompt)
+            elif client is not None:
+                raw_text = client.models.generate_content(
                     model=model_name,
                     contents=qa_prompt,
                     config=types.GenerateContentConfig(
@@ -2182,7 +2200,8 @@ OUTPUT JSON:
                         response_mime_type="application/json",
                     ),
                 ).text
-            )
+            else:
+                continue
             if raw_text and raw_text.strip():
                 break
         except Exception:
@@ -2790,10 +2809,12 @@ OUTPUT JSON:
         if not model_name or _is_model_exhausted(model_name):
             continue
         try:
-            response_text = (
-                _oauth_generate_content(model_name, prompt)
-                if OAUTH_CREDENTIALS
-                else client.models.generate_content(
+            if _is_groq_model(model_name):
+                response_text = _groq_generate_content(prompt, preferred_model=model_name)
+            elif OAUTH_CREDENTIALS:
+                response_text = _oauth_generate_content(model_name, prompt)
+            elif client is not None:
+                response_text = client.models.generate_content(
                     model=model_name,
                     contents=prompt,
                     config=types.GenerateContentConfig(
@@ -2801,7 +2822,8 @@ OUTPUT JSON:
                         response_mime_type="application/json",
                     ),
                 ).text
-            )
+            else:
+                continue
             cleaned = (response_text or "").strip()
             if cleaned.startswith("```"):
                 cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)

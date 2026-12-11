@@ -907,6 +907,23 @@ export function TemplateStudioPage() {
               </div>
             </div>
 
+            <div className="tpl-field">
+              <label>Model AI dịch</label>
+              <select
+                value={config.translation_model}
+                onChange={(e) => setConfig((p) => ({ ...p, translation_model: e.target.value }))}
+              >
+                <option value="gemini-3.6-flash">Gemini 3.6 Flash · Khuyên dùng (Thông minh)</option>
+                <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
+                <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+                <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro · Chuẩn nhất (Tốn quota)</option>
+                <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite · Tiết kiệm</option>
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite</option>
+                <option value="groq:llama-3.3-70b-versatile">Groq Llama 3.3 70B · Siêu nhanh (Miễn phí)</option>
+                <option value="groq:qwen/qwen3-32b">Groq Qwen 3 32B · Chuyên Trung–Việt (Miễn phí)</option>
+              </select>
+            </div>
+
             <div className="tpl-field-grid">
               <div className="tpl-field">
                 <label>Kiểu phụ đề</label>
