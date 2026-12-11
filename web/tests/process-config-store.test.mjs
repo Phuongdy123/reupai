@@ -201,11 +201,14 @@ test('process-config-dialog Video Settings inspector exposes expected control ID
   }
 });
 
-test('Ghi lại (Presets) tab supports full create/update/delete, auto-remember toggle, and dialog markup contract', async () => {
+test('Cấu hình (Presets) tab supports full create/update/delete, auto-remember toggle, and dialog markup contract', async () => {
   const html = fs.readFileSync(new URL('../src/legacy/process-config-dialog.js', import.meta.url), 'utf8');
-  assert.ok(html.includes('<span>Ghi lại</span>'), 'Expected Ghi lại tab label');
-  assert.ok(html.includes('<strong>Ghi lại cấu hình</strong>'), 'Expected Ghi lại cấu hình heading');
+  assert.ok(html.includes('<span>Cấu hình</span>'), 'Expected Cấu hình tab label');
+  assert.ok(html.includes('<strong>Cấu hình xử lý video</strong>'), 'Expected Cấu hình xử lý video heading');
   for (const id of [
+    'processStyleTemplateSelect',
+    'applyProcessStyleTemplate',
+    'processStyleTemplateHint',
     'processAutoRememberConfig',
     'processPresetSelect',
     'processPresetName',

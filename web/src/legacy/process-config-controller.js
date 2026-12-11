@@ -31,6 +31,10 @@ import {
     writeLastConfig,
     writePresets,
 } from '../lib/process-config-store.js';
+import {
+    readStyleTemplatesLocal,
+    syncStyleTemplatesFromEngine,
+} from '../lib/style-templates-store.js';
 
 let logoSessionEnabled = false;
 
@@ -3363,13 +3367,150 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         updatePresetDirtyStatus();
     }
 
+    // Mẫu Video AI đã lưu (từ trang /studio/templates) — hiện ngay trong tab Cấu hình.
+    const styleTplSelect = dialog.querySelector('#processStyleTemplateSelect');
+    const styleTplApplyBtn = dialog.querySelector('#applyProcessStyleTemplate');
+    const styleTplHint = dialog.querySelector('#processStyleTemplateHint');
+    let savedStyleTemplates = readStyleTemplatesLocal(localStorage);
+
+    const refreshStyleTemplateSelect = (list = []) => {
+        savedStyleTemplates = Array.isArray(list) ? list : [];
+        if (!styleTplSelect) return;
+        const prev = styleTplSelect.value;
+        styleTplSelect.replaceChildren();
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = savedStyleTemplates.length
+            ? `Chọn Mẫu Video AI đã lưu (${savedStyleTemplates.length})...`
+            : 'Chưa có Mẫu Video AI nào (tạo ở mục Mẫu Video AI)';
+        styleTplSelect.appendChild(placeholder);
+        savedStyleTemplates.forEach((tpl) => {
+            const opt = document.createElement('option');
+            opt.value = tpl.id;
+            const ratioLabel = tpl.config?.aspect_ratio === 'youtube'
+                ? '16:9'
+                : (tpl.config?.aspect_ratio || 'Gốc');
+            opt.textContent = `${tpl.name} · ${ratioLabel} · ${tpl.config?.subtitle_style || 'box'}`;
+            styleTplSelect.appendChild(opt);
+        });
+        if (prev && savedStyleTemplates.some((t) => t.id === prev)) {
+            styleTplSelect.value = prev;
+        }
+        if (styleTplApplyBtn) styleTplApplyBtn.hidden = !styleTplSelect.value;
+    };
+
+    const applySavedStyleTemplate = (tpl) => {
+        if (!tpl?.config) return;
+        const cfg = tpl.config;
+        const setAndNotify = (id, value) => {
+            if (value === undefined || value === null) return;
+            set(id, value);
+            dialog.querySelector(`#${id}`)?.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        setAndNotify('processAspectRatio', cfg.aspect_ratio ?? '');
+        setAndNotify('processSubtitleStyle', cfg.subtitle_style || 'box');
+        if (cfg.subtitle_box_color) {
+            set('processSubtitleBoxColor', cfg.subtitle_box_color);
+            dialog.querySelector('#processSubtitleStyle')?.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        if (cfg.subtitle_y_pct !== undefined && cfg.subtitle_y_pct !== null) {
+            const subYSel = dialog.querySelector('#processSubtitleYPct');
+            const yStr = String(cfg.subtitle_y_pct);
+            if (subYSel) {
+                if (![...subYSel.options].some((o) => o.value === yStr)) {
+                    const opt = document.createElement('option');
+                    opt.value = yStr;
+                    opt.textContent = `Theo mẫu (${yStr}%)`;
+                    subYSel.appendChild(opt);
+                }
+                subYSel.value = yStr;
+                subYSel.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }
+        if (cfg.font_size) setAndNotify('processFontSize', String(cfg.font_size));
+        if (cfg.translation_model) setAndNotify('processTranslationModel', cfg.translation_model);
+        if (cfg.blur_mode) setAndNotify('processEraseMode', cfg.blur_mode);
+        if (cfg.source_subtitle_mode) {
+            const noSub = dialog.querySelector('#processSourceNoSub');
+            if (noSub) {
+                noSub.checked = cfg.source_subtitle_mode === 'none';
+                noSub.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            if (cfg.source_subtitle_mode === 'none') {
+                ['X', 'Y', 'Width', 'Height'].forEach((s) => set(`processBlur${s}`, ''));
+                set('processBlurPreset', '');
+            }
+        }
+        if (typeof cfg.auto_brand_blur === 'boolean') {
+            const brand = dialog.querySelector('#processAutoBrandBlur');
+            if (brand) {
+                brand.checked = cfg.auto_brand_blur;
+                brand.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }
+        if (cfg.voice) setAndNotify('processVoice', cfg.voice);
+        if (cfg.tts_speed !== undefined) setAndNotify('processTtsSpeed', cfg.tts_speed);
+        if (cfg.original_volume !== undefined) setAndNotify('processOriginalVolume', cfg.original_volume);
+        if (cfg.voice_volume !== undefined) setAndNotify('processVoiceVolume', cfg.voice_volume);
+        if (cfg.logo_enabled && cfg.logo_data) {
+            dialog._logoData = cfg.logo_data;
+            dialog._logoFilename = cfg.logo_filename || 'template_logo.png';
+            logoSessionEnabled = true;
+            set('processLogoMode', 'custom');
+            set('processLogoShape', cfg.logo_shape === 'circle' ? 'circle' : 'rect');
+            updateLogoFields();
+            const vidW = preview.videoWidth || sourceWidth || 1920;
+            const vidH = preview.videoHeight || sourceHeight || 1080;
+            const box = cfg.logo_region_pct || { x: 81, y: 88, width: 15, height: 9 };
+            const maxSide = Math.max(48, Math.round(Math.min(vidW, vidH) * 0.16));
+            const lw = Math.min(maxSide, Math.max(24, Math.round((box.width / 100) * vidW)));
+            const lh = Math.min(maxSide, Math.max(24, Math.round((box.height / 100) * vidH)));
+            const marginX = Math.max(12, Math.round(vidW * 0.03));
+            const marginY = Math.max(12, Math.round(vidH * 0.03));
+            const lx = box.x >= 50 ? Math.max(0, vidW - lw - marginX) : Math.max(0, Math.round((box.x / 100) * vidW));
+            const ly = box.y >= 60 ? Math.max(0, vidH - lh - marginY) : Math.max(0, Math.round((box.y / 100) * vidH));
+            set('processLogoX', lx);
+            set('processLogoY', ly);
+            set('processLogoWidth', lw);
+            set('processLogoHeight', lh);
+            set('processLogoSize', '');
+            syncLogoSavedBadge();
+            syncLogoOverlay();
+        }
+        syncSelectionFromFields();
+        drawSelection();
+        dialog._renderSubtitleStylePreview?.();
+        outputSummary.refresh();
+        dialog._scheduleSaveLastConfig?.();
+        if (styleTplHint) styleTplHint.textContent = `Đã áp dụng Mẫu Video AI “${tpl.name}” vào video này!`;
+    };
+
+    refreshStyleTemplateSelect(savedStyleTemplates);
+    if (styleTplSelect) {
+        styleTplSelect.onchange = () => {
+            const tpl = savedStyleTemplates.find((t) => t.id === styleTplSelect.value);
+            if (styleTplApplyBtn) styleTplApplyBtn.hidden = !tpl;
+            if (tpl) applySavedStyleTemplate(tpl);
+        };
+    }
+    if (styleTplApplyBtn) {
+        styleTplApplyBtn.onclick = () => {
+            const tpl = savedStyleTemplates.find((t) => t.id === styleTplSelect?.value);
+            if (tpl) applySavedStyleTemplate(tpl);
+        };
+    }
+
     // Đồng bộ ngầm từ Local Engine để giữ cấu hình qua mọi phiên/trình duyệt.
     void (async () => {
-        const [{ presets: syncedPresets, updated }, syncedLast] = await Promise.all([
+        const [{ presets: syncedPresets, updated }, syncedLast, syncedStyleTpls] = await Promise.all([
             syncPresetsFromEngine(localStorage, requestJson),
             activePref.autoRemember ? syncLastConfigFromEngine(localStorage, requestJson) : Promise.resolve(null),
+            syncStyleTemplatesFromEngine(localStorage, requestJson).catch(() => ({ templates: savedStyleTemplates })),
         ]);
         if (!isCurrent()) return;
+        if (Array.isArray(syncedStyleTpls?.templates)) {
+            refreshStyleTemplateSelect(syncedStyleTpls.templates);
+        }
         presets = syncedPresets;
         const currentName = presetSelect?.value || activePref.name || syncedLast?.presetName || '';
         const resolvedName = currentName && presets[currentName] ? currentName : '';

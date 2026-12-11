@@ -111,7 +111,7 @@ export function TemplateStudioPage() {
   // Video library & target selection
   const [videos, setVideos] = useState([]);
   const [videoSearch, setVideoSearch] = useState("");
-  const [videoFilter, setVideoFilter] = useState("all");
+  const [videoFilter, setVideoFilter] = useState("downloaded");
   const [previewVideo, setPreviewVideo] = useState(null);
   const [previewStreamUrl, setPreviewStreamUrl] = useState("");
   const [previewDownloading, setPreviewDownloading] = useState(false);
@@ -145,15 +145,43 @@ export function TemplateStudioPage() {
         client.json("/api/library/videos?limit=500", { cache: "no-store" }).catch(() => ({ videos: [] })),
         client.json("/api/downloads", { cache: "no-store" }).catch(() => ({ downloads: [] })),
       ]);
-      const downloadedSet = new Set(
-        (dlRes?.downloads || dlRes?.files || []).map((d) => String(d.video_id || d.id || "")).filter(Boolean),
-      );
-      const list = (libRes?.videos || []).map((v) => ({
-        ...v,
-        is_downloaded: Boolean(v.is_downloaded || v.downloaded || downloadedSet.has(String(v.video_id || ""))),
-      }));
-      setVideos(list);
-      setPreviewVideo((prev) => prev || list.find((v) => v.is_downloaded) || list[0] || null);
+      const dlItems = Array.isArray(dlRes?.downloads) ? dlRes.downloads : (Array.isArray(dlRes?.files) ? dlRes.files : []);
+      const dlById = new Map();
+      for (const d of dlItems) {
+        const id = String(d?.video_id || d?.id || "").trim();
+        if (id && !dlById.has(id)) dlById.set(id, d);
+      }
+      const seenIds = new Set();
+      const merged = [];
+      for (const v of (libRes?.videos || [])) {
+        const id = String(v?.video_id || v?.platform_video_id || "").trim();
+        if (!id || seenIds.has(id)) continue;
+        seenIds.add(id);
+        const dl = dlById.get(id);
+        merged.push({
+          ...v,
+          video_id: id,
+          channel_key: v.channel_key || v.channel || dl?.channel || dl?.channel_key || "default",
+          is_downloaded: Boolean(v.is_downloaded || v.downloaded || dl),
+        });
+      }
+      for (const [id, dl] of dlById.entries()) {
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+        merged.unshift({
+          video_id: id,
+          title: dl.title || dl.filename || id,
+          channel_key: dl.channel || dl.channel_key || "default",
+          url: dl.url || dl.source_url || "",
+          cover_url: dl.cover_url || dl.thumbnail || "",
+          width: dl.width || 0,
+          height: dl.height || 0,
+          is_downloaded: true,
+        });
+      }
+      merged.sort((a, b) => Number(Boolean(b.is_downloaded)) - Number(Boolean(a.is_downloaded)));
+      setVideos(merged);
+      setPreviewVideo((prev) => prev || merged.find((v) => v.is_downloaded) || merged[0] || null);
     } catch {
       // ignore initial load error
     }
@@ -783,10 +811,10 @@ export function TemplateStudioPage() {
             </div>
           </section>
 
-          {/* 3. CHỌN VIDEO MUỐN XỬ LÝ */}
+          {/* 3. CHỌN VIDEO ĐÃ TẢI MUỐN XỬ LÝ */}
           <section className="tpl-card">
             <div className="tpl-card-head">
-              <h3>Chọn video muốn xử lý theo mẫu</h3>
+              <h3>Video đã tải · Chọn để xem trước &amp; xử lý theo mẫu</h3>
               <span className="tpl-pill">{selectedBatchIds.size} video đã tích</span>
             </div>
 
@@ -797,7 +825,7 @@ export function TemplateStudioPage() {
                 style={{ flex: 1 }}
                 value={videoSearch}
                 onChange={(e) => setVideoSearch(e.target.value)}
-                placeholder="Tìm video trong thư viện..."
+                placeholder="Tìm video đã tải..."
               />
               <select
                 className="tpl-input"
@@ -805,8 +833,8 @@ export function TemplateStudioPage() {
                 value={videoFilter}
                 onChange={(e) => setVideoFilter(e.target.value)}
               >
-                <option value="all">Tất cả ({videos.length})</option>
-                <option value="downloaded">Đã tải sẵn</option>
+                <option value="downloaded">Video đã tải ({videos.filter((v) => v.is_downloaded).length})</option>
+                <option value="all">Tất cả thư viện ({videos.length})</option>
               </select>
               <button type="button" className="btn secondary" onClick={loadLibraryVideos}>
                 Làm mới
