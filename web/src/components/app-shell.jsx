@@ -20,7 +20,7 @@ import { useWorkspaceTheme } from "./workspace-theme";
 
 const groups = [
   ["WORKSPACE", [["/app", "home", "Trang chủ"], ["/sources", "video", "Nguồn video"], ["/queue", "clock", "Hàng đợi", "sidebarQueue"], ["/discover", "radio", "Khám phá & CC"]]],
-  ["STUDIO CHUYÊN NGHIỆP", [["/studio/auto-pipeline", "sparkles", "Tự động hóa 1 Chạm"], ["/studio/youtube", "play", "YouTube Studio"], ["/studio/shorts", "sparkles", "Shorts Studio"], ["/studio/recap", "captions", "AI Review & Lịch"], ["/studio/thumbnail", "sparkles", "Thumbnail Studio"]]],
+  ["STUDIO CHUYÊN NGHIỆP", [["/studio/auto-pipeline", "sparkles", "Tự động hóa 1 Chạm"], ["/studio/templates", "sparkles", "Mẫu Video AI"], ["/studio/youtube", "play", "YouTube Studio"], ["/studio/shorts", "sparkles", "Shorts Studio"], ["/studio/recap", "captions", "AI Review & Lịch"], ["/studio/thumbnail", "sparkles", "Thumbnail Studio"]]],
   ["THƯ VIỆN", [["/downloads", "download", "Video đã tải"], ["/outputs", "sparkles", "Thành phẩm"], ["/favorites", "heart", "Video yêu thích", "sidebarFavorites"], ["/collections", "folder", "Collections"], ["/series", "folder", "Series"], ["/history", "history", "Lịch sử"], ["/sources?view=tracked", "radio", "Nguồn theo dõi", "trackedSourcesNav"]]],
   ["TÀI KHOẢN", [["/profile", "user", "Hồ sơ"], ["/plans", "sparkles", "Gói dịch vụ"], ["/settings", "settings", "Cài đặt"], ["/help", "check", "Trợ giúp"], ["/feedback", "mail", "Gửi phản hồi"]]],
 ];
@@ -30,6 +30,7 @@ const pages = {
   "/queue": ["Hàng đợi xử lý", "Tự động xử lý lần lượt hoặc tùy chỉnh đầy đủ Vietsub / Voice / AI cho từng video đang chờ"],
   "/discover": ["Khám phá & Nguồn CC", "Tìm video YouTube hot, lọc nguồn Creative Commons (CC BY) & phát hiện video đột biến"],
   "/studio/auto-pipeline": ["Tự động hóa trọn gói 1 Chạm", "Tìm nguồn sạch → Dựng Video AI → Thumbnail 1280×720 → SEO → Hẹn lịch đa nền tảng"],
+  "/studio/templates": ["Mẫu Video AI", "Phân tích ảnh/video mẫu, lưu cấu hình tái sử dụng, xem trước trực tiếp & xử lý theo mẫu"],
   "/studio/youtube": ["YouTube Studio", "Chọn lọc video ngang (16:9) & dài phù hợp để reup chuẩn YouTube"],
   "/studio/shorts": ["Shorts Studio", "Chọn lọc video ngắn & khung dọc (9:16) phù hợp làm YouTube Shorts"],
   "/studio/recap": ["AI Review Phim & Lịch Nội Dung", "Viết lại kịch bản Review 100% mới (Anti-Reuse) & lập kế hoạch đăng 14 ngày"],
@@ -497,7 +498,7 @@ export function AppShell({ children }) {
     return () => document.removeEventListener("pointerdown", closeMenu);
   }, []);
   useEffect(() => { setAccountOpen(false); setMobileNavOpen(false); }, [pathname]);
-  const quickLinks = [["/app", "Trang chủ"], ["/studio/auto-pipeline", "Tự động hóa 1 Chạm (Auto-Pipeline)"], ["/sources", "Nguồn video"], ["/queue", "Hàng đợi xử lý"], ["/discover", "Khám phá & Nguồn CC"], ["/studio/recap", "AI Review & Lịch 14 ngày"], ["/studio/thumbnail", "Thumbnail Studio"], ["/downloads", "Video đã tải"], ["/outputs", "Thành phẩm"], ["/history", "Lịch sử"], ["/profile", "Hồ sơ"], ["/plans", "Gói dịch vụ"], ["/settings", "Cài đặt"], ["/feedback", "Gửi phản hồi"]].filter(([, label]) => label.toLocaleLowerCase("vi-VN").includes(quickQuery.trim().toLocaleLowerCase("vi-VN")));
+  const quickLinks = [["/app", "Trang chủ"], ["/studio/auto-pipeline", "Tự động hóa 1 Chạm (Auto-Pipeline)"], ["/studio/templates", "Mẫu Video AI (Phân tích & Áp mẫu)"], ["/sources", "Nguồn video"], ["/queue", "Hàng đợi xử lý"], ["/discover", "Khám phá & Nguồn CC"], ["/studio/recap", "AI Review & Lịch 14 ngày"], ["/studio/thumbnail", "Thumbnail Studio"], ["/downloads", "Video đã tải"], ["/outputs", "Thành phẩm"], ["/history", "Lịch sử"], ["/profile", "Hồ sơ"], ["/plans", "Gói dịch vụ"], ["/settings", "Cài đặt"], ["/feedback", "Gửi phản hồi"]].filter(([, label]) => label.toLocaleLowerCase("vi-VN").includes(quickQuery.trim().toLocaleLowerCase("vi-VN")));
   return <><IconSprite />{!preview && <GeminiSetupRedirect />}<a className="workspace-skip" href="#workspace-main">Bỏ qua điều hướng</a><div className={`app-shell premium-workspace${pathname === "/app" ? " is-dashboard" : ""}${collapsed ? " is-collapsed" : ""}${mobileNavOpen ? " is-nav-open" : ""}`}>
     <PublicStarfield />
     {mobileNavOpen && <div className="sidebar-backdrop" aria-hidden="true" onClick={() => setMobileNavOpen(false)} />}

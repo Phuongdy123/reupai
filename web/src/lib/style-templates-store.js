@@ -1,0 +1,296 @@
+export const STYLE_TEMPLATES_STORAGE_KEY = "reup.style.templates.v1";
+export const ENGINE_STYLE_TEMPLATES_KEY = "style_templates_v1";
+
+export const DEFAULT_TEMPLATE_CONFIG = {
+  mode: "voiceover",
+  aspect_ratio: "shorts",
+  subtitle_style: "box",
+  subtitle_box_color: "#7c3aed",
+  subtitle_y_pct: 82,
+  font_size: null,
+  source_subtitle_mode: "auto",
+  blur_mode: "inpaint",
+  auto_brand_blur: false,
+  voice: "Trúc Ly",
+  tts_speed: 1.0,
+  original_volume: 0.15,
+  voice_volume: 1.0,
+  boost_gpu: true,
+  logo_enabled: false,
+  logo_data: null,
+  logo_filename: "",
+  logo_shape: "rect",
+  logo_region_pct: { x: 81, y: 88, width: 15, height: 9 },
+};
+
+function isPlainObject(v) {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+function clampNum(v, min, max, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+export function normalizePctBox(box, fallback = null) {
+  if (!isPlainObject(box)) return fallback;
+  const x = clampNum(box.x, 0, 95, null);
+  const y = clampNum(box.y, 0, 95, null);
+  const w = clampNum(box.width, 4, 100, null);
+  const h = clampNum(box.height, 3, 60, null);
+  if (x === null || y === null || w === null || h === null) return fallback;
+  return {
+    x: Number(x.toFixed(2)),
+    y: Number(y.toFixed(2)),
+    width: Number(Math.min(w, 100 - x).toFixed(2)),
+    height: Number(Math.min(h, 100 - y).toFixed(2)),
+  };
+}
+
+export function normalizeTemplateConfig(raw = {}) {
+  const src = isPlainObject(raw) ? raw : {};
+  const hex = String(src.subtitle_box_color || "").trim().toLowerCase();
+  const boxColor = /^#[0-9a-f]{6}$/.test(hex) ? hex : DEFAULT_TEMPLATE_CONFIG.subtitle_box_color;
+  const subStyle = ["minimal", "bold", "cinema", "neon", "box"].includes(src.subtitle_style)
+    ? src.subtitle_style
+    : DEFAULT_TEMPLATE_CONFIG.subtitle_style;
+  const aspect = ["", "shorts", "youtube", "facebook", "tiktok"].includes(src.aspect_ratio)
+    ? src.aspect_ratio
+    : DEFAULT_TEMPLATE_CONFIG.aspect_ratio;
+  const blurMode = ["blur", "delogo", "inpaint"].includes(src.blur_mode)
+    ? src.blur_mode
+    : DEFAULT_TEMPLATE_CONFIG.blur_mode;
+  const fontSizeRaw = src.font_size === "" || src.font_size === null || src.font_size === undefined
+    ? null
+    : Math.round(clampNum(src.font_size, 18, 96, 40));
+
+  return {
+    mode: src.mode === "subtitle" ? "subtitle" : "voiceover",
+    aspect_ratio: aspect,
+    subtitle_style: subStyle,
+    subtitle_box_color: boxColor,
+    subtitle_y_pct: Number(clampNum(src.subtitle_y_pct, 8, 94, DEFAULT_TEMPLATE_CONFIG.subtitle_y_pct).toFixed(1)),
+    font_size: fontSizeRaw,
+    source_subtitle_mode: src.source_subtitle_mode === "none" ? "none" : "auto",
+    blur_mode: blurMode,
+    auto_brand_blur: Boolean(src.auto_brand_blur),
+    voice: String(src.voice || DEFAULT_TEMPLATE_CONFIG.voice).trim() || DEFAULT_TEMPLATE_CONFIG.voice,
+    tts_speed: Number(clampNum(src.tts_speed, 0.5, 1.6, DEFAULT_TEMPLATE_CONFIG.tts_speed).toFixed(2)),
+    original_volume: Number(clampNum(src.original_volume, 0, 1, DEFAULT_TEMPLATE_CONFIG.original_volume).toFixed(2)),
+    voice_volume: Number(clampNum(src.voice_volume, 0, 2, DEFAULT_TEMPLATE_CONFIG.voice_volume).toFixed(2)),
+    boost_gpu: src.boost_gpu !== false,
+    logo_enabled: Boolean(src.logo_enabled),
+    logo_data: typeof src.logo_data === "string" && src.logo_data.startsWith("data:image/") ? src.logo_data : null,
+    logo_filename: String(src.logo_filename || "").trim(),
+    logo_shape: src.logo_shape === "circle" ? "circle" : "rect",
+    logo_region_pct: normalizePctBox(src.logo_region_pct, DEFAULT_TEMPLATE_CONFIG.logo_region_pct),
+  };
+}
+
+export function normalizeTemplateRecord(raw = {}) {
+  const src = isPlainObject(raw) ? raw : {};
+  const now = Date.now();
+  const id = String(src.id || "").trim() || `tpl_${now}_${Math.random().toString(36).slice(2, 7)}`;
+  return {
+    id,
+    name: String(src.name || "Mẫu mới").trim().slice(0, 80) || "Mẫu mới",
+    sample_thumbnail: typeof src.sample_thumbnail === "string" && src.sample_thumbnail.startsWith("data:image/")
+      ? src.sample_thumbnail
+      : null,
+    ai_summary: String(src.ai_summary || "").trim().slice(0, 600),
+    created_at: Number(src.created_at) || now,
+    updated_at: Number(src.updated_at) || now,
+    config: normalizeTemplateConfig(src.config || {}),
+  };
+}
+
+export function readStyleTemplatesLocal(storage) {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(STYLE_TEMPLATES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.templates) ? parsed.templates : []);
+    return list.map(normalizeTemplateRecord).sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
+  } catch {
+    return [];
+  }
+}
+
+export function writeStyleTemplatesLocal(storage, templates) {
+  if (!storage) return false;
+  const list = (Array.isArray(templates) ? templates : []).map(normalizeTemplateRecord);
+  try {
+    storage.setItem(STYLE_TEMPLATES_STORAGE_KEY, JSON.stringify(list));
+    return true;
+  } catch {
+    // Fallback: strip large inline logo_data / sample_thumbnail if localStorage quota exceeded
+    try {
+      const slim = list.map((t) => ({
+        ...t,
+        sample_thumbnail: null,
+        config: { ...t.config, logo_data: null },
+      }));
+      storage.setItem(STYLE_TEMPLATES_STORAGE_KEY, JSON.stringify(slim));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export async function syncStyleTemplatesFromEngine(storage, requestJson) {
+  const local = readStyleTemplatesLocal(storage);
+  if (typeof requestJson !== "function") return { templates: local, synced: false };
+  try {
+    const res = await requestJson(`/api/library/ui-state/${ENGINE_STYLE_TEMPLATES_KEY}`);
+    const remoteRaw = Array.isArray(res?.value) ? res.value : (Array.isArray(res?.value?.templates) ? res.value.templates : []);
+    const byId = new Map();
+    for (const item of [...local, ...remoteRaw.map(normalizeTemplateRecord)]) {
+      const prev = byId.get(item.id);
+      if (!prev || (item.updated_at || 0) >= (prev.updated_at || 0)) {
+        byId.set(item.id, item);
+      }
+    }
+    const merged = [...byId.values()].sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
+    writeStyleTemplatesLocal(storage, merged);
+    return { templates: merged, synced: true };
+  } catch {
+    return { templates: local, synced: false };
+  }
+}
+
+export async function saveStyleTemplates(storage, requestJson, templates) {
+  const clean = (Array.isArray(templates) ? templates : []).map(normalizeTemplateRecord);
+  writeStyleTemplatesLocal(storage, clean);
+  if (typeof requestJson !== "function") return { ok: true, synced: false, templates: clean };
+  try {
+    await requestJson(`/api/library/ui-state/${ENGINE_STYLE_TEMPLATES_KEY}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value: { templates: clean } }),
+    });
+    return { ok: true, synced: true, templates: clean };
+  } catch (error) {
+    return { ok: true, synced: false, templates: clean, error: error?.message || "Chưa đồng bộ được lên Engine." };
+  }
+}
+
+export function mergeAiSettingsIntoTemplateConfig(currentConfig, aiSettings = {}) {
+  const base = normalizeTemplateConfig(currentConfig);
+  if (!isPlainObject(aiSettings)) return base;
+  const next = { ...base };
+  if (aiSettings.aspect_ratio !== undefined) next.aspect_ratio = aiSettings.aspect_ratio;
+  if (aiSettings.subtitle_style !== undefined) next.subtitle_style = aiSettings.subtitle_style;
+  if (aiSettings.subtitle_box_color) {
+    next.subtitle_style = "box";
+    next.subtitle_box_color = aiSettings.subtitle_box_color;
+  }
+  if (aiSettings.subtitle_y_pct !== undefined && aiSettings.subtitle_y_pct !== null) {
+    next.subtitle_y_pct = Number(aiSettings.subtitle_y_pct);
+  }
+  if (aiSettings.blur_mode) next.blur_mode = aiSettings.blur_mode;
+  if (aiSettings.source_subtitle_mode) next.source_subtitle_mode = aiSettings.source_subtitle_mode;
+  if (typeof aiSettings.auto_brand_blur === "boolean") next.auto_brand_blur = aiSettings.auto_brand_blur;
+  if (aiSettings.voice) next.voice = aiSettings.voice;
+  if (aiSettings.tts_speed !== undefined) next.tts_speed = Number(aiSettings.tts_speed);
+  if (aiSettings.original_volume !== undefined) next.original_volume = Number(aiSettings.original_volume);
+  if (aiSettings.voice_volume !== undefined) next.voice_volume = Number(aiSettings.voice_volume);
+  if (aiSettings.logo_region_pct) {
+    const box = normalizePctBox(aiSettings.logo_region_pct, null);
+    if (box) next.logo_region_pct = box;
+  }
+  return normalizeTemplateConfig(next);
+}
+
+export function buildTemplateProcessPayload(configInput, video = {}, options = {}) {
+  const cfg = normalizeTemplateConfig(configInput);
+  const vidW = Math.max(320, Number(options.videoWidth || video.width || 1080));
+  const vidH = Math.max(320, Number(options.videoHeight || video.height || 1920));
+
+  const payload = {
+    video_id: video.video_id || "",
+    channel: video.channel_key || video.channel || "default",
+    url: video.url || "",
+    mode: cfg.mode,
+    aspect_ratio: cfg.aspect_ratio || null,
+    subtitle_style: cfg.subtitle_style,
+    subtitle_box_color: cfg.subtitle_style === "box" ? cfg.subtitle_box_color : null,
+    subtitle_y_pct: cfg.subtitle_y_pct,
+    source_subtitle_mode: cfg.source_subtitle_mode,
+    blur_mode: cfg.blur_mode,
+    auto_brand_blur: cfg.auto_brand_blur,
+    original_volume: cfg.original_volume,
+    boost_gpu: cfg.boost_gpu,
+    ocr_use_gpu: cfg.boost_gpu,
+    ocr_parallelism: cfg.boost_gpu ? 4 : 2,
+    stability_mode: true,
+  };
+
+  if (cfg.font_size) {
+    payload.font_size = cfg.font_size;
+  }
+
+  if (cfg.mode === "voiceover") {
+    payload.voice = cfg.voice;
+    payload.tts_speed = cfg.tts_speed;
+    payload.voice_volume = cfg.voice_volume;
+  }
+
+  // Only attach target-video-verified blur_region when source_subtitle_mode !== 'none'
+  const verifiedBlurPct = options.targetBlurRegionPct ? normalizePctBox(options.targetBlurRegionPct, null) : null;
+  if (verifiedBlurPct && cfg.source_subtitle_mode !== "none") {
+    payload.blur_region = {
+      x: Math.round((verifiedBlurPct.x / 100) * vidW),
+      y: Math.round((verifiedBlurPct.y / 100) * vidH),
+      width: Math.max(16, Math.round((verifiedBlurPct.width / 100) * vidW)),
+      height: Math.max(12, Math.round((verifiedBlurPct.height / 100) * vidH)),
+    };
+  }
+
+  const verifiedCustomBlurPct = options.targetCustomBlurPct ? normalizePctBox(options.targetCustomBlurPct, null) : null;
+  if (verifiedCustomBlurPct) {
+    payload.custom_blur_region = {
+      x: Math.round((verifiedCustomBlurPct.x / 100) * vidW),
+      y: Math.round((verifiedCustomBlurPct.y / 100) * vidH),
+      width: Math.max(16, Math.round((verifiedCustomBlurPct.width / 100) * vidW)),
+      height: Math.max(12, Math.round((verifiedCustomBlurPct.height / 100) * vidH)),
+    };
+  }
+
+  if (cfg.logo_enabled && cfg.logo_data) {
+    const shortSide = Math.min(vidW, vidH);
+    const maxSide = Math.max(48, Math.round(shortSide * 0.16));
+    const box = cfg.logo_region_pct || DEFAULT_TEMPLATE_CONFIG.logo_region_pct;
+    const rawW = Math.max(24, Math.round((box.width / 100) * vidW));
+    const rawH = Math.max(24, Math.round((box.height / 100) * vidH));
+    const logoAspect = Number(options.logoAspectRatio) > 0 ? Number(options.logoAspectRatio) : 1;
+    let lw = Math.min(rawW, maxSide);
+    let lh = Math.max(24, Math.round(lw / logoAspect));
+    if (lh > maxSide) {
+      lh = maxSide;
+      lw = Math.max(24, Math.round(lh * logoAspect));
+    }
+    const marginX = Math.max(12, Math.round(vidW * 0.03));
+    const marginY = Math.max(12, Math.round(vidH * 0.03));
+    const lx = box.x >= 50 ? Math.max(0, vidW - lw - marginX) : Math.max(0, Math.round((box.x / 100) * vidW));
+    let ly = box.y >= 60 ? Math.max(0, vidH - lh - marginY) : Math.max(0, Math.round((box.y / 100) * vidH));
+    if (box.y >= 60 && cfg.subtitle_y_pct) {
+      const minBelowSubY = Math.round(((cfg.subtitle_y_pct + 6) / 100) * vidH);
+      ly = Math.max(0, Math.min(vidH - lh - marginY, Math.max(ly, minBelowSubY)));
+    }
+    payload.logo_mode = "custom";
+    payload.logo_shape = cfg.logo_shape;
+    payload.logo_data = cfg.logo_data;
+    payload.logo_filename = cfg.logo_filename || "template_logo.png";
+    payload.logo_x = lx;
+    payload.logo_y = ly;
+    payload.logo_width = lw;
+    payload.logo_height = lh;
+  } else {
+    payload.logo_mode = "none";
+  }
+
+  return payload;
+}
