@@ -939,6 +939,7 @@ def workspace_assistant(payload: dict, _: bool = Depends(require_token)):
             kind=payload.get("kind") if isinstance(payload.get("kind"), str) else "question",
             mode=payload.get("mode") if isinstance(payload.get("mode"), str) else "subtitle",
             image_data=payload.get("image_data") if isinstance(payload.get("image_data"), str) else None,
+            target_image_data=payload.get("target_image_data") if isinstance(payload.get("target_image_data"), str) else None,
             video_context=payload.get("video_context") if isinstance(payload.get("video_context"), dict) else None,
         )
     except ValueError as error:

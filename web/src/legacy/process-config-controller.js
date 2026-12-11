@@ -3575,6 +3575,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     }
     dialog._assistantRequestSeq = (dialog._assistantRequestSeq || 0) + 1;
     let aiImageData = null;
+    let aiImageSource = null; // 'upload' | 'video_frame' | null
+    let aiLastComparedTarget = false;
     let aiSuggestion = null;
     aiPrompt.value = '';
     aiImage.value = '';
@@ -3583,6 +3585,20 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     aiApply.hidden = true;
     if (aiSampleWrap) aiSampleWrap.hidden = true;
     if (aiSampleBoxes) aiSampleBoxes.replaceChildren();
+
+    const captureTargetVideoFrameForAi = () => {
+        if (!preview || !preview.videoWidth || !preview.videoHeight) return null;
+        try {
+            const frame = document.createElement('canvas');
+            const scale = Math.min(1, 960 / preview.videoWidth);
+            frame.width = Math.max(1, Math.round(preview.videoWidth * scale));
+            frame.height = Math.max(1, Math.round(preview.videoHeight * scale));
+            frame.getContext('2d').drawImage(preview, 0, 0, frame.width, frame.height);
+            return frame.toDataURL('image/jpeg', 0.78);
+        } catch {
+            return null;
+        }
+    };
 
     const renderAiSampleOverlay = (settingsObj = null) => {
         if (!aiSampleWrap || !aiSampleImg || !aiSampleBoxes) return;
@@ -3595,9 +3611,13 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         aiSampleWrap.hidden = false;
         aiSampleBoxes.replaceChildren();
         const boxes = [];
-        if (settingsObj?.blur_region_pct) boxes.push({ label: 'Vùng sub/chữ chính', box: settingsObj.blur_region_pct, kind: 'main' });
+        // When comparing an external sample against the real target video, blur boxes belong to the target video
+        // (not the sample image), so only draw sample-space logo box on the sample thumbnail to avoid confusion.
         if (settingsObj?.logo_region_pct) boxes.push({ label: 'Vùng đặt Logo', box: settingsObj.logo_region_pct, kind: 'logo' });
-        if (settingsObj?.custom_blur_region_pct) boxes.push({ label: 'Vùng mờ thêm', box: settingsObj.custom_blur_region_pct, kind: 'custom' });
+        if (!aiLastComparedTarget) {
+            if (settingsObj?.blur_region_pct) boxes.push({ label: 'Vùng sub/chữ chính', box: settingsObj.blur_region_pct, kind: 'main' });
+            if (settingsObj?.custom_blur_region_pct) boxes.push({ label: 'Vùng mờ thêm', box: settingsObj.custom_blur_region_pct, kind: 'custom' });
+        }
         boxes.forEach(({ label, box, kind }) => {
             const el = document.createElement('div');
             el.className = `process-ai-sample-box is-${kind}`;
@@ -3609,9 +3629,16 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             aiSampleBoxes.appendChild(el);
         });
         if (aiSampleCaption) {
-            aiSampleCaption.textContent = boxes.length
-                ? `AI đã định vị ${boxes.length} vùng làm mờ trên ảnh mẫu. Bấm “Áp dụng vùng mờ & cấu hình” để đưa vào video.`
-                : 'Ảnh mẫu sẵn sàng — bấm “Phân tích làm mờ mẫu” để AI tự định vị vùng che.';
+            if (aiLastComparedTarget && settingsObj) {
+                const hasTargetBlur = Boolean(settingsObj.blur_region_pct || settingsObj.custom_blur_region_pct);
+                aiSampleCaption.textContent = hasTargetBlur
+                    ? 'Đã đối chiếu ảnh mẫu với video gốc: chỉ làm mờ đúng vùng chữ/logo có thật trên video gốc.'
+                    : 'Đã đối chiếu video gốc: không có tiêu đề CTR hay sub gốc cần làm mờ — chỉ áp dụng kiểu chữ, màu nền & vị trí Logo từ ảnh mẫu.';
+            } else {
+                aiSampleCaption.textContent = boxes.length
+                    ? `AI đã định vị ${boxes.length} vùng trên ảnh mẫu. Bấm “Áp dụng” để đưa vào video.`
+                    : 'Ảnh mẫu sẵn sàng — tải video xem trước rồi bấm phân tích để AI đối chiếu trực tiếp với video gốc.';
+            }
         }
     };
 
@@ -3631,6 +3658,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             frame.height = Math.round(preview.videoHeight * scale);
             frame.getContext('2d').drawImage(preview, 0, 0, frame.width, frame.height);
             aiImageData = frame.toDataURL('image/jpeg', 0.82);
+            aiImageSource = 'video_frame';
+            aiLastComparedTarget = false;
             aiImage.value = '';
             aiImageName.textContent = 'Khung hình hiện tại';
             renderAiSampleOverlay(aiSuggestion);
@@ -3655,6 +3684,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             reader.readAsDataURL(file);
         }).catch(() => null);
         if (!isCurrent()) return;
+        aiImageSource = aiImageData ? 'upload' : null;
+        aiLastComparedTarget = false;
         aiImageName.textContent = aiImageData ? file.name : 'Không đọc được ảnh.';
         renderAiSampleOverlay(null);
     };
@@ -3680,13 +3711,18 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             aiPrompt.focus();
             return;
         }
+        const targetImageData = (aiImageSource === 'video_frame') ? null : captureTargetVideoFrameForAi();
+        const comparingSampleWithVideo = Boolean(aiImageData && aiImageSource === 'upload' && targetImageData);
+        aiLastComparedTarget = comparingSampleWithVideo;
         const requestSeq = dialog._assistantRequestSeq;
         aiGenerate.disabled = true;
         if (aiAnalyzeBlur) aiAnalyzeBlur.disabled = true;
         aiGenerate.textContent = kind === 'blur_sample' ? 'Gợi ý cấu hình' : 'Đang hỏi Gemini…';
         if (aiAnalyzeBlur) aiAnalyzeBlur.textContent = kind === 'blur_sample' ? 'Đang phân tích vùng mờ…' : 'Phân tích làm mờ mẫu';
         aiResult.hidden = false;
-        aiAnswer.textContent = kind === 'blur_sample' ? 'AI đang phân tích ảnh mẫu và vị trí cần làm mờ…' : 'Đang phân tích yêu cầu…';
+        aiAnswer.textContent = comparingSampleWithVideo
+            ? 'AI đang đối chiếu ảnh mẫu với khung hình video gốc để chỉ làm mờ phần có thật…'
+            : (kind === 'blur_sample' ? 'AI đang phân tích ảnh mẫu và vị trí cần làm mờ…' : 'Đang phân tích yêu cầu…');
         aiSettings.replaceChildren();
         aiApply.hidden = true;
         aiSuggestion = null;
@@ -3696,11 +3732,14 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 kind,
                 mode,
                 image_data: aiImageData,
+                target_image_data: targetImageData,
                 video_context: {
                     title: video.title || video.video_id,
                     duration_seconds: Number(video.duration_seconds || video.duration || preview.duration || 0),
                     width: preview.videoWidth || sourceWidth,
                     height: preview.videoHeight || sourceHeight,
+                    has_target_frame: Boolean(targetImageData),
+                    sample_is_video_frame: aiImageSource === 'video_frame',
                 },
             };
             let response;
@@ -3816,6 +3855,10 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             const noSub = dialog.querySelector('#processSourceNoSub');
             noSub.checked = aiSuggestion.source_subtitle_mode === 'none';
             noSub.dispatchEvent(new Event('change', { bubbles: true }));
+            if (aiSuggestion.source_subtitle_mode === 'none') {
+                ['X', 'Y', 'Width', 'Height'].forEach(s => set(`processBlur${s}`, ''));
+                set('processBlurPreset', '');
+            }
         }
         if (typeof aiSuggestion.auto_brand_blur === 'boolean') {
             const brand = dialog.querySelector('#processAutoBrandBlur');
@@ -3824,9 +3867,10 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         }
         const vidW = preview.videoWidth || sourceWidth || 1920;
         const vidH = preview.videoHeight || sourceHeight || 1080;
-        const isLastAiBlurSample = aiPrompt?.dataset?.lastKind === 'blur_sample' || aiImageName?.textContent === 'Khung hình hiện tại';
+        const blurVerifiedOnTarget = aiLastComparedTarget || aiImageSource === 'video_frame';
+        const isLastAiBlurSample = aiPrompt?.dataset?.lastKind === 'blur_sample' || aiImageSource === 'video_frame';
         const hasManualOrDetectedBlur = ['X', 'Y', 'Width', 'Height'].every(s => String(dialog.querySelector(`#processBlur${s}`)?.value || '').trim() !== '');
-        if (aiSuggestion.blur_region_pct && (isLastAiBlurSample || !hasManualOrDetectedBlur)) {
+        if (aiSuggestion.blur_region_pct && aiSuggestion.source_subtitle_mode !== 'none' && (blurVerifiedOnTarget || isLastAiBlurSample || !hasManualOrDetectedBlur)) {
             const b = aiSuggestion.blur_region_pct;
             set('processBlurX', Math.round((b.x / 100) * vidW));
             set('processBlurY', Math.round((b.y / 100) * vidH));

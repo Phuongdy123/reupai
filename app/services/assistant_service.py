@@ -136,7 +136,7 @@ def _safe_settings(raw: object, mode: str) -> dict[str, object]:
     if sub_y_pct is not None:
         settings["subtitle_y_pct"] = sub_y_pct
     main_box = _safe_pct_box(raw.get("blur_region_pct"))
-    if main_box:
+    if main_box and settings.get("source_subtitle_mode") != "none":
         settings["blur_region_pct"] = main_box
     logo_box = _safe_pct_box(raw.get("logo_region_pct"))
     if logo_box:
@@ -161,7 +161,8 @@ def _configured_gemini_api_key() -> str:
 
 
 def ask_assistant(*, message: str, kind: str = "question", mode: str = "subtitle",
-                  image_data: str | None = None, video_context: dict | None = None) -> dict:
+                  image_data: str | None = None, target_image_data: str | None = None,
+                  video_context: dict | None = None) -> dict:
     message = message.strip()
     if not message or len(message) > 2000:
         raise ValueError("Nhập yêu cầu từ 1 đến 2.000 ký tự.")
@@ -196,25 +197,59 @@ def ask_assistant(*, message: str, kind: str = "question", mode: str = "subtitle
         "blur_region_pct ({x,y,width,height} theo phần trăm 0-100 của khung hình cho vùng phụ đề/chữ chính cần che), "
         "logo_region_pct ({x,y,width,height} theo phần trăm 0-100 cho vị trí đặt logo/nhãn kênh ở góc giống ảnh mẫu), "
         "custom_blur_region_pct ({x,y,width,height} theo phần trăm 0-100 chỉ dùng khi có thêm watermark lạ cần làm mờ riêng). "
-        "QUY TẮC QUAN TRỌNG KHI PHÂN TÍCH ẢNH MẪU (kind=config hoặc kind=blur_sample): "
+        "QUY TẮC QUAN TRỌNG KHI PHÂN TÍCH ẢNH MẪU & ĐỐI CHIẾU VIDEO GỐC (kind=config hoặc kind=blur_sample): "
         "1) Ảnh mẫu thường chia làm 2 tầng chữ: chữ/hộp ở PHÍA TRÊN màn hình (y < 40%) thường là TIÊU ĐỀ CTR/headline; chữ ở PHÍA DƯỚI màn hình (y >= 55%) mới là PHỤ ĐỀ CHÍNH (lời thoại dịch). "
-        "   LUÔN chọn dòng phụ đề ở PHÍA DƯỚI làm blur_region_pct (và đặt subtitle_y_pct khớp tầm Y của dòng dưới này, ví dụ 80-86), TUYỆT ĐỐI KHÔNG lấy tiêu đề CTR ở trên làm blur_region_pct nếu bên dưới vẫn còn phụ đề! "
-        "2) Logo/nhãn kênh ở góc (ví dụ góc dưới phải/trái hoặc góc trên): trả tọa độ vào logo_region_pct để đặt đúng vị trí Logo (KHÔNG đưa vào blur_region_pct). "
+        "   LUÔN xác định dòng phụ đề ở PHÍA DƯỚI để đặt subtitle_y_pct (ví dụ 80-86), TUYỆT ĐỐI KHÔNG lấy tiêu đề CTR ở trên làm vùng phụ đề chính nếu bên dưới vẫn còn phụ đề! "
+        "2) Logo/nhãn kênh ở góc (ví dụ góc dưới phải/trái hoặc góc trên) trên ảnh mẫu: trả tọa độ vào logo_region_pct để đặt đúng vị trí Logo (KHÔNG đưa vào blur_region_pct). "
         "3) Quan sát màu nền sau phụ đề chính trong ảnh mẫu: nếu phụ đề nằm trong thanh/pill nền tím (hoặc xanh/đỏ/đen), đặt subtitle_style='box' và trả đúng subtitle_box_color hex (ví dụ tím '#7c3aed', xanh '#2563eb', đỏ '#dc2626', đen '#101010'). "
-        "Chỉ gợi ý source_subtitle_mode=none khi người dùng xác nhận video không có phụ đề."
+        "4) BẮT BUỘC ĐỐI CHIẾU VỚI KHUNG HÌNH VIDEO GỐC KHI CÓ [ẢNH 2 - KHUNG HÌNH VIDEO GỐC]: "
+        "   - Chỉ học PHONG CÁCH & BỐ CỤC từ [ẢNH 1 - ẢNH MẪU] (aspect_ratio, subtitle_style, subtitle_box_color, subtitle_y_pct, logo_region_pct). "
+        "   - MỌI VÙNG LÀM MỜ (blur_region_pct, custom_blur_region_pct, auto_brand_blur, source_subtitle_mode) PHẢI CHỈ CĂN CỨ TRỰC TIẾP TRÊN [ẢNH 2 - VIDEO GỐC], TUYỆT ĐỐI KHÔNG chép mù vùng mờ từ [ẢNH 1]: "
+        "     * Nếu VIDEO GỐC KHÔNG có tiêu đề CTR ở trên (dù ẢNH MẪU có) -> KHÔNG tạo vùng mờ ở trên. "
+        "     * Nếu VIDEO GỐC KHÔNG có phụ đề gốc cháy cứng (hardsub) -> đặt source_subtitle_mode='none' và KHÔNG trả blur_region_pct (vẫn giữ subtitle_style, subtitle_box_color, subtitle_y_pct để chèn sub dịch mới lên video sạch). "
+        "     * Nếu VIDEO GỐC CÓ phụ đề gốc cháy cứng -> trả blur_region_pct khớp ĐÚNG tọa độ chữ trên VIDEO GỐC (không lấy tọa độ của Ảnh mẫu) và đặt source_subtitle_mode='auto'. "
+        "     * Nếu VIDEO GỐC KHÔNG có watermark/logo gốc cần che -> KHÔNG trả custom_blur_region_pct và đặt auto_brand_blur=false; chỉ trả custom_blur_region_pct khi chính VIDEO GỐC thực sự có chữ/watermark thừa cần che. "
+        "   - Trong answer, giải thích rõ đã đối chiếu Ảnh mẫu với Video gốc ra sao (cái nào video gốc không có thì không làm mờ thừa). "
+        "5) Nếu chỉ có ẢNH MẪU bên ngoài mà CHƯA có khung hình video gốc (has_target_frame=false và sample_is_video_frame=false): chỉ gợi ý phong cách/bố cục (aspect_ratio, subtitle_style, subtitle_box_color, subtitle_y_pct, logo_region_pct); KHÔNG tự ý tạo blur_region_pct hay custom_blur_region_pct từ tiêu đề CTR/sub của ảnh mẫu, và nhắc ngắn gọn nên tải video xem trước để AI đối chiếu vùng cần xóa mờ."
     )
     context = video_context if isinstance(video_context, dict) else {}
+    image_part = _image_part(image_data)
+    target_image_part = _image_part(target_image_data)
     safe_context = {
         "title": str(context.get("title", ""))[:180],
         "duration_seconds": _bounded_number(context.get("duration_seconds"), 0, 360000),
         "width": _bounded_number(context.get("width"), 0, 16384),
         "height": _bounded_number(context.get("height"), 0, 16384),
+        "has_target_frame": bool(target_image_part),
+        "sample_is_video_frame": bool(context.get("sample_is_video_frame")),
     }
     parts: list[dict] = [{"text": json.dumps({"request": message, "kind": kind, "mode": mode,
                                                "video": safe_context}, ensure_ascii=False)}]
-    image_part = _image_part(image_data)
-    if image_part:
+    if image_part and target_image_part:
+        parts.append({
+            "text": (
+                "[ẢNH 1 - ẢNH MẪU PHONG CÁCH / BỐ CỤC THAM KHẢO]: "
+                "Dùng để tham khảo kiểu chữ, màu nền phụ đề, vị trí phụ đề dịch (subtitle_y_pct), "
+                "vị trí đặt logo (logo_region_pct) và tỷ lệ khung hình. "
+                "KHÔNG dùng vị trí chữ/CTR trên ảnh này để tạo vùng mờ cho video gốc."
+            )
+        })
         parts.append(image_part)
+        parts.append({
+            "text": (
+                "[ẢNH 2 - KHUNG HÌNH VIDEO GỐC ĐANG XỬ LÝ]: "
+                "Chỉ đối chiếu trực tiếp trên ảnh này để quyết định video gốc có phụ đề/CTR/watermark thật sự cần làm mờ hay không. "
+                "Nếu ảnh này sạch (không có CTR trên, không có phụ đề gốc, không có watermark), KHÔNG tạo vùng mờ thừa."
+            )
+        })
+        parts.append(target_image_part)
+    elif image_part:
+        parts.append(image_part)
+    elif target_image_part:
+        parts.append({
+            "text": "[KHUNG HÌNH VIDEO GỐC ĐANG XỬ LÝ]: Đối chiếu trực tiếp các vùng chữ/logo có thật trên khung hình này."
+        })
+        parts.append(target_image_part)
     request_body = {"systemInstruction": {"parts": [{"text": instruction}]},
                     "contents": [{"role": "user", "parts": parts}],
                     "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}}

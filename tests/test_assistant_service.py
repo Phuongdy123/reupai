@@ -249,6 +249,49 @@ class AssistantServiceTests(unittest.TestCase):
             self.assertEqual(resolved["blur"]["y"], 240.0)
             self.assertGreater(resolved["subtitle"]["y"], 1000)
 
+    @patch.object(assistant_service, "get_credentials", return_value=SimpleNamespace(token="test-token"))
+    @patch.object(assistant_service, "get_project_id", return_value="my-project")
+    @patch.object(assistant_service, "authorized_request")
+    def test_dual_image_cross_reference_labels_both_images_and_drops_blur_when_target_has_no_sub(self, post, _project, _credentials):
+        sample = "data:image/png;base64," + base64.b64encode(b"sample-img").decode("ascii")
+        target = "data:image/jpeg;base64," + base64.b64encode(b"target-frame").decode("ascii")
+        post.return_value = SimpleNamespace(
+            ok=True,
+            status_code=200,
+            json=lambda: {"candidates": [{"content": {"parts": [{"text": json.dumps({
+                "answer": "Video gốc sạch, không có CTR hay sub gốc cần làm mờ.",
+                "settings": {
+                    "subtitle_style": "box",
+                    "subtitle_box_color": "#7c3aed",
+                    "subtitle_y_pct": 82,
+                    "logo_region_pct": {"x": 70, "y": 80, "width": 22, "height": 12},
+                    "source_subtitle_mode": "none",
+                    "blur_region_pct": {"x": 10, "y": 75, "width": 80, "height": 12},
+                },
+            })}]}}]},
+        )
+        result = assistant_service.ask_assistant(
+            message="Làm giống ảnh mẫu",
+            kind="blur_sample",
+            mode="voiceover",
+            image_data=sample,
+            target_image_data=target,
+            video_context={"title": "Clean anime clip", "width": 1080, "height": 1920},
+        )
+        sent_parts = post.call_args.kwargs["json"]["contents"][0]["parts"]
+        inline_images = [p for p in sent_parts if "inlineData" in p]
+        text_joined = " ".join(p["text"] for p in sent_parts if "text" in p)
+        self.assertEqual(len(inline_images), 2)
+        self.assertIn("ẢNH 1 - ẢNH MẪU", text_joined)
+        self.assertIn("ẢNH 2 - KHUNG HÌNH VIDEO GỐC", text_joined)
+        self.assertIn('"has_target_frame": true', text_joined)
+        # source_subtitle_mode == "none" must suppress blur_region_pct while keeping style/logo
+        self.assertNotIn("blur_region_pct", result["settings"])
+        self.assertEqual(result["settings"]["source_subtitle_mode"], "none")
+        self.assertEqual(result["settings"]["subtitle_box_color"], "#7c3aed")
+        self.assertEqual(result["settings"]["subtitle_y_pct"], 82.0)
+        self.assertEqual(result["settings"]["logo_region_pct"], {"x": 70.0, "y": 80.0, "width": 22.0, "height": 12.0})
+
 
 if __name__ == "__main__":
     unittest.main()
