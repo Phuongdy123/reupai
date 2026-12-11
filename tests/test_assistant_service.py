@@ -131,6 +131,124 @@ class AssistantServiceTests(unittest.TestCase):
         self.assertEqual(result["answer"], "Đã nhận API key.")
         self.assertEqual(post.call_args.kwargs["headers"]["x-goog-api-key"], "AIza-test-key")
 
+    def test_sample_layout_settings_accepts_box_color_subtitle_y_and_logo_region(self):
+        parsed = assistant_service._safe_settings(
+            {
+                "subtitle_style": "box",
+                "subtitle_box_color": "#7C3AED",
+                "subtitle_y_pct": 82.5,
+                "logo_region_pct": {"x": 68, "y": 78, "width": 22, "height": 16},
+                "blur_region_pct": {"x": 15, "y": 74, "width": 70, "height": 14},
+            },
+            "subtitle",
+        )
+        self.assertEqual(parsed["subtitle_style"], "box")
+        self.assertEqual(parsed["subtitle_box_color"], "#7c3aed")
+        self.assertEqual(parsed["subtitle_y_pct"], 82.5)
+        self.assertEqual(parsed["logo_region_pct"], {"x": 68.0, "y": 78.0, "width": 22.0, "height": 16.0})
+        self.assertEqual(parsed["blur_region_pct"], {"x": 15.0, "y": 74.0, "width": 70.0, "height": 14.0})
+
+        invalid = assistant_service._safe_settings(
+            {
+                "subtitle_style": "unknown",
+                "subtitle_box_color": "purple",
+                "subtitle_y_pct": 120,
+            },
+            "voiceover",
+        )
+        self.assertNotIn("subtitle_style", invalid)
+        self.assertNotIn("subtitle_box_color", invalid)
+        self.assertNotIn("subtitle_y_pct", invalid)
+
+    def test_renderer_purple_box_style_output_logo_scaling_and_independent_subtitle_y(self):
+        import tempfile
+        from core import pipeline
+        from services import final_renderer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            srt = tmp_dir / "vi.srt"
+            ass = tmp_dir / "vi.ass"
+            srt.write_text("1\n00:00:00,000 --> 00:00:02,000\nXin chào.\n", encoding="utf-8")
+
+            saved = (
+                final_renderer.SRT_PATH,
+                final_renderer.ASS_PATH,
+                final_renderer.SUBTITLE_STYLE,
+                final_renderer.SUBTITLE_BOX_COLOR,
+                final_renderer.OUTPUT_ASPECT_RATIO,
+                final_renderer.LOGO_MODE,
+                final_renderer.LOGO_SHAPE,
+                final_renderer.LOGO_X_OVERRIDE,
+                final_renderer.LOGO_Y_OVERRIDE,
+                final_renderer.LOGO_WIDTH_OVERRIDE,
+                final_renderer.LOGO_HEIGHT_OVERRIDE,
+            )
+            try:
+                final_renderer.SRT_PATH = str(srt)
+                final_renderer.ASS_PATH = str(ass)
+                final_renderer.SUBTITLE_STYLE = "box"
+                final_renderer.SUBTITLE_BOX_COLOR = "#7c3aed"
+                final_renderer.create_ass({
+                    "video": {"width": 720, "height": 1280},
+                    "blur": {"x": 80, "y": 240, "width": 560, "height": 100},
+                    "subtitle": {"x": 360, "y": 1050, "independent": True},
+                })
+                ass_text = ass.read_text(encoding="utf-8")
+                self.assertIn("&H14ED3A7C", ass_text)
+                self.assertIn(",3,8,0,", ass_text)
+                self.assertIn(r"\pos(360,1050)", ass_text)
+
+                final_renderer.OUTPUT_ASPECT_RATIO = "shorts"
+                final_renderer.LOGO_MODE = "custom"
+                final_renderer.LOGO_SHAPE = "rect"
+                final_renderer.LOGO_X_OVERRIDE = 960
+                final_renderer.LOGO_Y_OVERRIDE = 576
+                final_renderer.LOGO_WIDTH_OVERRIDE = 180
+                final_renderer.LOGO_HEIGHT_OVERRIDE = 90
+                out_geom = final_renderer._resolve_output_target_geometry(1280, 720)
+                logo_layout = final_renderer._get_output_logo_layout(1280, 720, out_geom, logo_path=None)
+                # 960/1280 = 75% of width -> stays in right quarter of 1080; 576/720 = 80% -> bottom quarter of 1920
+                self.assertGreater(logo_layout["x"], 700)
+                self.assertGreater(logo_layout["y"], 1400)
+            finally:
+                (
+                    final_renderer.SRT_PATH,
+                    final_renderer.ASS_PATH,
+                    final_renderer.SUBTITLE_STYLE,
+                    final_renderer.SUBTITLE_BOX_COLOR,
+                    final_renderer.OUTPUT_ASPECT_RATIO,
+                    final_renderer.LOGO_MODE,
+                    final_renderer.LOGO_SHAPE,
+                    final_renderer.LOGO_X_OVERRIDE,
+                    final_renderer.LOGO_Y_OVERRIDE,
+                    final_renderer.LOGO_WIDTH_OVERRIDE,
+                    final_renderer.LOGO_HEIGHT_OVERRIDE,
+                ) = saved
+
+            # Independent subtitle_y_pct keeps bottom subtitle placement even when blur_region is near top
+            src_video = tmp_dir / "vid.mp4"
+            src_video.write_bytes(b"0")
+            reg_path = tmp_dir / "region.json"
+            prev_img = tmp_dir / "prev.jpg"
+            with patch.object(pipeline, "default_region_without_subtitle", return_value={
+                "video": {"width": 720, "height": 1280},
+                "blur_enabled": False,
+                "blur": {"x": 0, "y": 1024, "width": 720, "height": 128},
+                "subtitle": {"x": 360, "y": 1088, "position_percent": 85.0},
+            }):
+                resolved = pipeline.resolve_subtitle_region(
+                    src_video,
+                    reg_path,
+                    prev_img,
+                    config={
+                        "blur_region": {"x": 80, "y": 240, "width": 560, "height": 100},
+                        "subtitle_y_pct": 82,
+                    },
+                )
+            self.assertEqual(resolved["blur"]["y"], 240.0)
+            self.assertGreater(resolved["subtitle"]["y"], 1000)
+
 
 if __name__ == "__main__":
     unittest.main()

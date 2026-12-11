@@ -2526,6 +2526,32 @@ def resolve_subtitle_region(
         if region.get("blur_enabled", True):
             region = protect_auto_subtitle_from_top_watermark(region)
 
+    # Allow placing translated subtitles independently from where source text is blurred
+    raw_sub_y_pct = config.get("subtitle_y_pct")
+    sub_pos = str(config.get("subtitle_position") or "").strip().lower()
+    override_pct = None
+    if raw_sub_y_pct is not None and str(raw_sub_y_pct).strip() != "":
+        try:
+            pct_val = float(raw_sub_y_pct)
+            if 5.0 <= pct_val <= 95.0:
+                override_pct = pct_val
+        except (TypeError, ValueError):
+            pass
+    if override_pct is None and sub_pos in {"top", "center", "bottom"}:
+        override_pct = {"top": 16.0, "center": 50.0, "bottom": 82.0}[sub_pos]
+    if override_pct is not None:
+        vid_w = max(1, int(region["video"]["width"]))
+        vid_h = max(1, int(region["video"]["height"]))
+        existing_sub = region.get("subtitle") if isinstance(region.get("subtitle"), dict) else {}
+        sub_x = int(existing_sub.get("x") or (vid_w // 2))
+        sub_y = int(round(max(24, min(vid_h - 24, vid_h * (override_pct / 100.0)))))
+        region["subtitle"] = {
+            "x": sub_x,
+            "y": sub_y,
+            "position_percent": round(sub_y * 100.0 / vid_h, 2),
+            "independent": True,
+        }
+
     save_json(region_path, region)
     return region
 
@@ -2639,6 +2665,7 @@ def render_voiceover(
 
     font_size=None,
     subtitle_style="minimal",
+    subtitle_box_color=None,
 
     aspect_ratio=None,
     shorts_theme=None,
@@ -2729,6 +2756,7 @@ def render_voiceover(
 
     renderer.FONT_SIZE_OVERRIDE = font_size
     renderer.SUBTITLE_STYLE = subtitle_style
+    renderer.SUBTITLE_BOX_COLOR = subtitle_box_color
     renderer.OUTPUT_ASPECT_RATIO = aspect_ratio
     renderer.SHORTS_THEME = shorts_theme if isinstance(shorts_theme, dict) and shorts_theme.get("enabled") else None
     renderer.LOGO_SIZE_OVERRIDE = logo_size
@@ -2841,6 +2869,7 @@ def render_subtitle_only(
 
     font_size=None,
     subtitle_style="minimal",
+    subtitle_box_color=None,
 
     aspect_ratio=None,
     shorts_theme=None,
@@ -2925,6 +2954,7 @@ def render_subtitle_only(
 
     renderer.FONT_SIZE_OVERRIDE = font_size
     renderer.SUBTITLE_STYLE = subtitle_style
+    renderer.SUBTITLE_BOX_COLOR = subtitle_box_color
     renderer.OUTPUT_ASPECT_RATIO = aspect_ratio
     renderer.SHORTS_THEME = shorts_theme if isinstance(shorts_theme, dict) and shorts_theme.get("enabled") else None
     renderer.LOGO_SIZE_OVERRIDE = logo_size
@@ -3141,6 +3171,7 @@ def rerender_existing_output(
             "preview_seconds": None,
             "font_size": config.get("subtitle_font_size"),
             "subtitle_style": config.get("subtitle_style", "minimal"),
+            "subtitle_box_color": config.get("subtitle_box_color"),
             "aspect_ratio": config.get("aspect_ratio"),
             "shorts_theme": config.get("shorts_theme"),
             "logo_size": config.get("logo_size"),
@@ -4719,6 +4750,7 @@ def pipeline(
 
                 font_size=config.get("subtitle_font_size"),
                 subtitle_style=config.get("subtitle_style", "minimal"),
+                subtitle_box_color=config.get("subtitle_box_color"),
 
                 aspect_ratio=config.get("aspect_ratio"),
                 shorts_theme=config.get("shorts_theme"),
@@ -4785,6 +4817,7 @@ def pipeline(
 
                 font_size=config.get("subtitle_font_size"),
                 subtitle_style=config.get("subtitle_style", "minimal"),
+                subtitle_box_color=config.get("subtitle_box_color"),
 
                 aspect_ratio=config.get("aspect_ratio"),
                 shorts_theme=config.get("shorts_theme"),

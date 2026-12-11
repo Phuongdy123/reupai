@@ -563,9 +563,28 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                         <option value="bold">Creator Bold</option>
                         <option value="cinema">Cinema</option>
                         <option value="neon">Neon Pop</option>
-                        <option value="box">Simple Box</option>
+                        <option value="box">Simple Box (Nền hộp màu)</option>
                     </select>
                 </label>
+                <label>Vị trí phụ đề dịch
+                    <select id="processSubtitleYPct" title="Điều chỉnh độ cao đứng của phụ đề Việt độc lập với vùng mờ gốc">
+                        <option value="">Tự động theo vùng mờ / video</option>
+                        <option value="84">Dưới cùng (Sát đáy ~84%)</option>
+                        <option value="76">Dưới vừa (~76%)</option>
+                        <option value="50">Chính giữa (~50%)</option>
+                        <option value="18">Trên cùng (~18%)</option>
+                    </select>
+                </label>
+                <div class="process-sub-color-row" id="processSubtitleBoxColorWrap" hidden>
+                    <span class="process-sub-color-label">Màu nền hộp sub:</span>
+                    <input type="hidden" id="processSubtitleBoxColor" value="">
+                    <button type="button" class="process-sub-color-chip is-active" data-box-color="#101010"><i style="background:#101010"></i>Đen</button>
+                    <button type="button" class="process-sub-color-chip" data-box-color="#7c3aed"><i style="background:#7c3aed"></i>Tím</button>
+                    <button type="button" class="process-sub-color-chip" data-box-color="#2563eb"><i style="background:#2563eb"></i>Xanh</button>
+                    <button type="button" class="process-sub-color-chip" data-box-color="#dc2626"><i style="background:#dc2626"></i>Đỏ</button>
+                    <button type="button" class="process-sub-color-chip" data-box-color="#db2777"><i style="background:#db2777"></i>Hồng</button>
+                    <input type="color" class="process-sub-color-picker" id="processSubtitleBoxColorPicker" value="#7c3aed" title="Chọn màu nền tùy ý">
+                </div>
 
                 <div class="process-sub-preview-card" id="processSubtitleStylePreview">
                     <div class="process-sub-preview-head">

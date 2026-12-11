@@ -54,6 +54,8 @@ _VOICES = {
 }
 _BLUR_PRESETS = {"", "top", "bottom", "center"}
 _BLUR_MODES = {"blur", "delogo", "inpaint"}
+_SUBTITLE_STYLES = {"minimal", "bold", "cinema", "neon", "box"}
+_HEX_COLOR_PATTERN = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 def _safe_pct_box(raw: object) -> dict[str, float] | None:
@@ -124,9 +126,21 @@ def _safe_settings(raw: object, mode: str) -> dict[str, object]:
         settings["voice"] = raw["voice"]
     if isinstance(raw.get("auto_brand_blur"), bool):
         settings["auto_brand_blur"] = raw["auto_brand_blur"]
+    if raw.get("subtitle_style") in _SUBTITLE_STYLES:
+        settings["subtitle_style"] = raw["subtitle_style"]
+    box_color = str(raw.get("subtitle_box_color") or "").strip()
+    if _HEX_COLOR_PATTERN.fullmatch(box_color):
+        settings["subtitle_box_color"] = box_color.lower()
+        settings.setdefault("subtitle_style", "box")
+    sub_y_pct = _bounded_number(raw.get("subtitle_y_pct"), 5, 95)
+    if sub_y_pct is not None:
+        settings["subtitle_y_pct"] = sub_y_pct
     main_box = _safe_pct_box(raw.get("blur_region_pct"))
     if main_box:
         settings["blur_region_pct"] = main_box
+    logo_box = _safe_pct_box(raw.get("logo_region_pct"))
+    if logo_box:
+        settings["logo_region_pct"] = logo_box
     custom_box = _safe_pct_box(raw.get("custom_blur_region_pct"))
     if custom_box:
         settings["custom_blur_region_pct"] = custom_box
@@ -174,13 +188,19 @@ def ask_assistant(*, message: str, kind: str = "question", mode: str = "subtitle
         "Với gợi ý cấu hình hoặc làm mờ mẫu (kind=config hoặc kind=blur_sample), chỉ dùng các khóa "
         "aspect_ratio (shorts/youtube/facebook/tiktok/chuỗi rỗng), "
         "blur_preset (top/bottom/center/chuỗi rỗng), blur_mode (delogo/blur/inpaint), "
+        "subtitle_style (minimal/bold/cinema/neon/box), "
+        "subtitle_box_color (mã màu hex #RRGGBB cho nền hộp/pill phụ đề khi subtitle_style=box, ví dụ #7c3aed cho nền tím), "
+        "subtitle_y_pct (số 5-95: vị trí chiều dọc của phụ đề dịch chính tính theo % từ mép trên, ví dụ 82 nếu phụ đề ở dưới đáy), "
         "source_subtitle_mode (auto/none), original_volume (0-1), voice_volume (0-2), tts_speed (0.5-1.6), "
         "voice (Trúc Ly/Hải Đăng), auto_brand_blur (boolean), "
         "blur_region_pct ({x,y,width,height} theo phần trăm 0-100 của khung hình cho vùng phụ đề/chữ chính cần che), "
-        "custom_blur_region_pct ({x,y,width,height} theo phần trăm 0-100 cho vùng logo/watermark/chữ phụ cần che thêm). "
-        "Khi người dùng đính kèm ảnh mẫu hoặc yêu cầu làm mờ/xóa chữ (đặc biệt khi kind=blur_sample), "
-        "hãy phân tích kỹ vị trí chữ/sub/logo trong ảnh hoặc theo mô tả để trả về blur_region_pct, custom_blur_region_pct, "
-        "blur_mode (ưu tiên delogo cho xóa nhanh hoặc inpaint cho xóa sạch AI) và auto_brand_blur thật chuẩn xác. "
+        "logo_region_pct ({x,y,width,height} theo phần trăm 0-100 cho vị trí đặt logo/nhãn kênh ở góc giống ảnh mẫu), "
+        "custom_blur_region_pct ({x,y,width,height} theo phần trăm 0-100 chỉ dùng khi có thêm watermark lạ cần làm mờ riêng). "
+        "QUY TẮC QUAN TRỌNG KHI PHÂN TÍCH ẢNH MẪU (kind=config hoặc kind=blur_sample): "
+        "1) Ảnh mẫu thường chia làm 2 tầng chữ: chữ/hộp ở PHÍA TRÊN màn hình (y < 40%) thường là TIÊU ĐỀ CTR/headline; chữ ở PHÍA DƯỚI màn hình (y >= 55%) mới là PHỤ ĐỀ CHÍNH (lời thoại dịch). "
+        "   LUÔN chọn dòng phụ đề ở PHÍA DƯỚI làm blur_region_pct (và đặt subtitle_y_pct khớp tầm Y của dòng dưới này, ví dụ 80-86), TUYỆT ĐỐI KHÔNG lấy tiêu đề CTR ở trên làm blur_region_pct nếu bên dưới vẫn còn phụ đề! "
+        "2) Logo/nhãn kênh ở góc (ví dụ góc dưới phải/trái hoặc góc trên): trả tọa độ vào logo_region_pct để đặt đúng vị trí Logo (KHÔNG đưa vào blur_region_pct). "
+        "3) Quan sát màu nền sau phụ đề chính trong ảnh mẫu: nếu phụ đề nằm trong thanh/pill nền tím (hoặc xanh/đỏ/đen), đặt subtitle_style='box' và trả đúng subtitle_box_color hex (ví dụ tím '#7c3aed', xanh '#2563eb', đỏ '#dc2626', đen '#101010'). "
         "Chỉ gợi ý source_subtitle_mode=none khi người dùng xác nhận video không có phụ đề."
     )
     context = video_context if isinstance(video_context, dict) else {}
@@ -251,4 +271,4 @@ def ask_assistant(*, message: str, kind: str = "question", mode: str = "subtitle
         raise RuntimeError("Gemini trả về nội dung không hợp lệ. Hãy thử lại.") from error
     if not answer:
         raise RuntimeError("Gemini chưa có câu trả lời. Hãy thử lại.")
-    return {"answer": answer, "settings": _safe_settings(result.get("settings"), mode) if kind == "config" else {}}
+    return {"answer": answer, "settings": _safe_settings(result.get("settings"), mode) if kind in {"config", "blur_sample"} else {}}

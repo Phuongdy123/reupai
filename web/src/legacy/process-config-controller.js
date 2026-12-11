@@ -351,6 +351,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                     translation_model: val('processTranslationModel', 'gemini-3.1-flash-lite') || 'gemini-3.1-flash-lite',
                     translation_style: val('processTranslationStyle', 'faithful') || 'faithful',
                     subtitle_style: val('processSubtitleStyle', 'minimal') || 'minimal',
+                    subtitle_box_color: val('processSubtitleBoxColor', '').trim() || null,
+                    subtitle_y_pct: val('processSubtitleYPct', '') !== '' ? Number(val('processSubtitleYPct')) : null,
                     voice: val('processVoice', 'Trúc Ly') || 'Trúc Ly',
                     secondary_voice: val('processSecondaryVoice', 'Nam Minh') || 'Nam Minh',
                     multi_voice: !!dialog.querySelector('#processMultiVoice')?.checked,
@@ -476,6 +478,20 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     if (outputFormat) outputFormat.onchange = syncOutputLabel;
     syncOutputLabel();
     set('processSubtitleStyle', defaults.subtitle_style || 'minimal');
+    set('processSubtitleBoxColor', defaults.subtitle_box_color || '');
+    const subYPctSelect = dialog.querySelector('#processSubtitleYPct');
+    if (subYPctSelect) {
+        const initSubYPct = defaults.subtitle_y_pct !== undefined && defaults.subtitle_y_pct !== null && defaults.subtitle_y_pct !== ''
+            ? String(defaults.subtitle_y_pct)
+            : '';
+        if (initSubYPct && ![...subYPctSelect.options].some(opt => opt.value === initSubYPct)) {
+            const customOpt = document.createElement('option');
+            customOpt.value = initSubYPct;
+            customOpt.textContent = `Tùy chỉnh (${initSubYPct}%)`;
+            subYPctSelect.appendChild(customOpt);
+        }
+        subYPctSelect.value = initSubYPct;
+    }
     const bindSubtitleStylePreview = () => {
         const cardRoot = dialog.querySelector('#processSubtitleStylePreview');
         const showcaseBar = dialog.querySelector('#processShowcaseSubBar');
@@ -524,6 +540,10 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         const stageSecOverlay = dialog.querySelector('#processStageSecSubPreview');
         const stageSecOverlayText = dialog.querySelector('#processStageSecSubText');
         const chipsRoot = dialog.querySelector('#processSubStyleChips');
+        const boxColorWrap = dialog.querySelector('#processSubtitleBoxColorWrap');
+        const boxColorInput = dialog.querySelector('#processSubtitleBoxColor');
+        const boxColorPicker = dialog.querySelector('#processSubtitleBoxColorPicker');
+        const subYSelect = dialog.querySelector('#processSubtitleYPct');
         const sampleListRoot = dialog.querySelector('#processSubSampleList');
         const subPanel = dialog.querySelector('#processInspectorSubtitles');
         if (!styleSelect) return;
@@ -613,12 +633,28 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 rebuildSampleButtons(lines);
             }
 
+            const resolvedBoxColor = spec.id === 'box' ? (boxColorInput?.value || '').trim() : '';
+            if (boxColorWrap) {
+                boxColorWrap.hidden = spec.id !== 'box';
+            }
+            if (boxColorWrap) {
+                const activeHex = (resolvedBoxColor || '#101010').toLowerCase();
+                boxColorWrap.querySelectorAll('[data-box-color]').forEach(btn => {
+                    const match = (btn.dataset.boxColor || '').toLowerCase() === activeHex;
+                    btn.classList.toggle('is-active', match);
+                    btn.setAttribute('aria-pressed', String(match));
+                });
+                if (boxColorPicker && /^#[0-9a-f]{6}$/i.test(activeHex)) {
+                    boxColorPicker.value = activeHex;
+                }
+            }
             if (titleEl) titleEl.textContent = spec.label;
             if (descEl) descEl.textContent = spec.description;
             if (stageEl && textEl) {
                 stageEl.dataset.style = spec.id;
                 textEl.textContent = sampleText;
                 textEl.style.fontSize = `${previewFontPx}px`;
+                textEl.style.backgroundColor = resolvedBoxColor || '';
             }
 
             syncChipContainer(chipsRoot, spec.id);
@@ -649,6 +685,17 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 stageOverlay.dataset.style = spec.id;
                 stageOverlayText.textContent = sampleText;
                 stageOverlayText.style.fontSize = `${stageFontPx}px`;
+                stageOverlayText.style.backgroundColor = resolvedBoxColor || '';
+                const yPctNum = Number(subYSelect?.value || '');
+                if (Number.isFinite(yPctNum) && yPctNum >= 5 && yPctNum <= 95) {
+                    stageOverlay.style.top = `${yPctNum}%`;
+                    stageOverlay.style.bottom = 'auto';
+                    stageOverlay.style.transform = 'translate(-50%, -50%)';
+                } else {
+                    stageOverlay.style.top = '';
+                    stageOverlay.style.bottom = '';
+                    stageOverlay.style.transform = '';
+                }
             }
 
             if (secStyleSelect) {
@@ -722,6 +769,26 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         };
         styleSelect.addEventListener('change', onUserStyleChange, { signal });
         styleSelect.addEventListener('input', renderSubtitlePreview, { signal });
+        boxColorWrap?.querySelectorAll('[data-box-color]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const hex = String(btn.dataset.boxColor || '').trim();
+                if (boxColorInput) boxColorInput.value = hex === '#101010' ? '' : hex;
+                showOnVideoStage = true;
+                renderSubtitlePreview();
+                outputSummary.refresh?.();
+                dialog._scheduleSaveLastConfig?.();
+            }, { signal });
+        });
+        boxColorPicker?.addEventListener('input', () => {
+            if (boxColorInput) boxColorInput.value = boxColorPicker.value || '';
+            showOnVideoStage = true;
+            renderSubtitlePreview();
+        }, { signal });
+        boxColorPicker?.addEventListener('change', () => {
+            outputSummary.refresh?.();
+            dialog._scheduleSaveLastConfig?.();
+        }, { signal });
+        subYSelect?.addEventListener('change', onUserStyleChange, { signal });
         secStyleSelect?.addEventListener('change', onUserSecStyleChange, { signal });
         secFontSizeSelect?.addEventListener('change', onUserSecStyleChange, { signal });
         fontSizeSelect?.addEventListener('change', onUserStyleChange, { signal });
@@ -3074,7 +3141,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         const value = id => dialog.querySelector(`#${id}`)?.value || '';
         const fields = [
             'processPreviewSeconds', 'processFontSize', 'processSourceLanguage', 'processTargetLanguage', 'processTranslationModel', 'processTranslationTone', 'processTranscriptSource', 'processOutputFormat',
-            'processOcrLanguage', 'processOcrFps', 'processOcrConfidence', 'processOcrParallelism', 'processOcrSimilarity', 'processSubtitleStyle', 'processOriginalVolume',
+            'processOcrLanguage', 'processOcrFps', 'processOcrConfidence', 'processOcrParallelism', 'processOcrSimilarity', 'processSubtitleStyle', 'processSubtitleBoxColor', 'processSubtitleYPct', 'processOriginalVolume',
             'processVoiceVolume', 'processTtsSpeed', 'processVoice',
             'processAspectRatio', 'processMusicUrl', 'processMusicVolume',
             'processBlurPreset', 'processLogoMode', 'processLogoShape', 'processLogoPath',
@@ -3529,7 +3596,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         aiSampleBoxes.replaceChildren();
         const boxes = [];
         if (settingsObj?.blur_region_pct) boxes.push({ label: 'Vùng sub/chữ chính', box: settingsObj.blur_region_pct, kind: 'main' });
-        if (settingsObj?.custom_blur_region_pct) boxes.push({ label: 'Vùng logo/mờ thêm', box: settingsObj.custom_blur_region_pct, kind: 'custom' });
+        if (settingsObj?.logo_region_pct) boxes.push({ label: 'Vùng đặt Logo', box: settingsObj.logo_region_pct, kind: 'logo' });
+        if (settingsObj?.custom_blur_region_pct) boxes.push({ label: 'Vùng mờ thêm', box: settingsObj.custom_blur_region_pct, kind: 'custom' });
         boxes.forEach(({ label, box, kind }) => {
             const el = document.createElement('div');
             el.className = `process-ai-sample-box is-${kind}`;
@@ -3661,6 +3729,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             renderAiSampleOverlay(aiSuggestion);
             const labels = {
                 aspect_ratio: 'Tỷ lệ đầu ra',
+                subtitle_style: 'Kiểu chữ phụ đề',
+                subtitle_box_color: 'Màu nền hộp phụ đề',
+                subtitle_y_pct: 'Vị trí phụ đề dịch',
                 blur_preset: 'Vị trí phụ đề cũ',
                 blur_mode: 'Kiểu xóa chữ/logo',
                 source_subtitle_mode: 'Phụ đề nguồn',
@@ -3670,6 +3741,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 voice: 'Giọng đọc',
                 auto_brand_blur: 'Làm mờ watermark',
                 blur_region_pct: 'Vùng mờ chữ/sub chính',
+                logo_region_pct: 'Vùng đặt Logo',
                 custom_blur_region_pct: 'Vùng mờ logo/thêm',
             };
             Object.entries(aiSuggestion).forEach(([key, value]) => {
@@ -3677,6 +3749,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 const item = document.createElement('li');
                 let textValue = value;
                 if (typeof value === 'boolean') textValue = value ? 'Bật' : 'Tắt';
+                else if (key === 'subtitle_y_pct') textValue = `${value}% chiều cao video`;
                 else if (value && typeof value === 'object' && 'x' in value && 'y' in value) {
                     textValue = `X ${value.x}% · Y ${value.y}% · Rộng ${value.width}% · Cao ${value.height}%`;
                 }
@@ -3701,12 +3774,13 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         }
     };
 
-    aiGenerate.onclick = () => runAiAssistantRequest({ kind: 'config' });
-    if (aiAnalyzeBlur) aiAnalyzeBlur.onclick = () => runAiAssistantRequest({ kind: 'blur_sample' });
+    aiGenerate.onclick = () => { if (aiPrompt) aiPrompt.dataset.lastKind = 'config'; runAiAssistantRequest({ kind: 'config' }); };
+    if (aiAnalyzeBlur) aiAnalyzeBlur.onclick = () => { if (aiPrompt) aiPrompt.dataset.lastKind = 'blur_sample'; runAiAssistantRequest({ kind: 'blur_sample' }); };
     aiApply.onclick = () => {
         if (!aiSuggestion) return;
         const fields = {
             aspect_ratio: 'processAspectRatio',
+            subtitle_style: 'processSubtitleStyle',
             blur_preset: 'processBlurPreset',
             blur_mode: 'processEraseMode',
             original_volume: 'processOriginalVolume',
@@ -3719,6 +3793,25 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             set(id, aiSuggestion[key]);
             dialog.querySelector(`#${id}`)?.dispatchEvent(new Event('change', { bubbles: true }));
         });
+        if (aiSuggestion.subtitle_box_color) {
+            set('processSubtitleStyle', 'box');
+            set('processSubtitleBoxColor', aiSuggestion.subtitle_box_color);
+            dialog.querySelector('#processSubtitleStyle')?.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        if (aiSuggestion.subtitle_y_pct !== undefined && aiSuggestion.subtitle_y_pct !== null) {
+            const subYSel = dialog.querySelector('#processSubtitleYPct');
+            const yStr = String(aiSuggestion.subtitle_y_pct);
+            if (subYSel) {
+                if (![...subYSel.options].some(opt => opt.value === yStr)) {
+                    const opt = document.createElement('option');
+                    opt.value = yStr;
+                    opt.textContent = `Theo ảnh mẫu (${yStr}%)`;
+                    subYSel.appendChild(opt);
+                }
+                subYSel.value = yStr;
+                subYSel.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        }
         if (aiSuggestion.source_subtitle_mode) {
             const noSub = dialog.querySelector('#processSourceNoSub');
             noSub.checked = aiSuggestion.source_subtitle_mode === 'none';
@@ -3731,7 +3824,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         }
         const vidW = preview.videoWidth || sourceWidth || 1920;
         const vidH = preview.videoHeight || sourceHeight || 1080;
-        if (aiSuggestion.blur_region_pct) {
+        const isLastAiBlurSample = aiPrompt?.dataset?.lastKind === 'blur_sample' || aiImageName?.textContent === 'Khung hình hiện tại';
+        const hasManualOrDetectedBlur = ['X', 'Y', 'Width', 'Height'].every(s => String(dialog.querySelector(`#processBlur${s}`)?.value || '').trim() !== '');
+        if (aiSuggestion.blur_region_pct && (isLastAiBlurSample || !hasManualOrDetectedBlur)) {
             const b = aiSuggestion.blur_region_pct;
             set('processBlurX', Math.round((b.x / 100) * vidW));
             set('processBlurY', Math.round((b.y / 100) * vidH));
@@ -3740,7 +3835,21 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             const noSub = dialog.querySelector('#processSourceNoSub');
             if (noSub) noSub.checked = false;
         }
-        if (aiSuggestion.custom_blur_region_pct) {
+        const activeLogoMode = dialog.querySelector('#processLogoMode')?.value || 'none';
+        const targetLogoBox = aiSuggestion.logo_region_pct
+            || (activeLogoMode !== 'none' ? aiSuggestion.custom_blur_region_pct : null);
+        if (targetLogoBox) {
+            const lw = Math.max(24, Math.round((targetLogoBox.width / 100) * vidW));
+            const lh = Math.max(24, Math.round((targetLogoBox.height / 100) * vidH));
+            set('processLogoX', Math.max(0, Math.round((targetLogoBox.x / 100) * vidW)));
+            set('processLogoY', Math.max(0, Math.round((targetLogoBox.y / 100) * vidH)));
+            set('processLogoWidth', lw);
+            set('processLogoHeight', lh);
+            set('processLogoSize', '');
+            dialog._presetMarkDirty?.(dialog.querySelector('#processLogoX'));
+            syncLogoOverlay();
+        }
+        if (aiSuggestion.custom_blur_region_pct && (aiSuggestion.logo_region_pct || activeLogoMode === 'none')) {
             const cb = aiSuggestion.custom_blur_region_pct;
             set('processCustomBlurX', Math.round((cb.x / 100) * vidW));
             set('processCustomBlurY', Math.round((cb.y / 100) * vidH));
@@ -3749,9 +3858,10 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         }
         syncSelectionFromFields();
         drawSelection();
+        dialog._renderSubtitleStylePreview?.();
         outputSummary.refresh();
         dialog._scheduleSaveLastConfig?.();
-        aiAnswer.textContent += ' Đã áp dụng vùng mờ & cấu hình vào video; hãy kiểm tra lại trước khi xử lý.';
+        aiAnswer.textContent += ' Đã áp dụng vùng mờ, vị trí logo, màu nền sub & cấu hình vào video; hãy kiểm tra lại trước khi xử lý.';
         aiApply.hidden = true;
     };
 
@@ -4412,6 +4522,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             ocr_merge_similar: !!dialog.querySelector('#processOcrMergeSimilar')?.checked,
             ocr_similarity_threshold: Number(value('processOcrSimilarity') || 0.82),
             subtitle_style: value('processSubtitleStyle') || 'minimal',
+            subtitle_box_color: (value('processSubtitleBoxColor') || '').trim() || null,
+            subtitle_y_pct: value('processSubtitleYPct') !== '' ? Number(value('processSubtitleYPct')) : null,
             original_volume: (() => {
                 const rawOrig = value('processOriginalVolume');
                 const parsed = Number(rawOrig);

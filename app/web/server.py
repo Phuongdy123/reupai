@@ -535,6 +535,9 @@ class ProcessRequest(BaseModel):
     ocr_merge_similar: bool = True
     ocr_similarity_threshold: float = Field(default=0.82, ge=0.5, le=0.99)
     subtitle_style: Literal["minimal", "bold", "cinema", "neon", "box"] = "minimal"
+    subtitle_box_color: Optional[str] = None
+    subtitle_y_pct: Optional[float] = Field(default=None, ge=5.0, le=95.0)
+    subtitle_position: Optional[Literal["", "bottom", "top", "center"]] = None
     original_volume: float = Field(default=1.0, ge=0.0, le=2.0)
     voice_volume: float = 1.0
     voice: Optional[str] = None

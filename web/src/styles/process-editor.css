@@ -286,7 +286,14 @@ body.theme-xports #processConfigDialog [data-style="minimal"] .process-sub-rende
 body.theme-xports #processConfigDialog [data-style="bold"] .process-sub-render-text { color: #ffffff; font-weight: 800; letter-spacing: 0.01em; text-shadow: -2px -2px 0 #0a0a0a, 2px -2px 0 #0a0a0a, -2px 2px 0 #0a0a0a, 2px 2px 0 #0a0a0a, 0 -2px 0 #0a0a0a, 0 2px 0 #0a0a0a, -2px 0 0 #0a0a0a, 2px 0 0 #0a0a0a; }
 body.theme-xports #processConfigDialog [data-style="cinema"] .process-sub-render-text { color: #fff3e9; font-weight: 500; text-shadow: -1px -1px 0 #181818, 1px -1px 0 #181818, -1px 1px 0 #181818, 1px 1px 0 #181818, 0 3px 8px rgba(0,0,0,0.92); }
 body.theme-xports #processConfigDialog [data-style="neon"] .process-sub-render-text { color: #ff4673; font-weight: 800; text-shadow: -1.5px -1.5px 0 #2a1020, 1.5px -1.5px 0 #2a1020, -1.5px 1.5px 0 #2a1020, 1.5px 1.5px 0 #2a1020, 0 0 12px rgba(255,70,115,0.65); }
-body.theme-xports #processConfigDialog [data-style="box"] .process-sub-render-text { padding: 4px 11px; border-radius: 6px; background: rgba(16, 16, 16, 0.72); color: #ffffff; font-weight: 700; text-shadow: 0 1px 2px rgba(0,0,0,0.65); }
+body.theme-xports #processConfigDialog [data-style="box"] .process-sub-render-text { padding: 5px 13px; border-radius: 8px; background: rgba(16, 16, 16, 0.84); color: #ffffff; font-weight: 700; text-shadow: 0 1px 2px rgba(0,0,0,0.65); }
+body.theme-xports #processConfigDialog .process-sub-color-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 6px 0 2px; }
+body.theme-xports #processConfigDialog .process-sub-color-row[hidden] { display: none !important; }
+body.theme-xports #processConfigDialog .process-sub-color-label { font-size: 11.5px; color: #cbd5e1; margin-right: 4px; }
+body.theme-xports #processConfigDialog .process-sub-color-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 1px solid rgba(255,255,255,0.18); border-radius: 999px; background: #202024; color: #e2e8f0; font-size: 11px; font-weight: 600; cursor: pointer; }
+body.theme-xports #processConfigDialog .process-sub-color-chip i { width: 11px; height: 11px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35); display: inline-block; }
+body.theme-xports #processConfigDialog .process-sub-color-chip.is-active { border-color: #ffffff; background: rgba(255,255,255,0.14); color: #ffffff; }
+body.theme-xports #processConfigDialog .process-sub-color-picker { width: 32px; height: 26px; padding: 0; border: 1px solid rgba(255,255,255,0.22); border-radius: 6px; background: transparent; cursor: pointer; }
 body.theme-xports #processConfigDialog .process-sub-sample-list { display: grid; gap: 5px; }
 body.theme-xports #processConfigDialog .process-sub-sample-item { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 6px 9px; border: 1px solid #2b2b2b; border-radius: 9px; background: #1e1e1e; color: #a7a7a7; font-size: 11px; line-height: 1.45; text-align: left; cursor: pointer; }
 body.theme-xports #processConfigDialog .process-sub-sample-item b { flex: 0 0 auto; color: #7e7e7e; font-size: 10px; font-variant-numeric: tabular-nums; }
@@ -1119,6 +1126,10 @@ body.theme-xports #processConfigDialog .process-ai-sample-box {
 body.theme-xports #processConfigDialog .process-ai-sample-box.is-custom {
   border-color: #fbbf24;
   background: rgb(245 158 11 / 22%);
+}
+body.theme-xports #processConfigDialog .process-ai-sample-box.is-logo {
+  border-color: #34d399;
+  background: rgb(16 185 129 / 20%);
 }
 body.theme-xports #processConfigDialog .process-ai-sample-box > span {
   position: absolute;

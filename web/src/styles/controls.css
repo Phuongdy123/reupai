@@ -764,6 +764,7 @@ body.theme-xports #videos > .compact-video-card {
   padding: 10px 12px !important;
   gap: 12px !important;
   align-items: center !important;
+  overflow: hidden !important;
 }
 body.theme-xports #videos .compact-video-card .compact-cover {
   grid-area: cover !important;
@@ -794,7 +795,9 @@ body.theme-xports #videos .compact-video-card .compact-cover .select-control:has
 }
 body.theme-xports #videos .compact-video-card .compact-content {
   min-width: 0 !important;
+  max-width: 100% !important;
   flex: 1 !important;
+  overflow: hidden !important;
 }
 body.theme-xports #videos .compact-video-card .card-header-row {
   display: flex !important;
@@ -808,10 +811,11 @@ body.theme-xports #videos .compact-video-card .compact-title-wrap {
 }
 body.theme-xports #videos .compact-video-card .card-action-row {
   display: flex !important;
-  flex-wrap: nowrap !important;
+  flex-wrap: wrap !important;
   align-items: center !important;
-  gap: 7px !important;
+  gap: 6px !important;
   margin-top: 8px !important;
+  max-width: 100% !important;
 }
 body.theme-xports #videos .compact-video-card .card-result-row {
   display: flex !important;

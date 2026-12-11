@@ -305,6 +305,7 @@ FONT_BOLD = True
 # Web jobs may override this while keeping automatic sizing as the default.
 FONT_SIZE_OVERRIDE = None
 SUBTITLE_STYLE = "minimal"
+SUBTITLE_BOX_COLOR = None
 
 OUTPUT_ASPECT_RATIO = None
 SHORTS_THEME = None
@@ -1267,6 +1268,42 @@ def _probe_logo_dimensions(logo_path):
     except Exception:
         pass
     return None
+
+
+def _ass_color_from_hex(value, alpha_hex="14"):
+    text = str(value or "").strip()
+    if len(text) != 7 or not text.startswith("#"):
+        return None
+    try:
+        int(text[1:], 16)
+    except ValueError:
+        return None
+    rr, gg, bb = text[1:3].upper(), text[3:5].upper(), text[5:7].upper()
+    return f"&H{alpha_hex}{bb}{gg}{rr}"
+
+
+def _scale_override(val, src_dim, dst_dim):
+    if val is None or src_dim <= 0 or dst_dim <= 0 or src_dim == dst_dim:
+        return val
+    return float(val) * (float(dst_dim) / float(src_dim))
+
+
+def _get_output_logo_layout(src_width, src_height, out_geom, logo_path=None):
+    eff_w = out_geom["target_w"] if out_geom else src_width
+    eff_h = out_geom["target_h"] if out_geom else src_height
+    if not out_geom or (eff_w == src_width and eff_h == src_height):
+        return get_bilibili_logo_layout(eff_w, eff_h, logo_path=logo_path)
+    global LOGO_X_OVERRIDE, LOGO_Y_OVERRIDE, LOGO_WIDTH_OVERRIDE, LOGO_HEIGHT_OVERRIDE, LOGO_SIZE_OVERRIDE
+    saved = (LOGO_X_OVERRIDE, LOGO_Y_OVERRIDE, LOGO_WIDTH_OVERRIDE, LOGO_HEIGHT_OVERRIDE, LOGO_SIZE_OVERRIDE)
+    try:
+        LOGO_X_OVERRIDE = _scale_override(saved[0], src_width, eff_w)
+        LOGO_Y_OVERRIDE = _scale_override(saved[1], src_height, eff_h)
+        LOGO_WIDTH_OVERRIDE = _scale_override(saved[2], src_width, eff_w)
+        LOGO_HEIGHT_OVERRIDE = _scale_override(saved[3], src_height, eff_h)
+        LOGO_SIZE_OVERRIDE = _scale_override(saved[4], min(src_width, src_height), min(eff_w, eff_h))
+        return get_bilibili_logo_layout(eff_w, eff_h, logo_path=logo_path)
+    finally:
+        LOGO_X_OVERRIDE, LOGO_Y_OVERRIDE, LOGO_WIDTH_OVERRIDE, LOGO_HEIGHT_OVERRIDE, LOGO_SIZE_OVERRIDE = saved
 
 
 def get_bilibili_logo_layout(width, height, logo_path=None):
@@ -3349,30 +3386,22 @@ def normalize_region(
 
 
     sub_y = int(
-
-
-
         round(
-
-
-
             y
-
-
-
             + height
-
-
-
             * SUB_Y_RATIO_IN_BLUR
-
-
-
         )
-
-
-
     )
+    raw_sub = region.get("subtitle") if isinstance(region, dict) else None
+    if isinstance(raw_sub, dict) and raw_sub.get("independent") and raw_sub.get("y") is not None:
+        try:
+            scale_x = actual_width / region_width
+            scale_y = actual_height / region_height
+            if raw_sub.get("x") is not None:
+                sub_x = int(round(clamp(float(raw_sub["x"]) * scale_x, 24, max(24, actual_width - 24))))
+            sub_y = int(round(clamp(float(raw_sub["y"]) * scale_y, 24, max(24, actual_height - 24))))
+        except (TypeError, ValueError):
+            pass
 
 
 
@@ -5470,10 +5499,19 @@ def create_ass(region):
         "bold": ("&H00FFFFFF", "&H000A0A0A", "&H80000000", 1, max(3, outline + 1), 0, -1),
         "cinema": ("&H00E9F3FF", "&H00181818", "&H80000000", 1, max(2, outline - 1), 2, 0),
         "neon": ("&H007346FF", "&H0020102A", "&H80000000", 1, outline, 2, -1),
-        "box": ("&H00FFFFFF", "&H00101010", "&H99101010", 3, 1, 0, -1),
+        "box": ("&H00FFFFFF", "&H00101010", "&H99101010", 3, 6, 0, -1),
     }
     style_profile = style_profiles.get(SUBTITLE_STYLE, style_profiles["minimal"])
     primary_color, outline_color, back_color, border_style, style_outline, shadow, style_bold = style_profile
+    if SUBTITLE_STYLE == "box":
+        custom_box = _ass_color_from_hex(SUBTITLE_BOX_COLOR, "14")
+        if custom_box:
+            outline_color = custom_box
+            back_color = custom_box
+            border_style = 3
+            style_outline = 8
+            shadow = 0
+            style_bold = -1
 
     sec_style_profile = style_profiles.get(SECONDARY_SUB_STYLE, style_profiles["box"])
     sec_primary, sec_outline_col, sec_back, sec_border_style, sec_outline, sec_shadow, sec_bold = sec_style_profile
@@ -6314,11 +6352,10 @@ def build_video_filter(
 
     resolved_logo_path = get_bilibili_logo_path()
     out_geom = _resolve_output_target_geometry(video_width, video_height)
-    eff_width = out_geom["target_w"] if out_geom else video_width
-    eff_height = out_geom["target_h"] if out_geom else video_height
-    logo_layout = get_bilibili_logo_layout(
-        eff_width,
-        eff_height,
+    logo_layout = _get_output_logo_layout(
+        video_width,
+        video_height,
+        out_geom,
         logo_path=resolved_logo_path,
     )
 
@@ -7371,6 +7408,8 @@ def _render_checkpoint_signature(region, mode: str, use_voice: bool, use_music: 
         "voice": _file_sig(VOICE_PATH) if use_voice else "",
         "music": _file_sig(MUSIC_PATH) if use_music else "",
         "ass": ass_digest,
+        "subtitle_style": SUBTITLE_STYLE,
+        "subtitle_box_color": SUBTITLE_BOX_COLOR,
         "mode": mode,
         "region": normalize_region(region),
         "aspect": OUTPUT_ASPECT_RATIO,
@@ -8034,11 +8073,10 @@ def render_final(region):
                 int(video_layout["width"]),
                 int(video_layout["height"]),
             )
-            eff_w = out_geom["target_w"] if out_geom else int(video_layout["width"])
-            eff_h = out_geom["target_h"] if out_geom else int(video_layout["height"])
-            logo_layout = get_bilibili_logo_layout(
-                eff_w,
-                eff_h,
+            logo_layout = _get_output_logo_layout(
+                int(video_layout["width"]),
+                int(video_layout["height"]),
+                out_geom,
                 logo_path=logo_path,
             )
             logo_path = prepare_round_logo(
