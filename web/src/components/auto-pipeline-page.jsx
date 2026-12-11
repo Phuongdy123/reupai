@@ -96,6 +96,7 @@ export function AutoPipelinePage() {
   const [savedSources, setSavedSources] = useState([]);
   const [savedSeries, setSavedSeries] = useState([]);
   const [savedVideos, setSavedVideos] = useState([]);
+  const [selectedBatchIds, setSelectedBatchIds] = useState(() => new Set());
   const [videoSearch, setVideoSearch] = useState("");
   const [targetKind, setTargetKind] = useState("video"); // "video" | "source" | "series"
   const [selectedSourceId, setSelectedSourceId] = useState("");
@@ -678,25 +679,38 @@ export function AutoPipelinePage() {
     setQueue((prev) => prev.filter((item) => item.id !== id));
   };
 
+  const toggleBatchVideo = (videoId) => {
+    setSelectedBatchIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(videoId)) next.delete(videoId);
+      else next.add(videoId);
+      return next;
+    });
+  };
+
   // Mở thẳng hộp thoại Thiết lập video ĐẦY ĐỦ 100% tính năng từ trang Nguồn video,
-  // khi bấm "Bắt đầu xử lý" sẽ tự chạy Auto-Pipeline + Auto Đăng đa nền tảng!
-  const openFullSourceConfigDialog = async ({ video = null, url = "" } = {}) => {
+  // khi bấm "Bắt đầu xử lý" sẽ tự chạy Auto-Pipeline + Auto Đăng đa nền tảng (cho 1 hoặc nhiều video cùng cấu hình)!
+  const openFullSourceConfigDialog = async ({ video = null, url = "", batchVideos = null } = {}) => {
     if (!connected || !client) {
       setError("Hãy kết nối Local Engine trước.");
       return;
     }
-    const cleanUrl = String(url || video?.url || "").trim();
-    const vidId = String(video?.video_id || "").trim()
+    const batchList = Array.isArray(batchVideos) && batchVideos.length > 0 ? batchVideos : null;
+    const primaryVideo = batchList ? batchList[0] : video;
+    const cleanUrl = String(url || primaryVideo?.url || "").trim();
+    const vidId = String(primaryVideo?.video_id || "").trim()
       || (cleanUrl.match(/BV[0-9A-Za-z]+/)?.[0] || `auto_${Date.now()}`);
     const targetVideoObj = {
       video_id: vidId,
-      title: video?.title || cleanUrl || vidId,
+      title: batchList
+        ? `[Cấu hình chung ${batchList.length} video] ${primaryVideo?.title || vidId}`
+        : (primaryVideo?.title || cleanUrl || vidId),
       url: cleanUrl,
-      channel: video?.active_channel || video?.channel || "default",
-      duration: Number(video?.duration || 0),
-      width: Number(video?.width || 0),
-      height: Number(video?.height || 0),
-      downloaded: Boolean(video?.video_id && !url),
+      channel: primaryVideo?.active_channel || primaryVideo?.channel || "default",
+      duration: Number(primaryVideo?.duration || 0),
+      width: Number(primaryVideo?.width || 0),
+      height: Number(primaryVideo?.height || 0),
+      downloaded: Boolean(primaryVideo?.video_id && !url),
     };
     try {
       const existing = document.getElementById("processConfigDialog");
@@ -756,15 +770,31 @@ export function AutoPipelinePage() {
         },
         processVideo: async (vObj, _cardEl, chosenMode, fullConfig) => {
           hiddenCard.remove();
-          enqueueDirectVideo(
-            {
-              video: { ...targetVideoObj, ...vObj },
-              url: vObj.url || cleanUrl,
-              fullConfigOverride: fullConfig || {},
-              modeOverride: chosenMode,
-            },
-            true,
-          );
+          if (batchList && batchList.length > 0) {
+            batchList.forEach((bv, idx) => {
+              enqueueDirectVideo(
+                {
+                  video: bv,
+                  url: bv.url || "",
+                  fullConfigOverride: fullConfig || {},
+                  modeOverride: chosenMode,
+                },
+                idx === 0,
+              );
+            });
+            setSelectedBatchIds(new Set());
+            setNotice(`Đã áp cấu hình chung và đưa ${batchList.length} video vào chạy tự động & Auto Đăng!`);
+          } else {
+            enqueueDirectVideo(
+              {
+                video: { ...targetVideoObj, ...vObj },
+                url: vObj.url || cleanUrl,
+                fullConfigOverride: fullConfig || {},
+                modeOverride: chosenMode,
+              },
+              true,
+            );
+          }
         },
         ensureProcessConfigDialog: async () => dialogModule.createProcessConfigDialog({ document, uiIcon }),
       });
@@ -954,6 +984,80 @@ export function AutoPipelinePage() {
             );
           })}
         </div>
+
+        {/* HERO LIVE PROGRESS BAR */}
+        {(() => {
+          const runningQueueItem = queue.find((q) => q.status === "running");
+          const heroPct = activeRun
+            ? (activeRun.status === "completed" ? 100 : Math.max(0, Math.min(100, Number(activeRun.progress || 0))))
+            : (runningQueueItem ? Math.max(0, Math.min(100, Number(runningQueueItem.progress || 0))) : 0);
+          const heroStatus = activeRun?.status || runningQueueItem?.status || "idle";
+          const heroLabel = activeRun
+            ? `${activeRun.topic || "Auto-Pipeline"} — ${activeRun.status === "completed" ? "Hoàn tất 100%" : (activeRun.message || "Đang xử lý…")}`
+            : runningQueueItem
+              ? `${runningQueueItem.label} — ${runningQueueItem.message || "Đang xử lý…"}`
+              : "Sẵn sàng xử lý · Chọn video bên dưới hoặc dán link rồi bấm Xử lý & Auto Đăng";
+          const heroRunId = activeRun?.run_id || runningQueueItem?.run_id || null;
+          return (
+            <div
+              style={{
+                marginTop: "12px",
+                padding: "9px 12px",
+                borderRadius: "10px",
+                background: "rgba(9, 10, 14, 0.72)",
+                border: `1px solid ${heroStatus === "completed" ? "rgba(34,197,94,0.45)" : heroStatus === "running" ? "rgba(239,68,68,0.5)" : "rgba(255,255,255,0.09)"}`,
+                display: "flex",
+                flexDirection: "column",
+                gap: "6px",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                <span style={{ fontSize: "12px", fontWeight: 600, color: heroStatus === "completed" ? "#86efac" : heroStatus === "running" ? "#fde68a" : "#94a3b8", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
+                  {heroStatus === "running" ? "⚡ " : heroStatus === "completed" ? "✓ " : "○ "}{heroLabel}
+                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+                  <strong style={{ fontSize: "12px", color: heroStatus === "completed" ? "#86efac" : "#fecaca" }}>
+                    {heroPct}%
+                  </strong>
+                  {heroStatus === "running" && heroRunId && (
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      style={{ padding: "2px 9px", fontSize: "11px", borderColor: "rgb(239 68 68 / 55%)", color: "#fca5a5" }}
+                      onClick={() => stopPipelineRun(heroRunId, runningQueueItem?.id || null)}
+                    >
+                      ⏹ Dừng
+                    </button>
+                  )}
+                  {heroStatus === "completed" && (
+                    <button
+                      type="button"
+                      className="btn primary"
+                      style={{ padding: "2px 10px", fontSize: "11px" }}
+                      onClick={() => router.push("/outputs")}
+                    >
+                      Mở Thành phẩm
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div style={{ height: "6px", borderRadius: "999px", background: "rgba(255,255,255,0.09)", overflow: "hidden" }}>
+                <div
+                  style={{
+                    height: "100%",
+                    width: `${heroStatus === "running" ? Math.max(4, heroPct) : heroPct}%`,
+                    background: heroStatus === "completed"
+                      ? "linear-gradient(90deg, #16a34a, #22c55e)"
+                      : heroStatus === "error"
+                        ? "#f43f5e"
+                        : "linear-gradient(90deg, #dc2626, #f97316)",
+                    transition: "width 280ms ease",
+                  }}
+                />
+              </div>
+            </div>
+          );
+        })()}
 
         {/* DIRECT LINK BAR (NHƯ TRANG NGUỒN VIDEO NHƯNG AUTO ĐĂNG) */}
         {tab === "pipeline" && (
@@ -1206,25 +1310,59 @@ export function AutoPipelinePage() {
                   <div>
                     <strong style={{ display: "block", fontSize: "15px" }}>Video sẵn sàng Xử lý &amp; Auto Đăng ({savedVideos.length})</strong>
                     <small className="muted" style={{ fontSize: "12px" }}>
-                      Bấm <strong>⚡ Xử lý &amp; Auto Đăng</strong> trên bất kỳ thẻ nào — chạy trọn gói Vietsub/Voice + Thumbnail + SEO + tự đăng ({formatPlatformsLabel(platforms)}).
+                      Tích nhiều video để bấm <strong>⚡ Xử lý nhiều (cấu hình chung)</strong> hoặc bấm từng thẻ — tự chạy Vietsub/Voice + Thumbnail + SEO + Auto Đăng ({formatPlatformsLabel(platforms)}).
                     </small>
                   </div>
-                  <input
-                    type="text"
-                    value={videoSearch}
-                    onChange={(e) => setVideoSearch(e.target.value)}
-                    placeholder="Tìm video..."
-                    style={{
-                      minHeight: "34px",
-                      padding: "0 10px",
-                      borderRadius: "8px",
-                      border: "1px solid rgba(255,255,255,0.14)",
-                      background: "#0d0d10",
-                      color: "#f8fafc",
-                      fontSize: "12px",
-                      width: "200px",
-                    }}
-                  />
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    {savedVideos.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn secondary"
+                        style={{ padding: "5px 10px", fontSize: "11.5px" }}
+                        onClick={() => {
+                          if (selectedBatchIds.size === savedVideos.length) {
+                            setSelectedBatchIds(new Set());
+                          } else {
+                            setSelectedBatchIds(new Set(savedVideos.map((v) => String(v.video_id))));
+                          }
+                        }}
+                      >
+                        {selectedBatchIds.size === savedVideos.length && savedVideos.length > 0 ? "Bỏ chọn tất cả" : "Chọn tất cả"}
+                      </button>
+                    )}
+                    {selectedBatchIds.size > 0 && (
+                      <button
+                        type="button"
+                        className="btn primary"
+                        disabled={!connected}
+                        style={{ padding: "6px 12px", fontSize: "12px", fontWeight: 800 }}
+                        onClick={() => {
+                          const picked = savedVideos.filter((v) => selectedBatchIds.has(String(v.video_id)));
+                          if (picked.length > 0) {
+                            openFullSourceConfigDialog({ batchVideos: picked });
+                          }
+                        }}
+                      >
+                        ⚡ Xử lý nhiều ({selectedBatchIds.size}) · Chọn cấu hình chung
+                      </button>
+                    )}
+                    <input
+                      type="text"
+                      value={videoSearch}
+                      onChange={(e) => setVideoSearch(e.target.value)}
+                      placeholder="Tìm video..."
+                      style={{
+                        minHeight: "34px",
+                        padding: "0 10px",
+                        borderRadius: "8px",
+                        border: "1px solid rgba(255,255,255,0.14)",
+                        background: "#0d0d10",
+                        color: "#f8fafc",
+                        fontSize: "12px",
+                        width: "190px",
+                      }}
+                    />
+                  </div>
                 </div>
 
                 {savedVideos.length === 0 ? (
@@ -1254,6 +1392,22 @@ export function AutoPipelinePage() {
                             }}
                           >
                             <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", background: "#090b10", overflow: "hidden" }}>
+                              <input
+                                type="checkbox"
+                                checked={selectedBatchIds.has(String(v.video_id))}
+                                onChange={() => toggleBatchVideo(String(v.video_id))}
+                                title="Chọn để xử lý hàng loạt với cấu hình chung"
+                                style={{
+                                  position: "absolute",
+                                  top: 8,
+                                  left: 8,
+                                  zIndex: 4,
+                                  width: 18,
+                                  height: 18,
+                                  accentColor: "#ef4444",
+                                  cursor: "pointer",
+                                }}
+                              />
                               <AutoVideoThumb video={v} client={client} cachedThumb={cardThumb} />
                               {v.voice_done && (
                                 <span style={{ position: "absolute", top: 6, right: 6, padding: "2px 7px", borderRadius: 6, fontSize: 10, fontWeight: 700, background: "rgba(16,185,129,0.9)", color: "#fff" }}>
