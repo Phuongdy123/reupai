@@ -3229,6 +3229,25 @@ def studio_auto_pipeline_status(run_id: str, _: bool = Depends(require_token)):
     return run
 
 
+@app.post("/api/studio/auto-pipeline/stop/{run_id}")
+def studio_auto_pipeline_stop(run_id: str, _: bool = Depends(require_token)):
+    from services.auto_pipeline import stop_auto_pipeline_run
+
+    run = stop_auto_pipeline_run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Không tìm thấy tiến trình Auto-Pipeline.")
+    cur_vid = run.get("current_video") or {}
+    vid_id = str(cur_vid.get("video_id") or "").strip()
+    if vid_id:
+        ch = str(cur_vid.get("channel") or "default")
+        m = _normalize_process_modes(str(run.get("mode") or "voiceover"))[-1]
+        try:
+            api_stop_job(video_id=vid_id, channel=ch, mode=m)
+        except Exception:
+            pass
+    return {"ok": True, "run": run}
+
+
 @app.get("/api/studio/auto-pipeline/list")
 def studio_auto_pipeline_list(_: bool = Depends(require_token)):
     from services.auto_pipeline import list_auto_pipeline_runs

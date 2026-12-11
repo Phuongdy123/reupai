@@ -346,6 +346,23 @@ def get_auto_pipeline_run(run_id: str) -> dict[str, Any] | None:
         return dict(run) if run else None
 
 
+def stop_auto_pipeline_run(run_id: str) -> dict[str, Any] | None:
+    with _RUNS_LOCK:
+        run = _RUNS.get(run_id)
+        if not run:
+            return None
+        if run.get("status") not in {"completed", "error", "stopped"}:
+            run["status"] = "stopped"
+            run["message"] = "Đã dừng theo yêu cầu."
+            run["finished_at"] = time.time()
+            for st in run.get("stages") or []:
+                if st.get("status") == "running":
+                    st["status"] = "error"
+                    st["detail"] = "Đã dừng"
+            _save_runs_locked()
+        return dict(run)
+
+
 def list_auto_pipeline_runs() -> list[dict[str, Any]]:
     with _RUNS_LOCK:
         return sorted((dict(r) for r in _RUNS.values()), key=lambda x: float(x.get("created_at") or 0), reverse=True)[:20]
