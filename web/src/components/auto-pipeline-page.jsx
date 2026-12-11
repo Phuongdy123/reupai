@@ -1006,377 +1006,199 @@ export function AutoPipelinePage() {
       {notice && <p role="status" style={{ color: "#fca5a5", margin: 0, fontSize: "12.5px" }}>{notice}</p>}
 
       {tab === "pipeline" && (
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(320px, 1fr) minmax(0, 1.3fr)", gap: "14px", alignItems: "start" }}>
-          {/* LEFT COLUMN: Config Form + Live Queue & Real-Thumbnail Progress Box */}
-          <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-            <form className="panel" onSubmit={launchAutoPipeline} style={{ padding: "16px 18px", display: "flex", flexDirection: "column", gap: "11px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <strong style={{ fontSize: "14px" }}>Chọn Nguồn, Series hoặc 1 Video lẻ</strong>
-                <button type="button" className="btn" style={{ padding: "2px 8px", fontSize: "11px" }} onClick={loadData} disabled={!connected}>Làm mới</button>
-              </div>
-
-              {/* 3 Target Mode Tabs */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "6px" }}>
-                <button type="button" aria-pressed={targetKind === "source"} style={{ ...pillBtn(targetKind === "source"), padding: "6px 6px", fontSize: "11.5px" }} onClick={() => setTargetKind("source")}>
-                  Nguồn ({savedSources.length})
+        <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+          {/* COMPACT FULL-WIDTH AUTO-PUBLISH & THUMBNAIL CONTROL BAR */}
+          <section
+            className="panel"
+            style={{
+              padding: "12px 16px",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <span style={{ fontSize: "12px", fontWeight: 700, color: "#94a3b8" }}>Auto Đăng:</span>
+              {PLATFORM_OPTIONS.map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  aria-pressed={platforms.includes(opt.key)}
+                  style={pillBtn(platforms.includes(opt.key))}
+                  onClick={() => togglePlatform(opt.key)}
+                >
+                  {platforms.includes(opt.key) ? "✓ " : ""}{opt.label}
                 </button>
-                <button type="button" aria-pressed={targetKind === "series"} style={{ ...pillBtn(targetKind === "series"), padding: "6px 6px", fontSize: "11.5px" }} onClick={() => setTargetKind("series")}>
-                  Series ({savedSeries.length})
-                </button>
-                <button type="button" aria-pressed={targetKind === "video"} style={{ ...pillBtn(targetKind === "video"), padding: "6px 6px", fontSize: "11.5px" }} onClick={() => setTargetKind("video")}>
-                  1 Video lẻ ({savedVideos.length})
-                </button>
-              </div>
-
-              {targetKind === "source" && (
-                <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                  <span>Chọn Nguồn video đã lưu</span>
-                  <select
-                    value={selectedSourceId}
-                    onChange={(e) => setSelectedSourceId(e.target.value)}
-                    style={{ minHeight: "38px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(239 68 68 / 42%)", background: "#0d0d10", color: "#f8fafc" }}
-                  >
-                    {savedSources.length === 0 && <option value="">Chưa có nguồn đã lưu (hãy lưu 1 kênh ở trang Nguồn video)</option>}
-                    {savedSources.map((s) => (
-                      <option key={s.id} value={String(s.id)}>
-                        {s.name}{s.video_count ? ` (${s.video_count} video)` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-
-              {targetKind === "series" && (
-                <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                  <span>Chọn Bộ Series</span>
-                  <select
-                    value={selectedSeriesName}
-                    onChange={(e) => setSelectedSeriesName(e.target.value)}
-                    style={{ minHeight: "38px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(239 68 68 / 42%)", background: "#0d0d10", color: "#f8fafc" }}
-                  >
-                    {savedSeries.length === 0 && <option value="">Chưa có Series nào (hãy tạo ở mục Series)</option>}
-                    {savedSeries.map((sr) => (
-                      <option key={sr.name} value={sr.name}>
-                        {sr.name}{sr.video_count ? ` (${sr.video_count} tập)` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-
-              {targetKind === "video" && (
-                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                    <span>Chọn nhanh 1 video từ thư viện / nguồn đã tải</span>
-                    <select
-                      value={selectedVideoId}
-                      onChange={(e) => { setSelectedVideoId(e.target.value); setDirectVideoUrl(""); }}
-                      style={{ minHeight: "38px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(239 68 68 / 42%)", background: "#0d0d10", color: "#f8fafc" }}
-                    >
-                      {savedVideos.length === 0 && <option value="">Chưa có video nào trong thư viện — dán link bên dưới</option>}
-                      {savedVideos.map((v) => (
-                        <option key={v.video_id} value={v.video_id}>
-                          {v.title}{v.voice_done ? " ✓" : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {selectedVideoObj && !directVideoUrl.trim() && (
-                    <div style={{ display: "flex", gap: "9px", alignItems: "center", padding: "7px 9px", borderRadius: "8px 2px 8px 2px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.09)" }}>
-                      {selectedVideoThumb ? (
-                        <img src={selectedVideoThumb} alt={selectedVideoObj.title} style={{ width: "68px", height: "42px", objectFit: "cover", borderRadius: "6px 2px 6px 2px", flexShrink: 0, background: "#000" }} />
-                      ) : (
-                        <div style={{ width: "68px", height: "42px", borderRadius: "6px 2px 6px 2px", background: "#18181f", display: "grid", placeItems: "center", fontSize: "10px", color: "#94a3b8", flexShrink: 0 }}>Video</div>
-                      )}
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontSize: "11.5px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{selectedVideoObj.title}</div>
-                        <small className="muted" style={{ fontSize: "10.5px" }}>Kênh: {selectedVideoObj.channel || "default"}</small>
-                      </div>
-                    </div>
-                  )}
-                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                    <span>Hoặc dán trực tiếp link 1 video (Bilibili / Douyin / TikTok / YouTube)</span>
-                    <input
-                      type="url"
-                      value={directVideoUrl}
-                      onChange={(e) => setDirectVideoUrl(e.target.value)}
-                      placeholder="https://www.bilibili.com/video/BV... hoặc link YouTube / Douyin"
-                      style={{ minHeight: "36px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
-                    />
-                  </label>
-                </div>
-              )}
-
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-                {targetKind !== "video" ? (
-                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                    <span>Số video chạy mỗi lượt</span>
-                    <select value={String(maxVideos)} onChange={(e) => setMaxVideos(Number(e.target.value))} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }}>
-                      <option value="1">1 video mới nhất</option>
-                      <option value="3">3 video nối tiếp</option>
-                      <option value="5">5 video nối tiếp</option>
-                      <option value="10">10 video (Cả series)</option>
-                    </select>
-                  </label>
-                ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                    <span>Phạm vi chạy</span>
-                    <div style={{ minHeight: "36px", display: "flex", alignItems: "center", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(239 68 68 / 32%)", background: "rgba(220,38,38,0.08)", color: "#fecaca", fontSize: "12px", fontWeight: 600 }}>
-                      1 video đã chọn
-                    </div>
-                  </div>
-                )}
-                <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                  <span>Chế độ xử lý AI</span>
-                  <select value={mode} onChange={(e) => setMode(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }}>
-                    <option value="voice">Vietsub + Lồng tiếng AI</option>
-                    <option value="subtitle">Chỉ Vietsub (Giữ tiếng gốc)</option>
-                  </select>
-                </label>
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-                <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                  <span>Xóa chữ / Logo gốc</span>
-                  <select value={blurMode} onChange={(e) => setBlurMode(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }}>
-                    <option value="delogo">Xóa nội suy (Delogo — nhanh)</option>
-                    <option value="blur">Làm mờ (Boxblur)</option>
-                    <option value="inpaint">Xóa sạch AI (LaMa HD)</option>
-                  </select>
-                </label>
-                <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                  <span>Khung hình xuất</span>
-                  <select value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }}>
-                    <option value="">Giữ tỷ lệ gốc</option>
-                    <option value="shorts">Dọc 9:16 (Shorts / TikTok)</option>
-                    <option value="youtube">Ngang 16:9 (YouTube)</option>
-                  </select>
-                </label>
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-                <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                  <span>Giọng đọc AI / Thương hiệu</span>
-                  <select value={voice} onChange={(e) => setVoice(e.target.value)} style={{ minHeight: "36px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc" }}>
-                    <option value="Trúc Ly">Trúc Ly (Nữ truyền cảm)</option>
-                    <option value="Hoài My">Hoài My (Nữ chuẩn)</option>
-                    <option value="Nam Minh">Nam Minh (Nam review)</option>
-                    {customVoices.map((cv) => (
-                      <option key={cv.id} value={`clone:${cv.id}`}>🎙 {cv.name} ({cv.duration_sec}s)</option>
-                    ))}
-                  </select>
-                </label>
-                <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-                  <span>Boost GPU: <strong>{boostLevel}%</strong></span>
-                  <input type="range" min="0" max="100" step="5" value={boostLevel} onChange={(e) => setBoostLevel(Number(e.target.value))} style={{ marginTop: "8px", accentColor: "#ef4444" }} />
-                </label>
-              </div>
-
-              {targetKind !== "video" && (
-                <label style={{ display: "inline-flex", alignItems: "center", gap: "7px", fontSize: "12px", cursor: "pointer" }}>
-                  <input type="checkbox" checked={onlyUnprocessed} onChange={(e) => setOnlyUnprocessed(e.target.checked)} style={{ accentColor: "#ef4444" }} />
-                  <span>Tự bỏ qua các video đã xuất thành phẩm trước đó</span>
-                </label>
-              )}
-
-              {/* Selective Platform Picker (not forcing all 3) */}
-              <div style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "12px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                  <span>Chọn nền tảng đăng ({formatPlatformsLabel(platforms)})</span>
-                  <button
-                    type="button"
-                    style={{ ...pillBtn(platforms.length === 0), padding: "3px 8px", fontSize: "11px" }}
-                    onClick={() => setPlatforms([])}
-                  >
-                    {platforms.length === 0 ? "✓ " : ""}Chỉ xuất máy
-                  </button>
-                </div>
-                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
-                  {PLATFORM_OPTIONS.map((opt) => (
-                    <button key={opt.key} type="button" aria-pressed={platforms.includes(opt.key)} style={pillBtn(platforms.includes(opt.key))} onClick={() => togglePlatform(opt.key)}>
-                      {platforms.includes(opt.key) ? "✓ " : ""}{opt.label}
-                    </button>
-                  ))}
-                  {platforms.length > 0 && (
-                    <input
-                      type="time"
-                      value={scheduleTime}
-                      onChange={(e) => setScheduleTime(e.target.value)}
-                      title="Hẹn giờ đăng (để trống = sẵn sàng ngay khi xong)"
-                      style={{ minHeight: "30px", padding: "0 8px", borderRadius: "7px 2px 7px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
-                    />
-                  )}
-                </div>
-              </div>
-
-              {/* Quick Thumbnail Layout Box (Auto CTR Hot) */}
-              <div style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "8px 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 10%)", background: "rgba(255,255,255,0.025)", fontSize: "12px" }}>
-                <label style={{ display: "inline-flex", alignItems: "center", gap: "7px", cursor: "pointer", fontWeight: 600 }}>
-                  <input type="checkbox" checked={autoThumbEnabled} onChange={(e) => setAutoThumbEnabled(e.target.checked)} style={{ accentColor: "#ef4444" }} />
-                  <span>🖼 Tự tạo Thumbnail 1280×720 (chỉ thay chữ CTR hot tự động)</span>
-                </label>
-                {autoThumbEnabled && (
-                  <select
-                    aria-label="Chọn bố cục Thumbnail nhanh"
-                    value={autoThumbPreset}
-                    onChange={(e) => setAutoThumbPreset(e.target.value)}
-                    style={{ minHeight: "32px", padding: "0 8px", borderRadius: "7px 2px 7px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "11.5px" }}
-                  >
-                    <option value="review">Bố cục: Review phim (Đỏ · Vàng nổi)</option>
-                    <option value="shock">Bố cục: Sốc / Drama (Cam · Vàng)</option>
-                    <option value="top">Bố cục: Top danh sách (Xanh · Trắng)</option>
-                    <option value="mystery">Bố cục: Bí ẩn (Tím · Vàng)</option>
-                    <option value="breaking">Bố cục: Tin nóng (Đỏ đậm)</option>
-                    <option value="minimal">Bố cục: Tối giản</option>
-                    {savedThumbLayouts.map((lay) => (
-                      <option key={lay.id} value={lay.id}>★ Mẫu của bạn: {lay.name}</option>
-                    ))}
-                  </select>
-                )}
-              </div>
-
-              {/* Action Buttons: Run Now + Add to Queue + Full Nguồn-video Dialog */}
+              ))}
               <button
                 type="button"
-                className="btn secondary"
-                disabled={!connected}
-                onClick={() => openFullSourceConfigDialog({ video: selectedVideoObj || null, url: directVideoUrl.trim() || selectedVideoObj?.url || "" })}
-                style={{ minHeight: "36px", fontSize: "12px", fontWeight: 700, borderColor: "rgb(239 68 68 / 45%)", color: "#fecaca" }}
+                style={pillBtn(platforms.length === 0)}
+                onClick={() => setPlatforms([])}
               >
-                ⚙ Mở đầy đủ tính năng như Nguồn video (Vẽ vùng · Logo · Nhạc · Chữ phụ · AI)
+                {platforms.length === 0 ? "✓ " : ""}Chỉ xuất máy
               </button>
-              <div style={{ display: "grid", gridTemplateColumns: "1.35fr 1fr", gap: "8px" }}>
-                <button
-                  type="submit"
-                  className="btn primary"
-                  disabled={!connected}
-                  style={{ minHeight: "42px", fontSize: "13px", fontWeight: 800 }}
+              {platforms.length > 0 && (
+                <input
+                  type="time"
+                  value={scheduleTime}
+                  onChange={(e) => setScheduleTime(e.target.value)}
+                  title="Hẹn giờ đăng (để trống = đăng ngay khi xong)"
+                  style={{ minHeight: "32px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
+                />
+              )}
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", cursor: "pointer", fontWeight: 600 }}>
+                <input type="checkbox" checked={autoThumbEnabled} onChange={(e) => setAutoThumbEnabled(e.target.checked)} style={{ accentColor: "#ef4444" }} />
+                <span>Thumbnail 1280×720</span>
+              </label>
+              {autoThumbEnabled && (
+                <select
+                  aria-label="Chọn bố cục Thumbnail nhanh"
+                  value={autoThumbPreset}
+                  onChange={(e) => setAutoThumbPreset(e.target.value)}
+                  style={{ minHeight: "32px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "11.5px" }}
                 >
-                  {activeRun?.status === "running"
-                    ? `Đang chạy (${activeRun.progress || 0}%)…`
-                    : "⚡ Chạy 1 Chạm Ngay"}
-                </button>
+                  <option value="review">Review phim (Đỏ · Vàng)</option>
+                  <option value="shock">Sốc / Drama (Cam · Vàng)</option>
+                  <option value="top">Top danh sách (Xanh · Trắng)</option>
+                  <option value="mystery">Bí ẩn (Tím · Vàng)</option>
+                  <option value="breaking">Tin nóng (Đỏ đậm)</option>
+                  <option value="minimal">Tối giản</option>
+                  {savedThumbLayouts.map((lay) => (
+                    <option key={lay.id} value={lay.id}>★ {lay.name}</option>
+                  ))}
+                </select>
+              )}
+              {(savedSources.length > 0 || savedSeries.length > 0) && (
                 <button
                   type="button"
-                  className="btn"
-                  disabled={!connected}
-                  onClick={() => enqueueTarget(false)}
-                  style={{ minHeight: "42px", fontSize: "12.5px", fontWeight: 700, borderColor: "rgb(239 68 68 / 45%)", color: "#fecaca" }}
+                  className="btn secondary"
+                  style={{ padding: "5px 10px", fontSize: "11.5px" }}
+                  onClick={() => {
+                    if (savedSources.length > 0) {
+                      setTargetKind("source");
+                      enqueueTarget(true);
+                    } else if (savedSeries.length > 0) {
+                      setTargetKind("series");
+                      enqueueTarget(true);
+                    }
+                  }}
                 >
-                  + Thêm hàng chờ{pendingCount > 0 ? ` (${pendingCount})` : ""}
+                  Chạy Nguồn/Series ({savedSources.length + savedSeries.length})
                 </button>
-              </div>
-            </form>
+              )}
+              <button type="button" className="btn secondary" style={{ padding: "5px 10px", fontSize: "11.5px" }} onClick={loadData} disabled={!connected}>
+                Làm mới
+              </button>
+            </div>
+          </section>
 
-            {/* LEFT PROGRESS & QUEUE BOX WITH REAL THUMBNAILS */}
-            <section className="panel" style={{ padding: "14px 16px", display: "flex", flexDirection: "column", gap: "10px" }}>
+          {/* LIVE QUEUE STRIP (CHỈ HIỆN KHI CÓ VIDEO TRONG HÀNG CHỜ) */}
+          {queue.length > 0 && (
+            <section className="panel" style={{ padding: "12px 16px", display: "flex", flexDirection: "column", gap: "8px", borderColor: "rgba(239, 68, 68, 0.32)" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                <strong style={{ fontSize: "13.5px" }}>Hàng chờ &amp; Tiến độ xử lý ({queue.length})</strong>
-                {queue.some((q) => q.status === "completed" || q.status === "error") && (
+                <strong style={{ fontSize: "13.5px" }}>Hàng chờ &amp; Tiến độ Auto Đăng ({queue.length})</strong>
+                {queue.some((q) => q.status === "completed" || q.status === "error" || q.status === "stopped") && (
                   <button
                     type="button"
-                    className="btn"
-                    style={{ padding: "2px 8px", fontSize: "11px" }}
+                    className="btn secondary"
+                    style={{ padding: "3px 9px", fontSize: "11px" }}
                     onClick={() => setQueue((prev) => prev.filter((q) => q.status === "running" || q.status === "pending"))}
                   >
                     Dọn mục xong
                   </button>
                 )}
               </div>
-
-              {queue.length === 0 ? (
-                <div style={{ padding: "12px 10px", borderRadius: "8px 2px 8px 2px", background: "rgba(255,255,255,0.025)", border: "1px dashed rgba(255,255,255,0.12)", fontSize: "12px" }} className="muted">
-                  Chưa có mục nào trong hàng chờ. Chọn Nguồn / Series / 1 Video lẻ ở trên rồi bấm <strong>Chạy 1 Chạm</strong> hoặc <strong>+ Thêm hàng chờ</strong> — ảnh thật &amp; % tiến độ từng video sẽ hiện trực tiếp tại đây.
-                </div>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                  {queue.map((item) => {
-                    const itemThumb =
-                      (item.run_id ? thumbCache[`run:${item.run_id}`] : "") ||
-                      item.runObj?.thumbnail?.data_url ||
-                      item.previewThumb ||
-                      "";
-                    const isRun = item.status === "running";
-                    const isDone = item.status === "completed";
-                    const isErr = item.status === "error";
-                    return (
-                      <div
-                        key={item.id}
-                        onClick={() => {
-                          if (item.runObj) {
-                            setActiveRun(item.runObj);
-                            void resolveMedia(item.runObj);
-                          }
-                        }}
-                        style={{
-                          display: "flex",
-                          gap: "10px",
-                          alignItems: "center",
-                          padding: "8px 10px",
-                          borderRadius: "9px 3px 9px 3px",
-                          border: `1px solid ${isRun ? "rgb(251 191 36 / 55%)" : isDone ? "rgb(239 68 68 / 48%)" : isErr ? "rgb(244 63 94 / 55%)" : "rgb(255 255 255 / 10%)"}`,
-                          background: isRun ? "rgba(251, 191, 36, 0.08)" : "rgba(255, 255, 255, 0.03)",
-                          cursor: item.runObj ? "pointer" : "default",
-                        }}
-                      >
-                        {itemThumb ? (
-                          <img
-                            src={itemThumb}
-                            alt={item.label}
-                            style={{ width: "74px", height: "46px", objectFit: "cover", borderRadius: "6px 2px 6px 2px", flexShrink: 0, background: "#000", border: "1px solid rgba(255,255,255,0.12)" }}
-                          />
-                        ) : (
-                          <div style={{ width: "74px", height: "46px", borderRadius: "6px 2px 6px 2px", background: "#14141a", border: "1px solid rgba(255,255,255,0.08)", display: "grid", placeItems: "center", fontSize: "10px", color: "#94a3b8", flexShrink: 0 }}>
-                            {item.kind === "video" ? "1 Video" : item.kind === "series" ? "Series" : "Nguồn"}
-                          </div>
-                        )}
-                        <div style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: "4px" }}>
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
-                            <strong style={{ fontSize: "12px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                              {item.label}
-                            </strong>
-                            <span style={{ fontSize: "11px", fontWeight: 800, color: isDone ? "#fca5a5" : isRun ? "#fde68a" : isErr ? "#fb7185" : "#94a3b8", flexShrink: 0 }}>
-                              {isDone ? "100%" : isErr ? "Lỗi" : isRun ? `${item.progress || 0}%` : "Chờ"}
-                            </span>
-                          </div>
-                          <div style={{ height: "5px", borderRadius: "999px", background: "rgba(255,255,255,0.1)", overflow: "hidden" }}>
-                            <div style={{ height: "100%", width: `${isDone ? 100 : Math.max(isRun ? 6 : 0, item.progress || 0)}%`, background: isErr ? "#f43f5e" : "linear-gradient(90deg, #dc2626, #ef4444)", transition: "width 250ms ease" }} />
-                          </div>
-                          <div style={{ display: "flex", justifyContent: "space-between", gap: "6px", fontSize: "10.5px" }} className="muted">
-                            <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.message || "Đang chờ…"}</span>
-                            <span style={{ flexShrink: 0, color: "#fca5a5" }}>{formatPlatformsLabel(item.platforms)}</span>
-                          </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: "8px" }}>
+                {queue.map((item) => {
+                  const itemThumb =
+                    (item.run_id ? thumbCache[`run:${item.run_id}`] : "") ||
+                    item.runObj?.thumbnail?.data_url ||
+                    item.previewThumb ||
+                    "";
+                  const isRun = item.status === "running";
+                  const isDone = item.status === "completed";
+                  const isErr = item.status === "error";
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => {
+                        if (item.runObj) {
+                          setActiveRun(item.runObj);
+                          void resolveMedia(item.runObj);
+                        }
+                      }}
+                      style={{
+                        display: "flex",
+                        gap: "10px",
+                        alignItems: "center",
+                        padding: "8px 10px",
+                        borderRadius: "10px",
+                        border: `1px solid ${isRun ? "rgb(251 191 36 / 55%)" : isDone ? "rgb(34 197 94 / 45%)" : isErr ? "rgb(244 63 94 / 55%)" : "rgb(255 255 255 / 10%)"}`,
+                        background: isRun ? "rgba(251, 191, 36, 0.08)" : "rgba(255, 255, 255, 0.03)",
+                        cursor: item.runObj ? "pointer" : "default",
+                      }}
+                    >
+                      {itemThumb ? (
+                        <img
+                          src={itemThumb}
+                          alt=""
+                          onError={(e) => { e.currentTarget.style.display = "none"; }}
+                          style={{ width: "68px", height: "42px", objectFit: "cover", borderRadius: "6px", flexShrink: 0, background: "#000" }}
+                        />
+                      ) : (
+                        <div style={{ width: "68px", height: "42px", borderRadius: "6px", background: "#14141a", border: "1px solid rgba(255,255,255,0.08)", display: "grid", placeItems: "center", fontSize: "10px", color: "#94a3b8", flexShrink: 0 }}>
+                          Video
                         </div>
-                        {isRun && item.run_id ? (
-                          <button
-                            type="button"
-                            className="btn secondary"
-                            style={{ padding: "3px 8px", fontSize: "11px", flexShrink: 0, borderColor: "rgb(239 68 68 / 55%)", color: "#fca5a5" }}
-                            onClick={(ev) => { ev.stopPropagation(); stopPipelineRun(item.run_id, item.id); }}
-                            title="Dừng tiến trình đang chạy"
-                          >
-                            ⏹ Dừng
-                          </button>
-                        ) : item.status === "pending" && (
-                          <button
-                            type="button"
-                            className="btn"
-                            style={{ padding: "2px 7px", fontSize: "11px", flexShrink: 0 }}
-                            onClick={(ev) => { ev.stopPropagation(); removeQueueItem(item.id); }}
-                            title="Xóa khỏi hàng chờ"
-                          >
-                            ✕
-                          </button>
-                        )}
+                      )}
+                      <div style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: "4px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+                          <strong style={{ fontSize: "12px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {item.label}
+                          </strong>
+                          <span style={{ fontSize: "11px", fontWeight: 800, color: isDone ? "#86efac" : isRun ? "#fde68a" : isErr ? "#fb7185" : "#94a3b8", flexShrink: 0 }}>
+                            {isDone ? "100%" : isErr ? "Lỗi" : isRun ? `${item.progress || 0}%` : item.status === "stopped" ? "Đã dừng" : "Chờ"}
+                          </span>
+                        </div>
+                        <div style={{ height: "5px", borderRadius: "999px", background: "rgba(255,255,255,0.1)", overflow: "hidden" }}>
+                          <div style={{ height: "100%", width: `${isDone ? 100 : Math.max(isRun ? 6 : 0, item.progress || 0)}%`, background: isDone ? "#22c55e" : isErr ? "#f43f5e" : "linear-gradient(90deg, #dc2626, #ef4444)", transition: "width 250ms ease" }} />
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: "6px", fontSize: "10.5px" }} className="muted">
+                          <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.message || "Đang chờ…"}</span>
+                          <span style={{ flexShrink: 0, color: "#fca5a5" }}>{formatPlatformsLabel(item.platforms)}</span>
+                        </div>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
+                      {isRun && item.run_id ? (
+                        <button
+                          type="button"
+                          className="btn secondary"
+                          style={{ padding: "4px 9px", fontSize: "11px", flexShrink: 0, borderColor: "rgb(239 68 68 / 55%)", color: "#fca5a5" }}
+                          onClick={(ev) => { ev.stopPropagation(); stopPipelineRun(item.run_id, item.id); }}
+                        >
+                          ⏹ Dừng
+                        </button>
+                      ) : item.status === "pending" && (
+                        <button
+                          type="button"
+                          className="btn secondary"
+                          style={{ padding: "3px 8px", fontSize: "11px", flexShrink: 0 }}
+                          onClick={(ev) => { ev.stopPropagation(); removeQueueItem(item.id); }}
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </section>
-          </div>
+          )}
 
-          {/* RIGHT COLUMN: Nguồn-video style 16:9 Video Grid OR Live 5-Stage Progress & Output */}
+          {/* MAIN FULL-WIDTH AREA: NGUỒN-VIDEO STYLE 16:9 VIDEO GRID OR LIVE 5-STAGE RESULT */}
           <section className="panel" style={{ padding: "16px 18px", display: "flex", flexDirection: "column", gap: "12px" }}>
             {!activeRun ? (
               <>
@@ -1413,7 +1235,7 @@ export function AutoPipelinePage() {
                     </p>
                   </div>
                 ) : (
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "12px", maxHeight: "560px", overflowY: "auto", paddingRight: "2px" }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(245px, 1fr))", gap: "14px" }}>
                     {savedVideos
                       .filter((v) => !videoSearch.trim() || `${v.title || ""} ${v.video_id || ""}`.toLowerCase().includes(videoSearch.trim().toLowerCase()))
                       .slice(0, 30)
