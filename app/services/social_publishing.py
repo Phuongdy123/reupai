@@ -15,7 +15,7 @@ from runtime_paths import get_config_dir
 from services.gemini_oauth import _dpapi_decrypt, _dpapi_encrypt
 from services.social_identity import SOCIAL_BASE_URL
 
-FACEBOOK = "https://graph.facebook.com/v27.0"
+FACEBOOK = "https://graph.facebook.com/v22.0"
 TIKTOK = "https://open.tiktokapis.com/v2"
 PROVIDERS = {"facebook", "tiktok"}
 _REFRESH_WINDOW_SECONDS = 120
@@ -31,28 +31,73 @@ def _headers(token):
 
 
 def _result(response, platform):
+    try:
+        body = response.json()
+    except Exception:
+        body = {}
+    err_obj = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else {}
+    err_msg = str(err_obj.get("message") or "").strip()
     if response.status_code in {401, 403}:
-        raise PermissionError(f"{platform} từ chối token hoặc quyền đăng.")
+        detail = f" ({err_msg[:140]})" if err_msg else ""
+        raise PermissionError(f"{platform} từ chối token hoặc quyền đăng.{detail}")
     if not response.is_success:
-        raise RuntimeError(f"{platform} chưa xử lý được yêu cầu (HTTP {response.status_code}).")
-    result = response.json()
-    error = result.get("error", {})
+        detail = f": {err_msg[:160]}" if err_msg else f" (HTTP {response.status_code})"
+        raise RuntimeError(f"{platform} chưa xử lý được yêu cầu{detail}.")
+    result = body if isinstance(body, dict) else {}
+    error = result.get("error", {}) if isinstance(result.get("error"), dict) else {}
     if error.get("code") not in {None, "ok"}:
         code = str(error["code"])
         if not re.fullmatch(r"[A-Za-z0-9_]{1,64}", code):
             code = "unknown"
-        raise RuntimeError(f"{platform} từ chối yêu cầu ({code}).")
+        detail = f" — {err_msg[:140]}" if err_msg else ""
+        raise RuntimeError(f"{platform} từ chối yêu cầu ({code}){detail}.")
     return result
+
+
+def _resolve_facebook_pages_from_user_token(token: str) -> list[dict]:
+    """If a user pastes a Facebook User Access Token, fetch managed Fanpages via /me/accounts."""
+    headers = _headers(token)
+    resp = httpx.get(
+        f"{FACEBOOK}/me/accounts",
+        headers=headers,
+        params={"fields": "id,name,access_token,category", "limit": "50"},
+        timeout=15,
+    )
+    if not resp.is_success:
+        return []
+    data = resp.json()
+    pages = []
+    for item in (data.get("data") or []):
+        if not isinstance(item, dict):
+            continue
+        pid = str(item.get("id") or "").strip()
+        ptok = str(item.get("access_token") or "").strip()
+        if pid and ptok and re.fullmatch(r"\d+", pid):
+            pages.append({"id": pid, "name": str(item.get("name") or pid), "token": ptok})
+    return pages
 
 
 def destination(provider, token):
     headers = _headers(token)
     if provider == "facebook":
-        result = _result(httpx.get(f"{FACEBOOK}/me", headers=headers,
-                                  params={"fields": "id,name,category"}, timeout=15), "Facebook")
-        if not result.get("category") or not re.fullmatch(r"\d+", str(result.get("id", ""))):
-            raise ValueError("Cần Page access token của Fanpage.")
-        return {"id": str(result["id"]), "name": str(result.get("name") or "Facebook Page")}
+        result = _result(
+            httpx.get(
+                f"{FACEBOOK}/me",
+                headers=headers,
+                params={"fields": "id,name,category,category_list"},
+                timeout=15,
+            ),
+            "Facebook",
+        )
+        is_page = bool(result.get("category") or result.get("category_list"))
+        if is_page and re.fullmatch(r"\d+", str(result.get("id", ""))):
+            return {"id": str(result["id"]), "name": str(result.get("name") or "Facebook Page")}
+        # Fallback: user may have pasted a Facebook User Access Token -> resolve managed Fanpages
+        pages = _resolve_facebook_pages_from_user_token(token)
+        if pages:
+            first = pages[0]
+            return {"id": first["id"], "name": first["name"], "_resolved_token": first["token"], "_resolved_pages": pages}
+        raise ValueError("Cần Page Access Token của Fanpage (hoặc User Token có quyền pages_show_list & pages_manage_posts).")
     if provider == "tiktok":
         result = _result(httpx.get(f"{TIKTOK}/user/info/", headers=headers,
                                   params={"fields": "open_id,display_name"}, timeout=15), "TikTok")
@@ -70,7 +115,7 @@ def _facebook(token, page_id, message, video):
                               data={"message": message}, timeout=30)
     else:
         with video.open("rb") as source:
-            response = httpx.post(f"https://graph-video.facebook.com/v27.0/{page_id}/videos",
+            response = httpx.post(f"https://graph-video.facebook.com/v22.0/{page_id}/videos",
                                   headers=headers, data={"description": message, "published": "true"},
                                   files={"source": ("video.mp4", source, "video/mp4")}, timeout=120)
     identifier = _result(response, "Facebook").get("id")
@@ -213,7 +258,12 @@ def save_connection(owner: str, provider: str, payload: dict) -> dict:
         raise ValueError("Dữ liệu kết nối không hợp lệ.")
     token = str(payload.get("token") or "").strip()
     _headers(token)
-    target = destination(prov, token)
+    target_raw = destination(prov, token)
+    resolved_pages = target_raw.pop("_resolved_pages", None) if isinstance(target_raw, dict) else None
+    resolved_token = target_raw.pop("_resolved_token", None) if isinstance(target_raw, dict) else None
+    if prov == "facebook" and resolved_token:
+        token = str(resolved_token)
+    target = target_raw
     now = time.time()
     record: dict[str, object] = {
         "token": token,
@@ -222,7 +272,8 @@ def save_connection(owner: str, provider: str, payload: dict) -> dict:
     }
     if prov == "facebook":
         cleaned_pages = []
-        for page in payload.get("pages") or []:
+        raw_pages = payload.get("pages") or resolved_pages or []
+        for page in raw_pages:
             if not isinstance(page, dict):
                 continue
             pid = str(page.get("id") or "").strip()

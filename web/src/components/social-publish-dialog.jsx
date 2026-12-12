@@ -135,10 +135,13 @@ export function SocialPublishDialog({
   }, [client, engineStorageSupported, provider]);
 
   useEffect(() => {
-    const onMessage = async (event) => {
-      if (event.origin !== window.location.origin) return;
-      const data = event.data;
+    let lastHandledTs = 0;
+    const handleOAuthData = async (data) => {
       if (!data || data.type !== "reupai:social-oauth") return;
+      const ts = Number(data._ts || 0);
+      if (ts && ts === lastHandledTs) return;
+      if (ts) lastHandledTs = ts;
+      try { window.localStorage.removeItem("reupai:social-oauth-result"); } catch {}
       if (data.error) { setError(data.error); return; }
       try {
         const accountId = await signedInAccount();
@@ -205,8 +208,26 @@ export function SocialPublishDialog({
         setError(err?.message || "Chưa xác minh được tài khoản ReupAI.");
       }
     };
+    const onMessage = (event) => {
+      if (event.origin !== window.location.origin) return;
+      void handleOAuthData(event.data);
+    };
+    const onStorage = (event) => {
+      if (event.key !== "reupai:social-oauth-result" || !event.newValue) return;
+      try { void handleOAuthData(JSON.parse(event.newValue)); } catch {}
+    };
+    let bc = null;
+    try {
+      bc = new BroadcastChannel("reupai:social-oauth");
+      bc.onmessage = (event) => { void handleOAuthData(event.data); };
+    } catch {}
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      window.removeEventListener("storage", onStorage);
+      try { bc?.close(); } catch {}
+    };
   }, [client, engineStorageSupported]);
 
   useEffect(() => {

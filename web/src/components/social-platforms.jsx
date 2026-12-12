@@ -183,10 +183,13 @@ export function useSocialConnections(enabled = true) {
 
   useEffect(() => {
     if (!enabled) return;
-    const onMessage = async (event) => {
-      if (event.origin !== window.location.origin) return;
-      const data = event.data;
+    let lastHandledTs = 0;
+    const handleOAuthData = async (data) => {
       if (!data || data.type !== "reupai:social-oauth") return;
+      const ts = Number(data._ts || 0);
+      if (ts && ts === lastHandledTs) return;
+      if (ts) lastHandledTs = ts;
+      try { window.localStorage.removeItem("reupai:social-oauth-result"); } catch {}
       if (data.error) { setError(data.error); return; }
       try {
         const { data: sessionData } = await createClient().auth.getSession();
@@ -230,9 +233,55 @@ export function useSocialConnections(enabled = true) {
         setError(err?.message || "Chưa lưu được kết nối MXH.");
       }
     };
+    const onMessage = (event) => {
+      if (event.origin !== window.location.origin) return;
+      void handleOAuthData(event.data);
+    };
+    const onStorage = (event) => {
+      if (event.key !== "reupai:social-oauth-result" || !event.newValue) return;
+      try { void handleOAuthData(JSON.parse(event.newValue)); } catch {}
+    };
+    let bc = null;
+    try {
+      bc = new BroadcastChannel("reupai:social-oauth");
+      bc.onmessage = (event) => { void handleOAuthData(event.data); };
+    } catch {}
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      window.removeEventListener("storage", onStorage);
+      try { bc?.close(); } catch {}
+    };
   }, [enabled]);
+
+  const connectWithToken = useCallback(async (provider, rawToken) => {
+    const token = String(rawToken || "").trim();
+    if (!token) {
+      setError("Hãy dán Access Token trước khi kết nối.");
+      return false;
+    }
+    setError("");
+    try {
+      const canUseEngine = localEngineClient.status === "connected" && Boolean(localEngineClient.health?.capabilities?.social_connection_storage);
+      if (!canUseEngine) {
+        setError("Hãy kết nối Local Engine trước để xác thực và lưu mã hóa token an toàn.");
+        return false;
+      }
+      const status = await youtubeRequest(localEngineClient, `social/${provider}/connection`, {
+        method: "POST",
+        body: JSON.stringify({ token }),
+      });
+      setEngineSocial((prev) => ({ ...prev, [provider]: status }));
+      writeSavedSocial(provider, null);
+      window.dispatchEvent(new CustomEvent(SOCIAL_EVENT, { detail: { provider } }));
+      setError("");
+      return true;
+    } catch (err) {
+      setError(err?.message || "Chưa xác thực được Access Token.");
+      return false;
+    }
+  }, []);
 
   const connect = useCallback((provider) => {
     setError("");
@@ -326,6 +375,7 @@ export function useSocialConnections(enabled = true) {
     error,
     setError,
     connect,
+    connectWithToken,
     disconnect,
     selectFacebookPage,
   };
@@ -333,6 +383,9 @@ export function useSocialConnections(enabled = true) {
 
 export function MxhConnectionCompact({ youtube, social, onSelectPlatform, title = "Kết nối MXH", className = "" }) {
   const [selected, setSelected] = useState(null);
+  const [showManualToken, setShowManualToken] = useState(false);
+  const [manualToken, setManualToken] = useState("");
+  const [manualBusy, setManualBusy] = useState(false);
   const statusMap = {
     youtube: {
       connected: Boolean(youtube?.connection?.connected),
@@ -450,11 +503,50 @@ export function MxhConnectionCompact({ youtube, social, onSelectPlatform, title 
                 </button>
               </>
             ) : (
-              <button type="button" className="btn primary" onClick={() => social?.connect(selected)}>
-                {`Kết nối ${PLATFORM_META[selected].label}`}
-              </button>
+              <>
+                {social?.oauth?.[selected] && (
+                  <button type="button" className="btn primary" onClick={() => social?.connect(selected)}>
+                    {`Kết nối ${PLATFORM_META[selected].label} (1 chạm)`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={social?.oauth?.[selected] ? "btn secondary" : "btn primary"}
+                  onClick={() => setShowManualToken((prev) => !prev)}
+                >
+                  {showManualToken ? "Ẩn ô dán Token" : `Dán Token ${PLATFORM_META[selected].label}`}
+                </button>
+              </>
             )}
           </div>
+        </div>
+      )}
+
+      {selected && selected !== "youtube" && showManualToken && (
+        <div className="mxh-connect-detail" style={{ marginTop: 6, flexWrap: "wrap", gap: 8 }}>
+          <input
+            type="password"
+            value={manualToken}
+            onChange={(e) => setManualToken(e.target.value)}
+            placeholder={selected === "facebook" ? "Dán Facebook Page Token (hoặc User Token từ Graph API Explorer)…" : "Dán TikTok Access Token…"}
+            style={{ flex: "1 1 260px", minHeight: 34, padding: "0 10px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: 12 }}
+          />
+          <button
+            type="button"
+            className="btn primary"
+            disabled={manualBusy || !manualToken.trim()}
+            onClick={async () => {
+              setManualBusy(true);
+              const ok = await social?.connectWithToken?.(selected, manualToken);
+              setManualBusy(false);
+              if (ok) {
+                setManualToken("");
+                setShowManualToken(false);
+              }
+            }}
+          >
+            {manualBusy ? "Đang xác thực…" : "Xác nhận kết nối"}
+          </button>
         </div>
       )}
 

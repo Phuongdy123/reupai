@@ -4,9 +4,18 @@ import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 
 function popupResultHtml(payload) {
-  const safeJson = JSON.stringify(payload).replace(/</g, "\\u003c");
+  const stamped = { ...payload, _ts: Date.now() };
+  const safeJson = JSON.stringify(stamped).replace(/</g, "\\u003c");
   return new NextResponse(
-    `<!doctype html><html><body style="font-family:sans-serif;background:#0b0d13;color:#f8fafc;display:grid;place-items:center;height:100vh;margin:0"><p>${payload.error ? "Chưa kết nối được: " + String(payload.error).replace(/</g, "&lt;") : "Đã kết nối thành công! Đang quay lại ReupAI…"}</p><script>if(window.opener){window.opener.postMessage(${safeJson},window.location.origin);}setTimeout(()=>window.close(),400);</script></body></html>`,
+    `<!doctype html><html><body style="font-family:sans-serif;background:#0b0d13;color:#f8fafc;display:grid;place-items:center;height:100vh;margin:0;padding:20px;text-align:center"><div><p style="font-size:15px">${payload.error ? "Chưa kết nối được: " + String(payload.error).replace(/</g, "&lt;") : "Đã kết nối thành công! Đang quay lại ReupAI…"}</p></div><script>
+      (function(){
+        var msg = ${safeJson};
+        try { if (window.opener) window.opener.postMessage(msg, window.location.origin); } catch (e) {}
+        try { var bc = new BroadcastChannel("reupai:social-oauth"); bc.postMessage(msg); setTimeout(function(){ bc.close(); }, 300); } catch (e) {}
+        try { window.localStorage.setItem("reupai:social-oauth-result", JSON.stringify(msg)); } catch (e) {}
+        setTimeout(function(){ window.close(); }, 450);
+      })();
+    </script></body></html>`,
     { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } }
   );
 }
@@ -28,26 +37,44 @@ export async function GET(request) {
 
   try {
     if (provider === "facebook") {
+      const clientId = (process.env.META_APP_ID || "").trim();
+      const clientSecret = (process.env.META_APP_SECRET || "").trim();
       const tokenParams = new URLSearchParams({
-        client_id: (process.env.META_APP_ID || "").trim(),
-        client_secret: (process.env.META_APP_SECRET || "").trim(),
+        client_id: clientId,
+        client_secret: clientSecret,
         redirect_uri: redirectUri,
         code,
       });
-      const tokenRes = await fetch(`https://graph.facebook.com/v20.0/oauth/access_token?${tokenParams.toString()}`);
+      const tokenRes = await fetch(`https://graph.facebook.com/v22.0/oauth/access_token?${tokenParams.toString()}`);
       const tokenData = await tokenRes.json();
       if (!tokenRes.ok || !tokenData.access_token) {
         throw new Error(tokenData?.error?.message || "Không lấy được Facebook token.");
       }
-      const pagesRes = await fetch(`https://graph.facebook.com/v20.0/me/accounts?fields=id,name,access_token&access_token=${encodeURIComponent(tokenData.access_token)}`);
+      // Exchange for a long-lived user token so Page Access Tokens do not expire after 1 hour
+      let userToken = tokenData.access_token;
+      try {
+        const longParams = new URLSearchParams({
+          grant_type: "fb_exchange_token",
+          client_id: clientId,
+          client_secret: clientSecret,
+          fb_exchange_token: tokenData.access_token,
+        });
+        const longRes = await fetch(`https://graph.facebook.com/v22.0/oauth/access_token?${longParams.toString()}`);
+        const longData = await longRes.json();
+        if (longRes.ok && longData?.access_token) userToken = longData.access_token;
+      } catch {}
+      const pagesRes = await fetch(`https://graph.facebook.com/v22.0/me/accounts?fields=id,name,access_token,category&limit=50&access_token=${encodeURIComponent(userToken)}`);
       const pagesData = await pagesRes.json();
+      if (!pagesRes.ok && pagesData?.error?.message) {
+        throw new Error(pagesData.error.message);
+      }
       const pages = Array.isArray(pagesData?.data) ? pagesData.data.map((p) => ({
         id: String(p.id),
         name: String(p.name || p.id),
         token: String(p.access_token || ""),
       })).filter((p) => p.token) : [];
       if (!pages.length) {
-        throw new Error("Tài khoản Facebook này chưa quản lý Fanpage nào có quyền đăng bài.");
+        throw new Error("Tài khoản Facebook này chưa cấp quyền quản lý Fanpage nào (hãy chọn ít nhất 1 Fanpage trong hộp thoại Meta).");
       }
       return popupResultHtml({ type: "reupai:social-oauth", provider: "facebook", pages });
     }

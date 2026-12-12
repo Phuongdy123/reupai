@@ -28,9 +28,10 @@ export async function GET(request) {
       redirect_uri: redirectUri,
       state,
       scope: "pages_show_list,pages_manage_posts,pages_read_engagement",
+      auth_type: "rerequest",
       response_type: "code",
     });
-    authUrl = `https://www.facebook.com/v20.0/dialog/oauth?${params.toString()}`;
+    authUrl = `https://www.facebook.com/v22.0/dialog/oauth?${params.toString()}`;
   } else {
     const clientKey = (process.env.TIKTOK_CLIENT_KEY || "").trim();
     const clientSecret = (process.env.TIKTOK_CLIENT_SECRET || "").trim();
