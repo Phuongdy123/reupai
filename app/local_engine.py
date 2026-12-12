@@ -10,6 +10,7 @@ import shutil
 import sys
 import html
 import os
+import re
 import time
 import hashlib
 import json
@@ -3307,28 +3308,331 @@ def api_save_output_thumbnail(payload: dict[str, Any], _: bool = Depends(require
     return {"ok": True, "path": str(thumb_path), "relative_path": rel_path, "filename": thumb_path.name}
 
 
+def _trim_at_word(text: str, max_len: int) -> str:
+    """Trim text cleanly at a word boundary without ever cutting a Vietnamese word in half."""
+    clean = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(clean) <= max_len:
+        return clean
+    cut = clean[: max_len + 1]
+    sp = cut.rfind(" ")
+    if sp >= max(8, int(max_len * 0.55)):
+        return cut[:sp].rstrip(" ,;:-–—/")
+    return clean[:max_len].rstrip(" ,;:-–—/")
+
+
+def _extract_episode_badge(title: str) -> str:
+    """Extract episode / multi-part badge (e.g. TẬP 1-5, TẬP 3, FULL TẬP) from source title."""
+    t = str(title or "").strip()
+    if not t:
+        return ""
+    m = re.search(r"第\s*(\d{1,4})\s*[-~—到至]\s*(\d{1,4})\s*[集话話回期部]", t)
+    if m:
+        return f"TẬP {m.group(1)}-{m.group(2)}"
+    m = re.search(r"第\s*(\d{1,4})\s*[集话話回期部]", t)
+    if m:
+        return f"TẬP {m.group(1)}"
+    m = re.search(r"(?:TẬP|TAP|EP\.?|E|PHẦN|PHAN|PART|P)\s*(\d{1,4})\s*[-~–]\s*(\d{1,4})", t, flags=re.IGNORECASE)
+    if m:
+        return f"TẬP {m.group(1)}-{m.group(2)}"
+    m = re.search(r"\b(?:TẬP|TAP|EP\.?|PHẦN|PHAN|PART)\s*(\d{1,4})\b", t, flags=re.IGNORECASE)
+    if m:
+        return f"TẬP {m.group(1)}"
+    if re.search(r"全集|合集|一口气看完|FULL\s*(?:TẬP|BỘ|EP)", t, flags=re.IGNORECASE):
+        return "FULL TẬP"
+    return ""
+
+
+def _is_bare_video_id(text: str) -> bool:
+    s = str(text or "").strip()
+    if not s:
+        return True
+    if re.match(r"^(?:Bilibili\s+)?BV[0-9A-Za-z]{8,16}$", s, flags=re.IGNORECASE):
+        return True
+    if re.match(r"^[0-9A-Za-z_-]{6,20}$", s) and " " not in s:
+        return True
+    return False
+
+
+_bili_title_cache: dict[str, str] = {}
+
+
+def _resolve_real_source_title(video_id: str = "", fallback_title: str = "") -> str:
+    """Look up the real original source title from library DB or Bilibili page metadata."""
+    vid = str(video_id or "").strip()
+    candidate = str(fallback_title or "").strip()
+    if vid:
+        try:
+            lib = api_library_videos(local_library_request(), limit=500)
+            for v in (lib.get("videos") or []):
+                if str(v.get("video_id") or "").strip() == vid:
+                    db_title = str(v.get("title") or "").strip()
+                    if db_title and not _is_bare_video_id(db_title):
+                        return db_title
+        except Exception:
+            pass
+    if candidate and not _is_bare_video_id(candidate):
+        return candidate
+    bvid_match = re.search(r"(BV[0-9A-Za-z]{10,14})", vid or candidate)
+    if bvid_match:
+        bvid = bvid_match.group(1)
+        if bvid in _bili_title_cache:
+            return _bili_title_cache[bvid]
+        try:
+            import requests as _req
+
+            resp = _req.get(
+                f"https://www.bilibili.com/video/{bvid}/",
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                },
+                timeout=5.0,
+            )
+            if resp.status_code == 200:
+                m = re.search(r"<title[^>]*>(.*?)</title>", resp.text, flags=re.DOTALL | re.IGNORECASE)
+                if m:
+                    raw_t = html.unescape(m.group(1)).strip()
+                    raw_t = re.sub(r"[_-]\s*哔哩哔哩\s*[_-]\s*bilibili\s*$", "", raw_t, flags=re.IGNORECASE).strip()
+                    if raw_t and "出错啦" not in raw_t and not _is_bare_video_id(raw_t):
+                        _bili_title_cache[bvid] = raw_t
+                        return raw_t
+        except Exception:
+            pass
+    return candidate or vid or "Video ReupAI"
+
+
+def _probe_video_duration(video_path: Path) -> float:
+    from services.thumbnail_generator import _find_ffmpeg
+    import subprocess as _sp
+
+    ffmpeg_bin = _find_ffmpeg()
+    ffprobe_bin = None
+    if ffmpeg_bin:
+        cand = Path(ffmpeg_bin).with_name("ffprobe.exe" if sys.platform == "win32" else "ffprobe")
+        if cand.is_file():
+            ffprobe_bin = str(cand)
+    ffprobe_bin = ffprobe_bin or shutil.which("ffprobe")
+    creationflags = 0x08000000 if sys.platform == "win32" else 0
+    if ffprobe_bin:
+        try:
+            out = _sp.run(
+                [ffprobe_bin, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(video_path)],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                creationflags=creationflags,
+            )
+            val = float((out.stdout or "").strip())
+            if val > 0:
+                return val
+        except Exception:
+            pass
+    return 0.0
+
+
+@app.get("/api/studio/thumbnail/frame")
+def api_studio_thumbnail_frame(
+    video_id: str,
+    channel: str = "default",
+    mode: str = "voiceover",
+    source: str = "output",
+    t: float = -1.0,
+    _: bool = Depends(require_token),
+):
+    """Extract a crisp 1280x720 JPEG frame via FFmpeg directly from local video (immune to HEVC/CORS issues)."""
+    import base64
+    import subprocess as _sp
+    from services.thumbnail_generator import _find_ffmpeg
+
+    vid = validate_video_id(video_id)
+    ch = validate_channel(channel)
+    src_kind = str(source or "output").strip().lower()
+    if src_kind == "download":
+        target = local_source_for_process(ch, vid) or find_result_file(ch, vid, mode) or find_result_file(ch, vid, "voiceover") or find_result_file(ch, vid, "subtitle")
+    else:
+        target = find_result_file(ch, vid, mode) or find_result_file(ch, vid, "subtitle") or find_result_file(ch, vid, "voiceover") or local_source_for_process(ch, vid)
+    if not target or not Path(target).is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy file video trên máy để cắt khung hình.")
+
+    ffmpeg_bin = _find_ffmpeg()
+    if not ffmpeg_bin:
+        raise HTTPException(status_code=500, detail="Không tìm thấy FFmpeg để cắt khung hình.")
+
+    video_path = Path(target)
+    duration = _probe_video_duration(video_path)
+    if t < 0:
+        used_t = min(max(1.5, duration * 0.25), max(0.2, duration - 0.5)) if duration > 0 else 2.0
+    else:
+        used_t = max(0.0, min(float(t), max(0.0, duration - 0.1))) if duration > 0 else max(0.0, float(t))
+
+    creationflags = 0x08000000 if sys.platform == "win32" else 0
+
+    def _grab(sec: float) -> bytes:
+        cmd = [
+            ffmpeg_bin,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{max(0.0, sec):.2f}",
+            "-i",
+            str(video_path),
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
+            "-q:v",
+            "2",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "-",
+        ]
+        res = _sp.run(cmd, capture_output=True, timeout=15, creationflags=creationflags)
+        return res.stdout if res.returncode == 0 and res.stdout else b""
+
+    raw = _grab(used_t)
+    if not raw and used_t > 0.5:
+        used_t = 0.5
+        raw = _grab(used_t)
+    if not raw:
+        used_t = 0.0
+        raw = _grab(0.0)
+    if not raw:
+        raise HTTPException(status_code=500, detail="FFmpeg không giải mã được khung hình từ video này.")
+
+    real_title = _resolve_real_source_title(vid)
+    b64 = base64.b64encode(raw).decode("ascii")
+    return {
+        "ok": True,
+        "image_data_url": f"data:image/jpeg;base64,{b64}",
+        "duration": round(duration, 2),
+        "t": round(used_t, 2),
+        "source_title": real_title,
+        "episode_badge": _extract_episode_badge(real_title),
+    }
+
+
 @app.post("/api/studio/ctr-titles")
 def studio_generate_ctr_titles(payload: dict[str, Any], _: bool = Depends(require_token)):
-    """Generate 3 high-CTR Vietnamese titles + SEO description + hashtags for any video publish dialog."""
-    from services.ai_recap_studio import generate_recap_script
+    """Generate natural, source-grounded Vietnamese CTR thumbnail copy + titles + episode badge."""
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FutureTimeout
+    from services.ai_recap_studio import _extract_json_block, generate_recap_script
 
-    title = str(payload.get("title") or "").strip() or "Video ReupAI"
-    source_text = str(payload.get("source_text") or payload.get("instructions") or title).strip()
+    video_id = str(payload.get("video_id") or "").strip()
+    raw_title = str(payload.get("source_title") or payload.get("title") or "").strip()
+    episode_hint = str(payload.get("episode_hint") or "").strip()
+    real_title = _resolve_real_source_title(video_id, raw_title)
+    detected_ep = episode_hint or _extract_episode_badge(real_title)
+
+    # Fast dedicated AI call grounded strictly in the real source title
+    ai_data: dict[str, Any] | None = None
+    prompt = (
+        "Bạn là biên tập viên YouTube Việt Nam chuyên đặt tiêu đề & chữ Thumbnail CTR cực cuốn, tự nhiên như người Việt nói (TUYỆT ĐỐI không dịch word-by-word kiểu máy móc/ngố, TUYỆT ĐỐI không bịa nội dung khác với tên gốc).\n"
+        f"Tên gốc của video nguồn: {real_title}\n"
+        + (f"Gợi ý số tập: {detected_ep}\n" if detected_ep else "")
+        + "Nhiệm vụ: Tham chiếu CHÍNH XÁC ý nghĩa từ tên gốc trên rồi biên tập lại thành chữ Thumbnail tiếng Việt hấp dẫn, gọn gàng, đúng ngữ cảnh:\n"
+        "Trả về DUY NHẤT 1 JSON hợp lệ (không markdown, không giải thích):\n"
+        "{\n"
+        '  "line1": "DÒNG CHỮ CHÍNH IN HOA, 4-6 từ tiếng Việt cực bắt mắt, tối đa 32 ký tự, nguyên từ không bị cắt nửa chữ",\n'
+        '  "line2": "Dòng phụ tiếng Việt tự nhiên bổ nghĩa cho dòng chính, 5-9 từ, tối đa 44 ký tự, nguyên từ",\n'
+        '  "badge": "Nhãn góc trên trái 1-2 từ (VD: REVIEW, ANIME, PHIM HAY, DRAMA, TỔNG HỢP)",\n'
+        '  "episode_badge": "Nhãn số tập góc trên phải nếu tên gốc có số tập/phần/full (VD: TẬP 1, TẬP 1-5, FULL TẬP), nếu video lẻ không có số tập thì để chuỗi rỗng",\n'
+        '  "titles": ["3 tiêu đề YouTube tiếng Việt tự nhiên sát tên gốc, mỗi tiêu đề <= 75 ký tự"],\n'
+        '  "hook_3s": "1 câu hook mở đầu tự nhiên <= 44 ký tự"\n'
+        "}"
+    )
+
+    def _call_fast_ctr_ai() -> dict[str, Any] | None:
+        from services import translator
+
+        # 1) Try Groq first (ultra-fast ~1s) if configured
+        if translator._get_groq_api_key():
+            try:
+                txt = translator._groq_generate_content(prompt)
+                parsed = _extract_json_block(txt)
+                if parsed and (parsed.get("line1") or parsed.get("titles")):
+                    return parsed
+            except Exception:
+                pass
+        # 2) Try Gemini OAuth or API Key
+        if translator.OAUTH_CREDENTIALS or translator.client is not None:
+            candidates = ["gemini-2.5-flash-lite", "gemini-2.5-flash", *getattr(translator, "GEMINI_MODELS", [])]
+            for model_name in dict.fromkeys(candidates):
+                if not model_name or translator._is_model_exhausted(model_name):
+                    continue
+                try:
+                    txt = (
+                        translator._oauth_generate_content(model_name, prompt)
+                        if translator.OAUTH_CREDENTIALS
+                        else translator.client.models.generate_content(
+                            model=model_name,
+                            contents=prompt,
+                            config=translator.types.GenerateContentConfig(
+                                temperature=0.55,
+                                response_mime_type="application/json",
+                            ),
+                        ).text
+                    )
+                    parsed = _extract_json_block(str(txt or ""))
+                    if parsed and (parsed.get("line1") or parsed.get("titles")):
+                        return parsed
+                except Exception:
+                    continue
+        return None
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(_call_fast_ctr_ai)
+            ai_data = fut.result(timeout=14.0)
+    except (_FutureTimeout, Exception):
+        ai_data = None
+
+    if ai_data:
+        line1 = _trim_at_word(str(ai_data.get("line1") or "").upper(), 34)
+        line2 = _trim_at_word(str(ai_data.get("line2") or ""), 46)
+        badge = _trim_at_word(str(ai_data.get("badge") or "").upper(), 14)
+        ep_badge = _trim_at_word(str(ai_data.get("episode_badge") or detected_ep).upper(), 16)
+        titles = [str(t).strip() for t in (ai_data.get("titles") or []) if str(t).strip()][:3]
+        if not titles and line1:
+            titles = [f"{line1} — {line2}".strip(" —")]
+        return {
+            "ok": True,
+            "source_title": real_title,
+            "line1": line1 or _trim_at_word(real_title.upper(), 34),
+            "line2": line2 or _trim_at_word(str(ai_data.get("hook_3s") or ""), 46),
+            "badge": badge,
+            "episode_badge": ep_badge,
+            "titles": titles or [_trim_at_word(real_title, 75)],
+            "hook_3s": line2 or _trim_at_word(str(ai_data.get("hook_3s") or ""), 46),
+            "seo_description": f"{real_title} — {line1} {line2}".strip(),
+            "hashtags": ["#reviewphim", "#phimhay", "#tomtatphim", "#reupai"],
+        }
+
+    # Graceful fallback if offline / no AI key
+    source_text = str(payload.get("source_text") or payload.get("instructions") or real_title).strip()
     style = str(payload.get("style") or "dramatic").strip()
     res = generate_recap_script(
-        title=title,
+        title=real_title,
         source_text=source_text,
         style=style,
         target_minutes=2,
         language="vi",
     )
-    titles = [str(t).strip() for t in (res.get("titles") or []) if str(t).strip()][:3]
-    if not titles:
-        titles = [title[:100]]
+    titles = [str(t).strip() for t in (res.get("titles") or []) if str(t).strip()][:3] or [_trim_at_word(real_title, 75)]
+    line1 = _trim_at_word(titles[0].upper(), 34)
+    line2 = _trim_at_word(str(res.get("hook_3s") or (titles[1] if len(titles) > 1 else "")), 46)
     return {
         "ok": True,
+        "source_title": real_title,
+        "line1": line1,
+        "line2": line2,
+        "badge": "",
+        "episode_badge": detected_ep,
         "titles": titles,
-        "hook_3s": str(res.get("hook_3s") or ""),
+        "hook_3s": line2,
         "seo_description": str(res.get("seo_description") or ""),
         "hashtags": [str(h) for h in (res.get("hashtags") or []) if str(h).strip()],
     }

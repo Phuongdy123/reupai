@@ -74,10 +74,37 @@ const PRESETS = {
   },
 };
 
+function trimAtWord(text, maxLen) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  const cut = clean.slice(0, maxLen + 1);
+  const sp = cut.lastIndexOf(" ");
+  if (sp >= Math.max(8, Math.floor(maxLen * 0.55))) {
+    return cut.slice(0, sp).replace(/[\s,;:\-–—/]+$/, "");
+  }
+  return clean.slice(0, maxLen).replace(/[\s,;:\-–—/]+$/, "");
+}
+
+function formatTimecode(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, "0")}`;
+}
+
+function isLightHex(hex) {
+  const raw = String(hex || "").replace("#", "");
+  if (raw.length !== 6) return false;
+  const r = parseInt(raw.slice(0, 2), 16);
+  const g = parseInt(raw.slice(2, 4), 16);
+  const b = parseInt(raw.slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 150;
+}
+
 function generateHookSuggestions(topic) {
   const clean = (topic || "").trim();
   if (!clean) return [];
-  const short = clean.length > 26 ? `${clean.slice(0, 26).trim()}…` : clean;
+  const short = trimAtWord(clean, 28);
   return [
     { line1: short.toUpperCase(), line2: "cái kết không ai ngờ tới!" },
     { line1: "SỰ THẬT GÂY SỐC", line2: short },
@@ -96,6 +123,10 @@ export function ThumbnailStudio() {
   const [downloadedVideos, setDownloadedVideos] = useState([]);
   const [videoPickerTab, setVideoPickerTab] = useState("outputs"); // outputs | downloads | local
   const [selectedVideoSrcKey, setSelectedVideoSrcKey] = useState("");
+  const [activeVideoMeta, setActiveVideoMeta] = useState(null);
+  const [resolvedSourceTitle, setResolvedSourceTitle] = useState("");
+  const [framePreviewUrl, setFramePreviewUrl] = useState("");
+  const [frameBusy, setFrameBusy] = useState(false);
   const [pickerVideoUrl, setPickerVideoUrl] = useState("");
   const [pickerDuration, setPickerDuration] = useState(0);
   const [pickerTime, setPickerTime] = useState(0);
@@ -107,6 +138,8 @@ export function ThumbnailStudio() {
   const [presetKey, setPresetKey] = useState("review");
   const [badge, setBadge] = useState(PRESETS.review.badge);
   const [badgeBg, setBadgeBg] = useState(PRESETS.review.badgeBg);
+  const [episodeBadge, setEpisodeBadge] = useState("");
+  const [episodeBg, setEpisodeBg] = useState("#f59e0b");
   const [line1, setLine1] = useState(PRESETS.review.line1);
   const [line2, setLine2] = useState(PRESETS.review.line2);
   const [line1Color, setLine1Color] = useState(PRESETS.review.line1Color);
@@ -177,6 +210,8 @@ export function ThumbnailStudio() {
       preset: presetKey,
       badge,
       badgeBg,
+      episodeBadge,
+      episodeBg,
       line1Color,
       line2Color,
       bgFrom,
@@ -204,6 +239,8 @@ export function ThumbnailStudio() {
     if (lay.preset && PRESETS[lay.preset]) setPresetKey(lay.preset);
     if (lay.badge !== undefined) setBadge(lay.badge);
     if (lay.badgeBg) setBadgeBg(lay.badgeBg);
+    if (lay.episodeBadge !== undefined) setEpisodeBadge(lay.episodeBadge);
+    if (lay.episodeBg) setEpisodeBg(lay.episodeBg);
     if (lay.line1Color) setLine1Color(lay.line1Color);
     if (lay.line2Color) setLine2Color(lay.line2Color);
     if (lay.bgFrom) setBgFrom(lay.bgFrom);
@@ -219,21 +256,44 @@ export function ThumbnailStudio() {
       setStudioStatus("Hãy kết nối Local Engine để AI tự viết chữ CTR hot.");
       return;
     }
-    const chosen = outputVideos.find((o) => `${o.channel || "default"}::${o.video_id}::${o.mode || "voiceover"}` === selectedOutputKey);
-    const titleSeed = chosen?.title || topicPrompt || line1 || "Review phim hot";
+    const chosenOutput = outputVideos.find((o) => `${o.channel || "default"}::${o.video_id}::${o.mode || "voiceover"}` === selectedOutputKey);
+    const meta = activeVideoMeta || (chosenOutput ? {
+      video_id: chosenOutput.video_id,
+      channel: chosenOutput.channel || "default",
+      mode: chosenOutput.mode || "voiceover",
+      source: "output",
+      title: chosenOutput.title || "",
+    } : null);
+    const titleSeed = resolvedSourceTitle || meta?.title || topicPrompt || line1 || "Review phim hot";
     setCtrBusy(true);
-    setStudioStatus("AI đang tạo chữ Thumbnail CTR hot…");
+    setStudioStatus("AI đang tham chiếu tên gốc nguồn & viết chữ CTR tự nhiên…");
     try {
       const res = await client.json("/api/studio/ctr-titles", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: titleSeed }),
+        body: JSON.stringify({
+          video_id: meta?.video_id || "",
+          channel: meta?.channel || "default",
+          source_title: titleSeed,
+          title: titleSeed,
+          episode_hint: episodeBadge.trim(),
+        }),
+        timeoutMs: 30000,
       });
-      const mainLine = (res?.titles?.[0] || titleSeed).toUpperCase().slice(0, 38);
-      const subLine = (res?.hook_3s || res?.titles?.[1] || "").slice(0, 48);
+      const mainLine = trimAtWord((res?.line1 || res?.titles?.[0] || titleSeed).toUpperCase(), 34);
+      const subLine = trimAtWord(res?.line2 || res?.hook_3s || res?.titles?.[1] || "", 46);
       if (mainLine) setLine1(mainLine);
       if (subLine) setLine2(subLine);
-      setStudioStatus("Đã tự điền dòng chữ CTR hot từ AI!");
+      if (res?.episode_badge) setEpisodeBadge(String(res.episode_badge));
+      if (res?.source_title) {
+        setResolvedSourceTitle(String(res.source_title));
+        setTopicPrompt(String(res.source_title));
+      }
+      setStudioStatus(
+        res?.source_title
+          ? `✓ Đã tạo chữ CTR từ tên gốc: “${trimAtWord(res.source_title, 54)}”`
+          : "✓ Đã tự điền dòng chữ CTR hot từ AI!"
+      );
     } catch (err) {
       setStudioStatus(`Không tạo được chữ CTR: ${err?.message || "Thử lại sau."}`);
     } finally {
@@ -332,9 +392,37 @@ export function ThumbnailStudio() {
       ctx.beginPath();
       ctx.roundRect(44, 42, boxW, boxH, 10);
       ctx.fill();
-      ctx.fillStyle = "#ffffff";
+      ctx.fillStyle = isLightHex(badgeBg) ? "#09090b" : "#ffffff";
       ctx.textBaseline = "middle";
       ctx.fillText(badge.trim(), 44 + padX, 42 + boxH / 2 + 2);
+      ctx.restore();
+    }
+
+    // 3b. Top-right Episode / Part badge (e.g. TẬP 1, TẬP 1-5, FULL TẬP)
+    if (episodeBadge.trim()) {
+      ctx.save();
+      const epText = episodeBadge.trim().toUpperCase();
+      ctx.font = "900 38px 'Segoe UI', Arial, sans-serif";
+      const textW = ctx.measureText(epText).width;
+      const padX = 24;
+      const boxW = textW + padX * 2;
+      const boxH = 60;
+      const boxX = W - 44 - boxW;
+      ctx.shadowColor = "rgba(0,0,0,0.65)";
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 4;
+      ctx.fillStyle = episodeBg;
+      ctx.beginPath();
+      ctx.roundRect(boxX, 42, boxW, boxH, 10);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = "rgba(255,255,255,0.45)";
+      ctx.stroke();
+      ctx.fillStyle = isLightHex(episodeBg) ? "#09090b" : "#ffffff";
+      ctx.textBaseline = "middle";
+      ctx.fillText(epText, boxX + padX, 42 + boxH / 2 + 2);
       ctx.restore();
     }
 
@@ -398,7 +486,51 @@ export function ThumbnailStudio() {
     }
   });
 
-  const captureFrameFromPickerVideo = ({ silent = false } = {}) => {
+  const fetchServerFrame = async (meta, tSec = -1, { silent = false } = {}) => {
+    if (!meta || !client) return false;
+    setFrameBusy(true);
+    try {
+      const qs = new URLSearchParams({
+        video_id: String(meta.video_id || ""),
+        channel: String(meta.channel || "default"),
+        mode: String(meta.mode || "voiceover"),
+        source: String(meta.source || "output"),
+        t: String(tSec),
+      });
+      const res = await client.json(`/api/studio/thumbnail/frame?${qs.toString()}`, { timeoutMs: 25000 });
+      if (res?.image_data_url) {
+        setFramePreviewUrl(res.image_data_url);
+        const img = new window.Image();
+        img.onload = () => setBgImage(img);
+        img.src = res.image_data_url;
+        if (typeof res.duration === "number" && res.duration > 0) setPickerDuration(res.duration);
+        if (typeof res.t === "number" && res.t >= 0) setPickerTime(res.t);
+        if (res.source_title) {
+          setResolvedSourceTitle(String(res.source_title));
+          setTopicPrompt(String(res.source_title));
+        }
+        if (res.episode_badge && !episodeBadge.trim()) {
+          setEpisodeBadge(String(res.episode_badge));
+        }
+        if (!silent) {
+          setStudioStatus(`✓ Đã cắt khung hình HD tại ${formatTimecode(res.t || 0)} làm nền Thumbnail 1280×720!`);
+        }
+        return true;
+      }
+      if (!silent) setStudioStatus("Không cắt được khung hình từ video này.");
+      return false;
+    } catch (err) {
+      if (!silent) setStudioStatus(`Lỗi cắt khung hình: ${err?.message || "Thử lại sau."}`);
+      return false;
+    } finally {
+      setFrameBusy(false);
+    }
+  };
+
+  const captureFrameFromPickerVideo = async ({ silent = false } = {}) => {
+    if (videoPickerTab !== "local" && activeVideoMeta) {
+      return await fetchServerFrame(activeVideoMeta, pickerTime, { silent });
+    }
     const el = pickerVideoRef.current;
     if (!el || !el.videoWidth || !el.videoHeight) {
       if (!silent) setStudioStatus("Video chưa sẵn sàng để chụp khung hình.");
@@ -410,10 +542,11 @@ export function ThumbnailStudio() {
       c.height = el.videoHeight;
       c.getContext("2d").drawImage(el, 0, 0, c.width, c.height);
       const dataUrl = c.toDataURL("image/jpeg", 0.92);
+      setFramePreviewUrl(dataUrl);
       const img = new window.Image();
       img.onload = () => setBgImage(img);
       img.src = dataUrl;
-      if (!silent) setStudioStatus(`Đã lấy khung hình tại ${Math.round(el.currentTime || 0)}s làm nền Thumbnail 1280×720!`);
+      if (!silent) setStudioStatus(`✓ Đã lấy khung hình tại ${formatTimecode(el.currentTime || 0)} làm nền Thumbnail 1280×720!`);
       return true;
     } catch {
       if (!silent) setStudioStatus("Không chụp được khung hình từ video này.");
@@ -424,36 +557,31 @@ export function ThumbnailStudio() {
   const handleSelectLibraryVideo = async (key) => {
     setSelectedVideoSrcKey(key);
     setPickerVideoUrl("");
+    setFramePreviewUrl("");
     setPickerDuration(0);
     setPickerTime(0);
+    setActiveVideoMeta(null);
+    setResolvedSourceTitle("");
     if (!key || !client) return;
     if (videoPickerTab === "outputs") {
       setSelectedOutputKey(key);
       const [ch, vid, mode] = key.split("::");
       const found = outputVideos.find((o) => `${o.channel || "default"}::${o.video_id}::${o.mode || "voiceover"}` === key);
-      if (found?.title) {
-        setTopicPrompt(found.title);
-        setFileName(`${vid || "reupai"}-thumb`);
-      }
-      try {
-        const url = await client.mediaUrl(`/api/stream/${encodeURIComponent(vid)}?channel=${encodeURIComponent(ch || "default")}&mode=${encodeURIComponent(mode || "voiceover")}`, { refresh: true });
-        if (url) setPickerVideoUrl(url);
-      } catch {
-        setStudioStatus("Chưa mở được luồng video thành phẩm.");
-      }
+      const meta = { video_id: vid, channel: ch || "default", mode: mode || "voiceover", source: "output", title: found?.title || "" };
+      setActiveVideoMeta(meta);
+      setFileName(`${vid || "reupai"}-thumb`);
+      if (found?.title) setTopicPrompt(found.title);
+      setStudioStatus("Đang cắt khung hình HD 1280×720 từ video…");
+      await fetchServerFrame(meta, -1);
     } else if (videoPickerTab === "downloads") {
       const [ch, vid] = key.split("::");
       const found = downloadedVideos.find((d) => `${d.channel || d.channel_key || "default"}::${d.video_id}` === key);
-      if (found?.title) {
-        setTopicPrompt(found.title);
-        setFileName(`${vid || "reupai"}-thumb`);
-      }
-      try {
-        const url = await client.mediaUrl(`/api/preview/source/${encodeURIComponent(vid)}?channel=${encodeURIComponent(ch || "default")}`, { refresh: true });
-        if (url) setPickerVideoUrl(url);
-      } catch {
-        setStudioStatus("Chưa mở được luồng video đã tải.");
-      }
+      const meta = { video_id: vid, channel: ch || "default", mode: "voiceover", source: "download", title: found?.title || "" };
+      setActiveVideoMeta(meta);
+      setFileName(`${vid || "reupai"}-thumb`);
+      if (found?.title) setTopicPrompt(found.title);
+      setStudioStatus("Đang cắt khung hình HD 1280×720 từ video đã tải…");
+      await fetchServerFrame(meta, -1);
     }
   };
 
@@ -463,10 +591,14 @@ export function ThumbnailStudio() {
     if (pickerVideoUrl && pickerVideoUrl.startsWith("blob:")) {
       URL.revokeObjectURL(pickerVideoUrl);
     }
+    setActiveVideoMeta(null);
+    setFramePreviewUrl("");
     const blobUrl = URL.createObjectURL(file);
     setPickerVideoUrl(blobUrl);
-    setTopicPrompt(file.name.replace(/\.[^.]+$/, ""));
-    setFileName(`${file.name.replace(/\.[^.]+$/, "")}-thumb`);
+    const cleanName = file.name.replace(/\.[^.]+$/, "");
+    setResolvedSourceTitle(cleanName);
+    setTopicPrompt(cleanName);
+    setFileName(`${cleanName}-thumb`);
     setStudioStatus(`Đã nạp video “${file.name}” — kéo thanh tua để chọn khung hình đẹp nhất!`);
   };
 
@@ -663,7 +795,88 @@ export function ThumbnailStudio() {
             <input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={handleUploadLocalVideo} style={{ fontSize: "11.5px" }} />
           )}
 
-          {pickerVideoUrl && (
+          {(videoPickerTab !== "local" && activeVideoMeta) && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              {framePreviewUrl ? (
+                <div style={{ position: "relative", borderRadius: "8px", overflow: "hidden", border: "1px solid rgba(255,255,255,0.12)", background: "#000" }}>
+                  <img src={framePreviewUrl} alt="Khung hình đã cắt" style={{ width: "100%", display: "block", aspectRatio: "16 / 9", objectFit: "cover" }} />
+                  <span style={{ position: "absolute", right: "6px", bottom: "6px", padding: "2px 6px", borderRadius: "5px", background: "rgba(0,0,0,0.78)", color: "#fff", fontSize: "10.5px", fontWeight: 700 }}>
+                    {formatTimecode(pickerTime)} / {formatTimecode(pickerDuration)}
+                  </span>
+                </div>
+              ) : (
+                <div style={{ aspectRatio: "16 / 9", borderRadius: "8px", background: "#0b0c10", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11.5px", color: "#94a3b8" }}>
+                  {frameBusy ? "Đang giải mã khung hình HD bằng FFmpeg…" : "Chưa có khung hình"}
+                </div>
+              )}
+
+              {pickerDuration > 0 && (
+                <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                  <input
+                    type="range"
+                    min={0}
+                    max={pickerDuration}
+                    step={0.5}
+                    value={pickerTime}
+                    style={{ accentColor: "#ef4444" }}
+                    onChange={(e) => setPickerTime(Number(e.target.value))}
+                    onMouseUp={(e) => fetchServerFrame(activeVideoMeta, Number(e.currentTarget.value))}
+                    onTouchEnd={() => fetchServerFrame(activeVideoMeta, pickerTime)}
+                  />
+                  <div style={{ display: "flex", gap: "4px", justifyContent: "space-between", alignItems: "center" }}>
+                    <span className="muted" style={{ fontSize: "10.5px" }}>Nhảy nhanh:</span>
+                    <div style={{ display: "flex", gap: "4px" }}>
+                      {[0.1, 0.25, 0.5, 0.75].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          disabled={frameBusy}
+                          onClick={() => {
+                            const t = Math.round(pickerDuration * pct * 10) / 10;
+                            setPickerTime(t);
+                            fetchServerFrame(activeVideoMeta, t);
+                          }}
+                          style={{ padding: "2px 6px", borderRadius: "5px", border: "1px solid rgba(255,255,255,0.14)", background: "rgba(255,255,255,0.04)", color: "#e2e8f0", fontSize: "10.5px", cursor: "pointer" }}
+                        >
+                          {Math.round(pct * 100)}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {resolvedSourceTitle && (
+                <div style={{ fontSize: "11px", color: "#cbd5e1", background: "rgba(255,255,255,0.03)", padding: "5px 8px", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.08)", wordBreak: "break-word" }}>
+                  <span style={{ color: "#94a3b8" }}>Tên gốc nguồn: </span>
+                  <strong>{resolvedSourceTitle}</strong>
+                </div>
+              )}
+
+              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={frameBusy}
+                  style={{ flex: 1, minHeight: "32px", fontSize: "11.5px", fontWeight: 700 }}
+                  onClick={() => fetchServerFrame(activeVideoMeta, pickerTime)}
+                >
+                  {frameBusy ? "Đang cắt khung hình…" : "📸 Lấy khung hình này làm nền"}
+                </button>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  style={{ minHeight: "32px", fontSize: "11.5px" }}
+                  disabled={ctrBusy || !connected}
+                  onClick={autoFillCtrForSelectedOutput}
+                >
+                  {ctrBusy ? "Đang viết…" : "🔥 AI viết CTR theo tên gốc"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {videoPickerTab === "local" && pickerVideoUrl && (
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
               <video
                 ref={pickerVideoRef}
@@ -671,7 +884,6 @@ export function ThumbnailStudio() {
                 muted
                 playsInline
                 controls
-                crossOrigin="anonymous"
                 style={{ width: "100%", maxHeight: "160px", borderRadius: "8px", background: "#000" }}
                 onLoadedMetadata={(e) => {
                   const dur = e.currentTarget.duration || 0;
@@ -701,27 +913,14 @@ export function ThumbnailStudio() {
                   }}
                 />
               )}
-              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  className="btn primary"
-                  style={{ flex: 1, minHeight: "32px", fontSize: "11.5px", fontWeight: 700 }}
-                  onClick={() => captureFrameFromPickerVideo()}
-                >
-                  📸 Lấy khung hình này làm nền
-                </button>
-                {videoPickerTab === "outputs" && selectedOutputKey && (
-                  <button
-                    type="button"
-                    className="btn secondary"
-                    style={{ minHeight: "32px", fontSize: "11.5px" }}
-                    disabled={ctrBusy || !connected}
-                    onClick={autoFillCtrForSelectedOutput}
-                  >
-                    {ctrBusy ? "Đang viết…" : "🔥 AI viết CTR"}
-                  </button>
-                )}
-              </div>
+              <button
+                type="button"
+                className="btn primary"
+                style={{ minHeight: "32px", fontSize: "11.5px", fontWeight: 700 }}
+                onClick={() => captureFrameFromPickerVideo()}
+              >
+                📸 Lấy khung hình này làm nền
+              </button>
             </div>
           )}
         </div>
@@ -735,12 +934,37 @@ export function ThumbnailStudio() {
         </label>
 
         <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-          <span>Nhãn góc trên (VD: REVIEW, FULL TẬP)</span>
+          <span>Nhãn góc trên trái (VD: REVIEW, ANIME, PHIM HAY)</span>
           <div style={{ display: "flex", gap: "6px" }}>
             <input value={badge} onChange={(e) => setBadge(e.target.value)} style={{ flex: 1, minHeight: "34px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0d0d10", color: "#f8fafc" }} />
             <input type="color" value={badgeBg} onChange={(e) => setBadgeBg(e.target.value)} style={{ width: "36px", height: "34px", borderRadius: "7px 2px 7px 2px", border: "none", cursor: "pointer" }} />
           </div>
         </label>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: "5px", fontSize: "12px" }}>
+          <span>Số tập / Phần — góc trên phải (VD: TẬP 1, TẬP 1-5, FULL TẬP)</span>
+          <div style={{ display: "flex", gap: "6px" }}>
+            <input
+              value={episodeBadge}
+              onChange={(e) => setEpisodeBadge(e.target.value)}
+              placeholder="Để trống nếu video lẻ, hoặc nhập TẬP 1-5…"
+              style={{ flex: 1, minHeight: "34px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0d0d10", color: "#f8fafc" }}
+            />
+            <input type="color" value={episodeBg} onChange={(e) => setEpisodeBg(e.target.value)} style={{ width: "36px", height: "34px", borderRadius: "7px 2px 7px 2px", border: "none", cursor: "pointer" }} />
+          </div>
+          <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+            {["TẬP 1", "TẬP 2", "TẬP 3", "TẬP 1-5", "TẬP 1-10", "FULL TẬP", ""].map((ep) => (
+              <button
+                key={ep || "clear"}
+                type="button"
+                onClick={() => setEpisodeBadge(ep)}
+                style={{ ...pillBtn(episodeBadge.toUpperCase() === ep && ep !== ""), padding: "2px 7px", fontSize: "10.5px" }}
+              >
+                {ep || "✕ Ẩn"}
+              </button>
+            ))}
+          </div>
+        </div>
 
         <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
           <span>Dòng chữ chính (Nổi bật)</span>
