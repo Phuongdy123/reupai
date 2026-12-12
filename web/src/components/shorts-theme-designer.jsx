@@ -254,6 +254,7 @@ export function ShortsThemeDesigner({ value, onChange, client, connected }) {
           prompt: aiPrompt.trim() || theme.top_title || "Shorts nổi bật thu hút",
           video_title: theme.top_title || "",
         }),
+        timeoutMs: 45000,
       });
       if (res?.theme) {
         patch({ ...res.theme, enabled: true });

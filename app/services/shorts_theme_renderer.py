@@ -410,12 +410,12 @@ def generate_ai_shorts_theme(prompt: str = "", video_title: str = "") -> dict[st
         "video_height": 700,
     }
 
-    # Try Gemini to craft viral Vietnamese badge/title/caption if connected
+    # Try fast AI (Groq first if configured -> fast Gemini lite -> fallback) with strict timeout
     try:
+        from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
         from services import translator
 
-        if not translator._is_offline_mode() and (translator.OAUTH_CREDENTIALS or translator.client is not None):
-            ai_prompt = f"""Bạn là chuyên gia thiết kế bìa Shorts/TikTok 9:16 triệu view.
+        ai_prompt = f"""Bạn là chuyên gia thiết kế bìa Shorts/TikTok 9:16 triệu view.
 Ý tưởng người dùng: {raw_prompt or "Review phim / Shorts nổi bật"}
 Tiêu đề video: {raw_title or "(Chưa có)"}
 
@@ -426,20 +426,48 @@ Hãy trả về JSON gồm:
 - "bottom_sub": tên thương hiệu ngắn (vd: "@KenhReviewHot")
 - "preset_id": chọn 1 trong ["cinema_red", "gaming_gold", "xianxia_jade", "boss_luxury", "anime_pop"]
 Chỉ trả JSON hợp lệ, không Markdown."""
-            model_name = translator.GEMINI_MODELS[0]
-            resp_text = (
-                translator._oauth_generate_content(model_name, ai_prompt)
-                if translator.OAUTH_CREDENTIALS
-                else translator.client.models.generate_content(
-                    model=model_name,
-                    contents=ai_prompt,
-                    config=translator.types.GenerateContentConfig(
-                        temperature=0.5,
-                        response_mime_type="application/json",
-                    ),
-                ).text
-            )
-            cleaned = (resp_text or "").strip()
+
+        def _call_fast_ai() -> str:
+            if translator._get_groq_api_key():
+                try:
+                    return translator._groq_generate_content(ai_prompt)
+                except Exception:
+                    pass
+            if translator.OAUTH_CREDENTIALS or translator.client is not None:
+                candidates = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", *translator.GEMINI_MODELS]
+                for model_name in dict.fromkeys(candidates):
+                    if not model_name or translator._is_model_exhausted(model_name):
+                        continue
+                    try:
+                        text = (
+                            translator._oauth_generate_content(model_name, ai_prompt)
+                            if translator.OAUTH_CREDENTIALS
+                            else translator.client.models.generate_content(
+                                model=model_name,
+                                contents=ai_prompt,
+                                config=translator.types.GenerateContentConfig(
+                                    temperature=0.5,
+                                    response_mime_type="application/json",
+                                ),
+                            ).text
+                        )
+                        if text and str(text).strip():
+                            return str(text)
+                    except Exception:
+                        continue
+            return ""
+
+        resp_text = ""
+        if not translator._is_offline_mode():
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                fut = pool.submit(_call_fast_ai)
+                try:
+                    resp_text = fut.result(timeout=14)
+                except FuturesTimeoutError:
+                    resp_text = ""
+
+        if resp_text:
+            cleaned = resp_text.strip()
             if cleaned.startswith("```"):
                 cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
                 cleaned = re.sub(r"\s*```$", "", cleaned)
