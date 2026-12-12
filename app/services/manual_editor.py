@@ -88,6 +88,19 @@ def _even(n: float, minimum: int = 2) -> int:
     return val if val % 2 == 0 else val + 1
 
 
+SHORTS_SLOTS = (608, 1080, 1352)
+
+
+def shorts_slot_filter(height: int, fit: bool = False) -> str:
+    """Use the same crop for a Studio still and the moving video in the centre."""
+    if height not in SHORTS_SLOTS:
+        raise ValueError("Chiều cao khung video không hợp lệ.")
+    if fit:
+        return (f"scale=1080:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+                f"pad=1080:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1")
+    return f"scale=1080:{height}:force_original_aspect_ratio=increase,crop=1080:{height},setsar=1"
+
+
 def _resolve_target_dimensions(src_w: int, src_h: int, aspect_ratio: str, resolution: str) -> tuple[int, int]:
     ratio = str(aspect_ratio or "original").strip().lower()
     res = str(resolution or "original").strip().lower()
@@ -411,7 +424,20 @@ def build_manual_edit_ffmpeg_cmd(
 
     # Step C: Canvas Aspect Ratio & Background Fill
     bg_mode = str(project.get("bg_mode") or "blur_bg").strip().lower()
-    if bg_mode == "crop":
+    if bg_mode == "shorts_panels":
+        # The Studio endpoint passes validated PNG bytes, never a browser-supplied path.
+        panel = project.get("panel_png")
+        if not isinstance(panel, bytes) or (out_w, out_h) != (1080, 1920):
+            raise ValueError("Thiếu nền Shorts 1080×1920.")
+        panel_path = work_dir / "panels.png"
+        panel_path.write_bytes(panel)
+        inputs.extend(["-i", str(panel_path)])
+        height = project["slot_height"]
+        scale = shorts_slot_filter(height, project["fit"])
+        fc.append(f"{v_cur}{scale},pad=1080:1920:0:{(1920 - height) // 2}[slot]")
+        fc.append(f"[slot][{extra_input_idx}:v]overlay=0:0:repeatlast=1[vcan]")
+        v_cur = "[vcan]"
+    elif bg_mode == "crop":
         fc.append(f"{v_cur}scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},setsar=1[vcan]")
         v_cur = "[vcan]"
     elif bg_mode == "black":
@@ -626,9 +652,11 @@ class ManualEditJobManager:
         mode: str,
         project: dict[str, Any],
         replace_target: Path | None = None,
+        shorts_dir: Path | None = None,
+        remove_upload: bool = False,
     ) -> dict[str, Any]:
         task_id = uuid.uuid4().hex[:12]
-        out_dir = self.output_root()
+        out_dir = shorts_dir if shorts_dir is not None else self.output_root()
         out_path = out_dir / f"{task_id}_{re.sub(r'[^A-Za-z0-9_-]+', '_', video_id)[:40]}.mp4"
         record = {
             "task_id": task_id,
@@ -656,7 +684,7 @@ class ManualEditJobManager:
 
         thread = threading.Thread(
             target=self._run_worker,
-            args=(task_id, input_path, out_path, project, replace_target),
+            args=(task_id, input_path, out_path, project, replace_target, shorts_dir, remove_upload),
             name=f"manual-edit-{task_id}",
             daemon=True,
         )
@@ -675,6 +703,8 @@ class ManualEditJobManager:
         out_path: Path,
         project: dict[str, Any],
         replace_target: Path | None,
+        shorts_dir: Path | None = None,
+        remove_upload: bool = False,
     ) -> None:
         work_dir = Path(tempfile.mkdtemp(prefix=f"reup_medit_{task_id}_"))
         try:
@@ -730,6 +760,11 @@ class ManualEditJobManager:
                 raise RuntimeError(last_err or "Không xuất được video.")
 
             replaced = False
+            if shorts_dir is not None:
+                # The output scanner and publishers must never see a partial MP4.
+                final = shorts_dir / "final_sub.mp4"
+                out_path.replace(final)
+                out_path = final
             if replace_target is not None:
                 try:
                     replace_target.parent.mkdir(parents=True, exist_ok=True)
@@ -743,6 +778,7 @@ class ManualEditJobManager:
             self._update(
                 task_id,
                 status="done",
+                output_path=str(out_path),
                 progress=100,
                 stage="Hoàn tất xuất video!",
                 replaced_output=replaced,
@@ -760,6 +796,12 @@ class ManualEditJobManager:
             )
         finally:
             shutil.rmtree(work_dir, ignore_errors=True)
+            if remove_upload:
+                input_path.unlink(missing_ok=True)
+            if shorts_dir is not None and out_path.name != "final_sub.mp4":
+                out_path.unlink(missing_ok=True)
+                (shorts_dir / "shorts.json").unlink(missing_ok=True)
+                shorts_dir.rmdir()
 
 
 manual_edit_manager = ManualEditJobManager()

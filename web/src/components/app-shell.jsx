@@ -34,7 +34,7 @@ const pages = {
   "/studio/youtube": ["YouTube Studio", "Chọn lọc video ngang (16:9) & dài phù hợp để reup chuẩn YouTube"],
   "/studio/shorts": ["Shorts Studio", "Chọn lọc video ngắn & khung dọc (9:16) phù hợp làm YouTube Shorts"],
   "/studio/recap": ["AI Review Phim & Lịch Nội Dung", "Viết lại kịch bản Review 100% mới (Anti-Reuse) & lập kế hoạch đăng 14 ngày"],
-  "/studio/thumbnail": ["Thumbnail Studio", "Tạo thumbnail YouTube 1280×720 chuẩn safe-zone 12:34 & xem trước cỡ nhỏ"],
+  "/studio/thumbnail": ["Thumbnail Studio", "Thiết kế ảnh bìa YouTube, xuất Shorts 9:16 và đăng lên kênh liên kết"],
   "/downloads": ["Video đã tải", "Quản lý video nguồn đã tải và tiếp tục xử lý"],
   "/outputs": ["Thành phẩm", "Xem lại và tải video Vietsub / Voice đã hoàn tất"],
   "/favorites": ["Video yêu thích", "Những video đã đánh dấu trong thư viện local"],
@@ -253,7 +253,7 @@ function DesktopStatusBar() {
         <span>GPU: <strong style={{ color: "#cbd5e1", fontWeight: 600 }}>{gpuShort}</strong></span>
       </span>
       <span style={{ display: "inline-flex", alignItems: "center", gap: "12px", whiteSpace: "nowrap" }}>
-        <span>ReupAI v{version || "0.2.77"}</span>
+        <span>ReupAI v{version || "0.2.78"}</span>
         {mem.total_mb > 0 && <span>RAM: {(mem.used_mb / 1024).toFixed(1)} / {(mem.total_mb / 1024).toFixed(1)} GB</span>}
       </span>
     </Link>

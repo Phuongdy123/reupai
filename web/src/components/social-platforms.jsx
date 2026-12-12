@@ -498,6 +498,11 @@ export function MxhConnectionCompact({ youtube, social, onSelectPlatform, title 
                 <button type="button" className="btn secondary" onClick={() => social.connect(selected)}>
                   Kết nối lại
                 </button>
+                {selected === "facebook" && (
+                  <button type="button" className="btn secondary" onClick={() => setShowManualToken((prev) => !prev)}>
+                    {showManualToken ? "Ẩn ô dán Token" : "Đổi token Facebook"}
+                  </button>
+                )}
                 <button type="button" className="btn secondary" onClick={() => social.disconnect(selected)}>
                   Ngắt kết nối
                 </button>
@@ -527,6 +532,10 @@ export function MxhConnectionCompact({ youtube, social, onSelectPlatform, title 
           <input
             type="password"
             value={manualToken}
+            aria-label={selected === "facebook" ? "Facebook Access Token" : "TikTok Access Token"}
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={4096}
             onChange={(e) => setManualToken(e.target.value)}
             placeholder={selected === "facebook" ? "Dán Facebook Page Token (hoặc User Token từ Graph API Explorer)…" : "Dán TikTok Access Token…"}
             style={{ flex: "1 1 260px", minHeight: 34, padding: "0 10px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: 12 }}

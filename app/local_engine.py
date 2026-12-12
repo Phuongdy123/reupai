@@ -31,7 +31,7 @@ if str(APP_DIR) not in sys.path:
 os.environ.setdefault("REUP_LOCAL_ENGINE", "1")
 
 import uvicorn
-from fastapi import Depends, FastAPI, Form, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
@@ -121,7 +121,7 @@ from services.library_api import (
 from services.windows_distribution import distribution_info
 
 
-ENGINE_VERSION = "0.2.77"
+ENGINE_VERSION = "0.2.78"
 ENGINE_CAPABILITIES = {
     "verified_updates": not distribution_info()["managedUpdates"],
     "store_updates": distribution_info()["channel"] == "msix",
@@ -145,6 +145,7 @@ ENGINE_CAPABILITIES = {
     "subtitle_srt_export": True,
     "youtube_publishing": True,
     "gemini_thumbnail_artwork": True,
+    "thumbnail_shorts": True,
     "translation_model_selection": True,
     "social_publish": True,
     "subtitle_styles": True,
@@ -891,7 +892,8 @@ def social_connection_delete(provider: str, owner: str = Depends(youtube_owner))
 @app.post("/api/youtube/social/{provider}/destination")
 def social_destination(provider: str, payload: dict, owner: str = Depends(youtube_owner)):
     from services.social_publishing import destination
-    return _youtube_call(destination, provider, payload.get("token"))
+    target = _youtube_call(destination, provider, payload.get("token"))
+    return {"id": target["id"], "name": target["name"]}
 
 
 @app.post("/api/youtube/social/{provider}/publish")
@@ -3438,9 +3440,12 @@ def api_studio_thumbnail_frame(
     mode: str = "voiceover",
     source: str = "output",
     t: float = -1.0,
+    slot_height: int = 0,
+    fit: bool = False,
+    include_metadata: bool = True,
     _: bool = Depends(require_token),
 ):
-    """Extract a crisp 1280x720 JPEG frame via FFmpeg directly from local video (immune to HEVC/CORS issues)."""
+    """Extract a YouTube or Shorts preview frame directly from a local video."""
     import base64
     import subprocess as _sp
     from services.thumbnail_generator import _find_ffmpeg
@@ -3448,12 +3453,14 @@ def api_studio_thumbnail_frame(
     vid = validate_video_id(video_id)
     ch = validate_channel(channel)
     src_kind = str(source or "output").strip().lower()
-    if src_kind == "download":
-        target = local_source_for_process(ch, vid) or find_result_file(ch, vid, mode) or find_result_file(ch, vid, "voiceover") or find_result_file(ch, vid, "subtitle")
-    else:
-        target = find_result_file(ch, vid, mode) or find_result_file(ch, vid, "subtitle") or find_result_file(ch, vid, "voiceover") or local_source_for_process(ch, vid)
-    if not target or not Path(target).is_file():
-        raise HTTPException(status_code=404, detail="Không tìm thấy file video trên máy để cắt khung hình.")
+    target = _thumbnail_source(src_kind, ch, vid, mode)
+    frame_filter = "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720"
+    if slot_height:
+        from services.manual_editor import shorts_slot_filter
+        try:
+            frame_filter = shorts_slot_filter(slot_height, fit)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err)) from err
 
     ffmpeg_bin = _find_ffmpeg()
     if not ffmpeg_bin:
@@ -3481,7 +3488,7 @@ def api_studio_thumbnail_frame(
             "-frames:v",
             "1",
             "-vf",
-            "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
+            frame_filter,
             "-q:v",
             "2",
             "-f",
@@ -3503,7 +3510,7 @@ def api_studio_thumbnail_frame(
     if not raw:
         raise HTTPException(status_code=500, detail="FFmpeg không giải mã được khung hình từ video này.")
 
-    real_title = _resolve_real_source_title(vid)
+    real_title = _resolve_real_source_title(vid) if include_metadata else ""
     b64 = base64.b64encode(raw).decode("ascii")
     return {
         "ok": True,
@@ -3513,6 +3520,91 @@ def api_studio_thumbnail_frame(
         "source_title": real_title,
         "episode_badge": _extract_episode_badge(real_title),
     }
+
+
+def _thumbnail_source(source: str, channel: str, video_id: str, mode: str) -> Path:
+    if source == "download":
+        path = local_source_for_process(channel, video_id)
+    elif source == "output" and mode in {"subtitle", "voiceover"}:
+        path = find_result_file(channel, video_id, mode)
+    else:
+        raise HTTPException(status_code=400, detail="Hãy chọn video đã tải hoặc video thành phẩm.")
+    if not path or not Path(path).is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy video đã chọn. Hãy làm mới thư viện.")
+    return Path(path)
+
+
+@app.post("/api/studio/thumbnail/shorts")
+def render_thumbnail_shorts(
+    panels: UploadFile = File(...),
+    source: Literal["download", "output", "local"] = Form(...),
+    slot_height: int = Form(608),
+    fit: bool = Form(False),
+    video_id: str = Form(""),
+    channel: str = Form("default"),
+    mode: str = Form("subtitle"),
+    title: str = Form(""),
+    video: UploadFile | None = File(None),
+    _: bool = Depends(require_token),
+):
+    """Make a new library item. Publishing still requires the normal account confirmation."""
+    import io
+    import tempfile
+    from PIL import Image
+    from runtime_paths import get_temp_dir
+    from services.manual_editor import SHORTS_SLOTS, manual_edit_manager
+
+    if slot_height not in SHORTS_SLOTS:
+        raise HTTPException(status_code=400, detail="Chiều cao khung video không hợp lệ.")
+    try:
+        if not panels.size or panels.size > 8 * 1024 * 1024:
+            raise ValueError()
+        with Image.open(panels.file, formats=["PNG"]) as img:
+            if img.size != (1080, 1920):
+                raise ValueError()
+            overlay = img.convert("RGBA")
+            y = (1920 - slot_height) // 2
+            overlay.paste((0, 0, 0, 0), (0, y, 1080, y + slot_height))
+            buffer = io.BytesIO()
+            overlay.save(buffer, format="PNG")
+    except (ValueError, OSError, Image.DecompressionBombError) as err:
+        raise HTTPException(status_code=400, detail="Cần nền PNG 1080×1920 hợp lệ.") from err
+
+    if source == "local":
+        if not video or not video.size or video.size > 2 * 1024**3:
+            raise HTTPException(status_code=400, detail="Chọn video từ máy có dung lượng tối đa 2 GB.")
+        header = video.file.read(12)
+        video.file.seek(0)
+        if header[4:8] not in (b"ftyp", b"moov", b"mdat", b"wide") and not header.startswith(b"\x1aE\xdf\xa3"):
+            raise HTTPException(status_code=400, detail="Chọn video MP4, MOV hoặc WebM.")
+    else:
+        input_path = _thumbnail_source(source, validate_channel(channel), validate_video_id(video_id), mode)
+
+    short_id = "short_" + secrets.token_hex(10)
+    out_dir = job_dir_for("shorts", short_id)
+    out_dir.mkdir(parents=True, exist_ok=False)
+    upload = None
+    short_title = " ".join(title.split())[:160] or "Shorts 9:16"
+    try:
+        if source == "local":
+            with tempfile.NamedTemporaryFile(dir=get_temp_dir(), suffix=".video", delete=False) as tmp:
+                upload = input_path = Path(tmp.name)
+                shutil.copyfileobj(video.file, tmp, length=1024 * 1024)
+        (out_dir / "shorts.json").write_text(json.dumps({"title": short_title}, ensure_ascii=False), encoding="utf-8")
+        task = manual_edit_manager.start_render(
+            input_path=input_path, video_id=short_id, channel="shorts", mode="subtitle",
+            project={"aspect_ratio": "9:16", "resolution": "1080p", "bg_mode": "shorts_panels",
+                     "slot_height": slot_height, "fit": fit, "panel_png": buffer.getvalue()},
+            shorts_dir=out_dir, remove_upload=upload is not None,
+        )
+    except Exception:
+        if upload:
+            upload.unlink(missing_ok=True)
+        (out_dir / "shorts.json").unlink(missing_ok=True)
+        out_dir.rmdir()
+        raise
+    return {"task_id": task["task_id"], "item": {"video_id": short_id, "channel": "shorts",
+            "mode": "subtitle", "title": short_title, "mode_label": "Shorts 9:16", "asset_type": "video"}}
 
 
 @app.post("/api/studio/ctr-titles")
@@ -3824,7 +3916,7 @@ def studio_manual_edit_status(task_id: str, _: bool = Depends(require_token)):
     task = manual_edit_manager.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Không tìm thấy tác vụ xuất video thủ công.")
-    if task.get("status") == "done" and task.get("replaced_output"):
+    if task.get("status") == "done" and (task.get("replaced_output") or task.get("channel") == "shorts"):
         try:
             invalidate_library_scan_cache()
         except Exception:

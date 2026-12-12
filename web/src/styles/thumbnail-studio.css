@@ -1,0 +1,66 @@
+.ts-studio {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(318px, 1fr);
+  gap: 14px;
+  align-items: start;
+  color: var(--ds-text);
+}
+.ts-studio > section { min-width: 0; container-type: inline-size; }
+.ts-studio h2 { font-size: 20px; line-height: 1.3; }
+.ts-studio :is(input, select, textarea) { min-width: 0; max-width: 100%; }
+.ts-studio input[type=color] {
+  box-sizing: border-box; width: 36px; min-width: 36px; height: 32px;
+  padding: 2px !important; border-radius: 7px 2px 7px 2px; cursor: pointer;
+}
+.ts-studio input[type=range], .ts-delivery progress { width: 100%; accent-color: #ef4444; }
+.ts-studio .ts-switch, .ts-fit, .ts-platforms, .ts-panel-heading {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.ts-studio .ts-switch {
+  padding: 3px; border: 1px solid var(--ds-border); background: var(--ds-bg); border-radius: 10px 3px 10px 3px;
+}
+.ts-studio :is(.ts-switch, .ts-patterns) button {
+  appearance: none; border: 1px solid transparent; border-radius: 7px 2px 7px 2px;
+  color: var(--ds-text-secondary); background: transparent; padding: 6px 9px;
+  min-height: 30px; flex: 1; font: inherit; font-size: 12px; font-weight: 650; white-space: nowrap; cursor: pointer;
+}
+.ts-studio :is(.ts-switch, .ts-patterns) button:hover { background: var(--ds-surface-hover); color: var(--ds-text); }
+.ts-studio :is(.ts-switch, .ts-patterns) button[aria-pressed=true] {
+  background: rgb(239 68 68 / 14%); color: var(--ds-text); border-color: #ef4444;
+}
+.ts-studio .ts-switch button[aria-pressed=true] { background: #c61d29; color: white; }
+.ts-studio .ts-canvas {
+  width: 100%; height: auto; display: block; background: #09090b; box-sizing: border-box;
+  border: 1px solid var(--ds-border-strong); border-radius: 10px 3px 10px 3px;
+}
+.ts-portrait { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(250px, 1.1fr); align-items: center; gap: 16px; }
+.ts-portrait .ts-canvas { max-width: 286px; margin: auto; }
+.ts-panels, .ts-delivery, .ts-panels > div { display: grid; gap: 9px; font-size: 13px; }
+.ts-panels { gap: 15px; }
+.ts-studio .ts-panel-heading { flex-direction: row; align-items: center; }
+.ts-panel-heading span { margin-left: auto; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; font-size: 11px; }
+.ts-studio .ts-patterns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.ts-studio .ts-patterns button { padding: 5px 3px; border-color: var(--ds-border); font-size: 11px; }
+.ts-swatch { display: block; height: 32px; margin-bottom: 5px; border-radius: 5px 2px; }
+.ts-check { background-image: conic-gradient(#ffffff35 25%, transparent 0 50%, #ffffff35 0 75%, transparent 0); background-size: 16px 16px; }
+.ts-stripe { background-image: repeating-linear-gradient(135deg, #ffffff35 0 4px, transparent 4px 11px); }
+.ts-dots { background-image: radial-gradient(#ffffff70 1.4px, transparent 1.6px); background-size: 8px 8px; }
+.ts-studio .ts-fit { flex-direction: row; font-size: 12px; align-items: center; cursor: pointer; color: var(--ds-text-secondary); }
+.ts-studio .ts-fit input { width: 15px; height: 15px; min-height: 0; margin: 0; accent-color: #ef4444; }
+.ts-delivery { border-block: 1px solid var(--ds-border); padding-block: 12px; }
+.ts-destination { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.ts-destination strong { flex: none; }
+.ts-destination span { min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ds-text-secondary); font-size: 12px; }
+.ts-delivery > * { min-width: 0; overflow-wrap: anywhere; }
+.ts-delivery :is(small,p) { font-size: 12px; line-height: 1.5; margin: 4px 0; color: var(--ds-text-secondary); }
+.ts-delivery small[role=alert] { color: #ef4444; }
+.ts-studio .ts-platforms .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; font-size: 12px; flex: 1; }
+.ts-render { display: flex; gap: 14px; align-items: center; padding-bottom: 10px; border-bottom: 1px solid var(--ds-border); }
+.ts-render video { width: clamp(130px, 32%, 180px); aspect-ratio: 9 / 16; background: black; border-radius: 10px 3px 10px 3px; }
+.ts-render .btn { margin-top: 5px; }
+@container (max-width: 490px) {
+  .ts-portrait { grid-template-columns: 1fr; }
+  .ts-portrait .ts-canvas { max-width: 210px; }
+  .ts-render { flex-wrap: wrap; }
+}
+@media (max-width: 960px) { .ts-studio { grid-template-columns: 1fr; } }

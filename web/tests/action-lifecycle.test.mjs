@@ -32,7 +32,7 @@ test('engine requests retain their timeout when a lifetime signal is supplied', 
   mockFetch();
   try {
     const lifetime = new AbortController();
-    await assert.rejects(new LocalEngineClient().request('/api/test', { signal: lifetime.signal, timeoutMs: 15 }), /abort/i);
+    await assert.rejects(new LocalEngineClient().request('/api/test', { signal: lifetime.signal, timeoutMs: 15 }), { name: 'TimeoutError' });
     assert.equal(lifetime.signal.aborted, false);
   } finally { delete globalThis.window; }
 });

@@ -3084,6 +3084,9 @@ def _scan_outputs_library():
                 )
             )
 
+            short = {}
+            if channel_dir.name == "shorts" and video_id.startswith("short_"):
+                short = read_json_file(job_dir / "shorts.json") or {}
             candidates = [
                 ("srt", "SRT Song ngữ (Trung + Việt)", job_dir / "final_sub.srt"),
                 (
@@ -3123,7 +3126,7 @@ def _scan_outputs_library():
                         video_id,
 
                     "title":
-                        meta.get(
+                        short.get("title") or meta.get(
                             "title"
                         )
                         or video_id,
@@ -3141,7 +3144,7 @@ def _scan_outputs_library():
                         mode,
 
                     "mode_label":
-                        mode_label,
+                        "Shorts 9:16" if short else mode_label,
 
                     "size_bytes":
                         size,

@@ -654,7 +654,7 @@ export function SocialPublishDialog({
                           </small>
                         )}
                         <label>
-                          {provider === "facebook" ? "Page access token" : "TikTok access token"}
+                          {provider === "facebook" ? "Facebook Page hoặc User Access Token" : "TikTok access token"}
                           <input
                             type="password"
                             autoComplete="off"

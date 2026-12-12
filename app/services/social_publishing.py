@@ -37,6 +37,11 @@ def _result(response, platform):
         body = {}
     err_obj = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else {}
     err_msg = str(err_obj.get("message") or "").strip()
+    if platform == "Facebook" and str(err_obj.get("code")) == "190":
+        raise PermissionError("Facebook Access Token đã hết hạn hoặc không hợp lệ. Hãy kết nối lại.")
+    if platform == "Facebook" and str(err_obj.get("code")) in {"10", "200"}:
+        detail = f" ({err_msg[:140]})" if err_msg else ""
+        raise PermissionError(f"Facebook chưa cấp quyền truy cập Fanpage.{detail}")
     if response.status_code in {401, 403}:
         detail = f" ({err_msg[:140]})" if err_msg else ""
         raise PermissionError(f"{platform} từ chối token hoặc quyền đăng.{detail}")
@@ -54,18 +59,16 @@ def _result(response, platform):
     return result
 
 
-def _resolve_facebook_pages_from_user_token(token: str) -> list[dict]:
-    """If a user pastes a Facebook User Access Token, fetch managed Fanpages via /me/accounts."""
-    headers = _headers(token)
-    resp = httpx.get(
-        f"{FACEBOOK}/me/accounts",
-        headers=headers,
-        params={"fields": "id,name,access_token,category", "limit": "50"},
-        timeout=15,
-    )
-    if not resp.is_success:
-        return []
-    data = resp.json()
+def _facebook_get(path: str, headers: dict, **params):
+    try:
+        return httpx.get(f"{FACEBOOK}{path}", headers=headers, params=params, timeout=15)
+    except httpx.RequestError as error:
+        raise RuntimeError("Không kết nối được Facebook Graph API. Kiểm tra mạng rồi thử lại.") from error
+
+
+def _resolve_facebook_pages_from_user_token(headers: dict) -> list[dict]:
+    response = _facebook_get("/me/accounts", headers, fields="id,name,access_token", limit="50")
+    data = _result(response, "Facebook")
     pages = []
     for item in (data.get("data") or []):
         if not isinstance(item, dict):
@@ -80,24 +83,25 @@ def _resolve_facebook_pages_from_user_token(token: str) -> list[dict]:
 def destination(provider, token):
     headers = _headers(token)
     if provider == "facebook":
-        result = _result(
-            httpx.get(
-                f"{FACEBOOK}/me",
-                headers=headers,
-                params={"fields": "id,name,category,category_list"},
-                timeout=15,
-            ),
-            "Facebook",
-        )
-        is_page = bool(result.get("category") or result.get("category_list"))
-        if is_page and re.fullmatch(r"\d+", str(result.get("id", ""))):
-            return {"id": str(result["id"]), "name": str(result.get("name") or "Facebook Page")}
-        # Fallback: user may have pasted a Facebook User Access Token -> resolve managed Fanpages
-        pages = _resolve_facebook_pages_from_user_token(token)
+        response = _facebook_get("/me", headers, fields="id,name,category,category_list")
+        if response.is_success:
+            result = _result(response, "Facebook")
+            is_page = bool(result.get("category")) or "category_list" in result
+            if is_page and re.fullmatch(r"\d+", str(result.get("id", ""))):
+                return {"id": str(result["id"]), "name": str(result.get("name") or "Facebook Page")}
+        else:
+            # A valid User Token can return code 100 for a Page-only field.
+            try:
+                graph_error = response.json().get("error", {})
+            except (ValueError, AttributeError):
+                graph_error = {}
+            if not (response.status_code == 400 and isinstance(graph_error, dict) and str(graph_error.get("code")) == "100"):
+                _result(response, "Facebook")
+        pages = _resolve_facebook_pages_from_user_token(headers)
         if pages:
             first = pages[0]
             return {"id": first["id"], "name": first["name"], "_resolved_token": first["token"], "_resolved_pages": pages}
-        raise ValueError("Cần Page Access Token của Fanpage (hoặc User Token có quyền pages_show_list & pages_manage_posts).")
+        raise PermissionError("Facebook không trả về Fanpage nào. Hãy chọn Trang khi cấp quyền hoặc dùng Page Access Token. User Token cần quyền pages_show_list.")
     if provider == "tiktok":
         result = _result(httpx.get(f"{TIKTOK}/user/info/", headers=headers,
                                   params={"fields": "open_id,display_name"}, timeout=15), "TikTok")
@@ -272,16 +276,15 @@ def save_connection(owner: str, provider: str, payload: dict) -> dict:
     }
     if prov == "facebook":
         cleaned_pages = []
-        raw_pages = payload.get("pages") or resolved_pages or []
+        raw_pages = resolved_pages or payload.get("pages") or []
         for page in raw_pages:
             if not isinstance(page, dict):
                 continue
             pid = str(page.get("id") or "").strip()
             ptoken = str(page.get("token") or "").strip()
-            if pid and ptoken:
+            if re.fullmatch(r"\d+", pid) and pid != target["id"] and ptoken:
                 cleaned_pages.append({"id": pid, "name": str(page.get("name") or pid), "token": ptoken})
-        if not cleaned_pages:
-            cleaned_pages.append({"id": target["id"], "name": target["name"], "token": token})
+        cleaned_pages.insert(0, {"id": target["id"], "name": target["name"], "token": token})
         record["pages"] = cleaned_pages
     else:
         refresh_token = str(payload.get("refresh_token") or "").strip()
@@ -311,6 +314,8 @@ def select_page(owner: str, provider: str, page_id: str) -> dict:
         if not chosen:
             raise FileNotFoundError("Không tìm thấy Fanpage đã lưu.")
         target = destination("facebook", str(chosen["token"]))
+        if target["id"] != pid or "_resolved_token" in target:
+            raise PermissionError("Token không thuộc Fanpage đã chọn. Hãy kết nối lại Facebook.")
         updated = {
             **data,
             "token": str(chosen["token"]),
@@ -385,6 +390,8 @@ def start(owner, provider, payload, video: Path | None, *, account_token: str | 
     target = destination(provider, token)
     if target["id"] != payload.get("target_id"):
         raise PermissionError("Tài khoản đích đã thay đổi. Hãy kiểm tra lại trước khi gửi.")
+    if provider == "facebook":
+        token = target.get("_resolved_token", token)
     key = (owner, provider, request_id)
     with _lock:
         for old_key, job in list(_jobs.items()):

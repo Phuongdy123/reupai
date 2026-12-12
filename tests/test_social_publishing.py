@@ -4,12 +4,69 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 import uuid
+import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from services import social_publishing as social
 
 
 class SocialPublishingTests(unittest.TestCase):
+    def test_facebook_user_token_falls_back_to_managed_pages(self):
+        own_page = {"id": "123", "name": "Fanpage thử", "access_token": "fixture-page-token"}
+        responses = [
+            httpx.Response(400, json={"error": {"code": 100, "message": "Unknown field on node type User"}}),
+            httpx.Response(200, json={"data": [own_page]}),
+        ]
+        with patch.object(social.httpx, "get", side_effect=responses) as graph, \
+                patch.object(social, "_save_connection") as save:
+            status = social.save_connection("owner", "facebook", {"token": "fixture-user-token"})
+        self.assertEqual([call.args[0] for call in graph.call_args_list],
+                         [f"{social.FACEBOOK}/me", f"{social.FACEBOOK}/me/accounts"])
+        self.assertEqual(save.call_args.args[2]["token"], own_page["access_token"])
+        self.assertEqual(status["target"], {"id": "123", "name": "Fanpage thử"})
+        self.assertEqual(status["pages"], [status["target"]])
+        self.assertNotIn(own_page["access_token"], str(status))
+
+    def test_facebook_page_with_empty_categories_does_not_query_user_accounts(self):
+        response = httpx.Response(200, json={"id": "123", "name": "Fanpage mới", "category_list": []})
+        with patch.object(social.httpx, "get", return_value=response) as graph:
+            target = social.destination("facebook", "fixture-page-token")
+        graph.assert_called_once()
+        self.assertEqual(target, {"id": "123", "name": "Fanpage mới"})
+
+    def test_facebook_reports_expiry_before_trying_managed_pages(self):
+        response = httpx.Response(400, json={"error": {"code": 190}})
+        with patch.object(social.httpx, "get", return_value=response) as graph:
+            with self.assertRaisesRegex(PermissionError, "hết hạn"):
+                social.destination("facebook", "fixture-expired-token")
+        graph.assert_called_once()
+
+    def test_facebook_reports_permission_error_from_managed_pages(self):
+        responses = [
+            httpx.Response(400, json={"error": {"code": 100}}),
+            httpx.Response(400, json={"error": {"code": 200, "message": "Requires pages_show_list"}}),
+        ]
+        with patch.object(social.httpx, "get", side_effect=responses):
+            with self.assertRaisesRegex(PermissionError, "pages_show_list"):
+                social.destination("facebook", "fixture-user-token")
+
+    def test_legacy_facebook_publish_uses_resolved_page_token(self):
+        target = {"id": "123", "name": "Fanpage thử", "_resolved_token": "fixture-page-token"}
+        with patch.object(social, "destination", return_value=target), \
+                patch.object(social.threading, "Thread") as thread, \
+                patch.object(social, "_facebook", return_value={"state": "complete"}) as publish:
+            request_id = str(uuid.uuid4())
+            thread.side_effect = lambda *, target, **kwargs: Mock(start=target)
+            try:
+                result = social.start("owner", "facebook", {
+                    "confirmed": True, "request_id": request_id, "message": "Bài thử",
+                    "target_id": "123", "token": "fixture-user-token",
+                }, None)
+                self.assertEqual(result["state"], "complete")
+                publish.assert_called_once_with("fixture-page-token", "123", "Bài thử", None)
+            finally:
+                social._jobs.pop(("owner", "facebook", request_id), None)
+
     def test_publish_requires_confirmation_and_matching_destination(self):
         with patch.object(social, "destination", return_value={"id": "verified", "name": "Page"}) as target, \
                 patch.object(social.threading, "Thread") as thread:
