@@ -93,6 +93,13 @@ export function ThumbnailStudio() {
   const [savedLayouts, setSavedLayouts] = useState([]);
   const [layoutName, setLayoutName] = useState("");
   const [outputVideos, setOutputVideos] = useState([]);
+  const [downloadedVideos, setDownloadedVideos] = useState([]);
+  const [videoPickerTab, setVideoPickerTab] = useState("outputs"); // outputs | downloads | local
+  const [selectedVideoSrcKey, setSelectedVideoSrcKey] = useState("");
+  const [pickerVideoUrl, setPickerVideoUrl] = useState("");
+  const [pickerDuration, setPickerDuration] = useState(0);
+  const [pickerTime, setPickerTime] = useState(0);
+  const pickerVideoRef = useRef(null);
   const [selectedOutputKey, setSelectedOutputKey] = useState("");
   const [attachBusy, setAttachBusy] = useState(false);
   const [ctrBusy, setCtrBusy] = useState(false);
@@ -143,6 +150,10 @@ export function ThumbnailStudio() {
         const first = outs[0];
         setSelectedOutputKey(`${first.channel || "default"}::${first.video_id}::${first.mode || "voiceover"}`);
       }
+    }).catch(() => {});
+    client.json("/api/library/downloads").then((res) => {
+      const dls = Array.isArray(res?.videos) ? res.videos : (Array.isArray(res?.downloads) ? res.downloads : []);
+      setDownloadedVideos(dls);
     }).catch(() => {});
     client.json("/api/library/ui-state/thumb_layouts_v1").then((res) => {
       const remote = res?.value?.layouts;
@@ -387,6 +398,78 @@ export function ThumbnailStudio() {
     }
   });
 
+  const captureFrameFromPickerVideo = ({ silent = false } = {}) => {
+    const el = pickerVideoRef.current;
+    if (!el || !el.videoWidth || !el.videoHeight) {
+      if (!silent) setStudioStatus("Video chưa sẵn sàng để chụp khung hình.");
+      return false;
+    }
+    try {
+      const c = document.createElement("canvas");
+      c.width = el.videoWidth;
+      c.height = el.videoHeight;
+      c.getContext("2d").drawImage(el, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL("image/jpeg", 0.92);
+      const img = new window.Image();
+      img.onload = () => setBgImage(img);
+      img.src = dataUrl;
+      if (!silent) setStudioStatus(`Đã lấy khung hình tại ${Math.round(el.currentTime || 0)}s làm nền Thumbnail 1280×720!`);
+      return true;
+    } catch {
+      if (!silent) setStudioStatus("Không chụp được khung hình từ video này.");
+      return false;
+    }
+  };
+
+  const handleSelectLibraryVideo = async (key) => {
+    setSelectedVideoSrcKey(key);
+    setPickerVideoUrl("");
+    setPickerDuration(0);
+    setPickerTime(0);
+    if (!key || !client) return;
+    if (videoPickerTab === "outputs") {
+      setSelectedOutputKey(key);
+      const [ch, vid, mode] = key.split("::");
+      const found = outputVideos.find((o) => `${o.channel || "default"}::${o.video_id}::${o.mode || "voiceover"}` === key);
+      if (found?.title) {
+        setTopicPrompt(found.title);
+        setFileName(`${vid || "reupai"}-thumb`);
+      }
+      try {
+        const url = await client.mediaUrl(`/api/stream/${encodeURIComponent(vid)}?channel=${encodeURIComponent(ch || "default")}&mode=${encodeURIComponent(mode || "voiceover")}`, { refresh: true });
+        if (url) setPickerVideoUrl(url);
+      } catch {
+        setStudioStatus("Chưa mở được luồng video thành phẩm.");
+      }
+    } else if (videoPickerTab === "downloads") {
+      const [ch, vid] = key.split("::");
+      const found = downloadedVideos.find((d) => `${d.channel || d.channel_key || "default"}::${d.video_id}` === key);
+      if (found?.title) {
+        setTopicPrompt(found.title);
+        setFileName(`${vid || "reupai"}-thumb`);
+      }
+      try {
+        const url = await client.mediaUrl(`/api/preview/source/${encodeURIComponent(vid)}?channel=${encodeURIComponent(ch || "default")}`, { refresh: true });
+        if (url) setPickerVideoUrl(url);
+      } catch {
+        setStudioStatus("Chưa mở được luồng video đã tải.");
+      }
+    }
+  };
+
+  const handleUploadLocalVideo = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (pickerVideoUrl && pickerVideoUrl.startsWith("blob:")) {
+      URL.revokeObjectURL(pickerVideoUrl);
+    }
+    const blobUrl = URL.createObjectURL(file);
+    setPickerVideoUrl(blobUrl);
+    setTopicPrompt(file.name.replace(/\.[^.]+$/, ""));
+    setFileName(`${file.name.replace(/\.[^.]+$/, "")}-thumb`);
+    setStudioStatus(`Đã nạp video “${file.name}” — kéo thanh tua để chọn khung hình đẹp nhất!`);
+  };
+
   const handleUploadBg = (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -527,9 +610,124 @@ export function ThumbnailStudio() {
 
       {/* Right: Controls & Smart Hook Ideas */}
       <section className="panel" style={{ padding: "16px 18px", display: "flex", flexDirection: "column", gap: "12px" }}>
-        <strong style={{ fontSize: "13px" }}>Nội dung &amp; Ảnh nền</strong>
+        <strong style={{ fontSize: "13px" }}>Chọn Video tạo Thumbnail &amp; Ảnh nền</strong>
+
+        {/* Video Picker Box (Thành phẩm / Đã tải / File máy) */}
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "10px 12px", borderRadius: "10px", border: "1px solid rgb(239 68 68 / 32%)", background: "rgba(255,255,255,0.025)" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "4px" }}>
+            {[
+              ["outputs", `Thành phẩm (${outputVideos.length})`],
+              ["downloads", `Đã tải (${downloadedVideos.length})`],
+              ["local", "Video từ máy"],
+            ].map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => { setVideoPickerTab(k); setSelectedVideoSrcKey(""); }}
+                style={{ ...pillBtn(videoPickerTab === k), padding: "5px 4px", fontSize: "11px", textAlign: "center" }}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
+          {videoPickerTab === "outputs" && (
+            <select
+              value={selectedVideoSrcKey}
+              onChange={(e) => handleSelectLibraryVideo(e.target.value)}
+              style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
+            >
+              <option value="">Chọn 1 video Thành phẩm để cắt nền Thumbnail...</option>
+              {outputVideos.map((o) => {
+                const k = `${o.channel || "default"}::${o.video_id}::${o.mode || "voiceover"}`;
+                return <option key={k} value={k}>{o.title || o.video_id} ({o.mode})</option>;
+              })}
+            </select>
+          )}
+
+          {videoPickerTab === "downloads" && (
+            <select
+              value={selectedVideoSrcKey}
+              onChange={(e) => handleSelectLibraryVideo(e.target.value)}
+              style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
+            >
+              <option value="">Chọn 1 video Đã tải để cắt nền Thumbnail...</option>
+              {downloadedVideos.map((d) => {
+                const k = `${d.channel || d.channel_key || "default"}::${d.video_id}`;
+                return <option key={k} value={k}>{d.title || d.video_id}</option>;
+              })}
+            </select>
+          )}
+
+          {videoPickerTab === "local" && (
+            <input type="file" accept="video/mp4,video/webm,video/quicktime" onChange={handleUploadLocalVideo} style={{ fontSize: "11.5px" }} />
+          )}
+
+          {pickerVideoUrl && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              <video
+                ref={pickerVideoRef}
+                src={pickerVideoUrl}
+                muted
+                playsInline
+                controls
+                crossOrigin="anonymous"
+                style={{ width: "100%", maxHeight: "160px", borderRadius: "8px", background: "#000" }}
+                onLoadedMetadata={(e) => {
+                  const dur = e.currentTarget.duration || 0;
+                  setPickerDuration(dur);
+                  if (dur > 0) {
+                    const seekTo = Math.min(dur * 0.25, Math.max(0.5, dur - 0.5));
+                    e.currentTarget.currentTime = seekTo;
+                    setPickerTime(seekTo);
+                  }
+                }}
+                onSeeked={() => {
+                  if (!bgImage) captureFrameFromPickerVideo({ silent: true });
+                }}
+              />
+              {pickerDuration > 0 && (
+                <input
+                  type="range"
+                  min={0}
+                  max={pickerDuration}
+                  step={0.1}
+                  value={pickerTime}
+                  style={{ accentColor: "#ef4444" }}
+                  onChange={(e) => {
+                    const t = Number(e.target.value);
+                    setPickerTime(t);
+                    if (pickerVideoRef.current) pickerVideoRef.current.currentTime = t;
+                  }}
+                />
+              )}
+              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn primary"
+                  style={{ flex: 1, minHeight: "32px", fontSize: "11.5px", fontWeight: 700 }}
+                  onClick={() => captureFrameFromPickerVideo()}
+                >
+                  📸 Lấy khung hình này làm nền
+                </button>
+                {videoPickerTab === "outputs" && selectedOutputKey && (
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    style={{ minHeight: "32px", fontSize: "11.5px" }}
+                    disabled={ctrBusy || !connected}
+                    onClick={autoFillCtrForSelectedOutput}
+                  >
+                    {ctrBusy ? "Đang viết…" : "🔥 AI viết CTR"}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
         <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
-          <span>Ảnh nền (chọn ảnh từ máy)</span>
+          <span>Hoặc chọn ảnh nền từ máy</span>
           <div style={{ display: "flex", gap: "6px" }}>
             <input type="file" accept="image/*" onChange={handleUploadBg} style={{ fontSize: "11.5px", flex: 1 }} />
             {bgImage && <button type="button" className="btn" style={{ padding: "2px 8px", fontSize: "11px" }} onClick={() => setBgImage(null)}>Xóa nền</button>}
