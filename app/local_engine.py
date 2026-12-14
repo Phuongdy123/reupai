@@ -58,6 +58,7 @@ from web.server import (
     ProcessRequest,
     RenderEditRequest,
     SourceRequest,
+    SourceSearchRequest,
     AutoGlossaryExtractRequest,
     api_auto_extract_glossary,
     api_download,
@@ -68,6 +69,7 @@ from web.server import (
     api_process_stop,
     api_videos,
     api_videos_page,
+    api_videos_search,
     load_job_history,
     scan_downloaded_library,
     scan_outputs_library,
@@ -1274,6 +1276,11 @@ def videos(body: SourceRequest, _: bool = Depends(require_token)):
 @app.post("/api/videos/page")
 def videos_page(body: PageRequest, _: bool = Depends(require_token)):
     return api_videos_page(body)
+
+
+@app.post("/api/videos/search")
+def videos_search(body: SourceSearchRequest, _: bool = Depends(require_token)):
+    return api_videos_search(body, user_id=LOCAL_USER_ID)
 
 
 @app.get("/api/douyin/status")

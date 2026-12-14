@@ -931,7 +931,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             analyzeCharsBtn.textContent = 'Đang quét video bằng AI Vision…';
             if (charRosterStatus) charRosterStatus.textContent = 'Đang cắt khung hình lưới & phân tích giới tính + tên nhân vật…';
             try {
-                const res = await apiJson('/api/studio/analyze-characters', {
+                const res = await requestJson('/api/studio/analyze-characters', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({

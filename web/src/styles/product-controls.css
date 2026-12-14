@@ -1704,3 +1704,150 @@
         #videos .more-menu-panel {
             margin-top: 7px !important;
         }
+
+        /* =====================================================
+           FILTER CLEAR, ACTIVE SORT, ERROR BANNER & EMPTY STATE
+           ===================================================== */
+
+        .clear-filters-btn[hidden],
+        .source-error-banner[hidden] {
+            display: none !important;
+        }
+
+        .clear-filters-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+            padding: 0 11px !important;
+            border: 1px solid rgba(239, 100, 97, .38) !important;
+            border-radius: 10px !important;
+            background: rgba(239, 100, 97, .10) !important;
+            color: #fecaca !important;
+            font-size: 12px !important;
+            font-weight: 700 !important;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        .clear-filters-btn:hover:not(:disabled) {
+            border-color: rgba(248, 113, 113, .62) !important;
+            background: rgba(239, 100, 97, .20) !important;
+            color: #ffffff !important;
+        }
+
+        .toolbar button[data-sort].active {
+            border-color: rgba(255, 255, 255, .45) !important;
+            background: rgba(255, 255, 255, .14) !important;
+            color: #ffffff !important;
+            font-weight: 700 !important;
+        }
+
+        .source-error-banner {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 14px;
+            flex-wrap: wrap;
+            margin-top: 10px;
+            padding: 12px 14px;
+            border: 1px solid rgba(239, 100, 97, .42);
+            border-radius: 10px 3px 10px 3px;
+            background: linear-gradient(135deg, rgba(127, 29, 29, .24), rgba(17, 24, 39, .92));
+            color: #fee2e2;
+        }
+
+        .source-error-banner.is-warn {
+            border-color: rgba(245, 158, 11, .42);
+            background: linear-gradient(135deg, rgba(120, 53, 15, .24), rgba(17, 24, 39, .92));
+            color: #fef3c7;
+        }
+
+        .source-error-banner-body {
+            flex: 1 1 320px;
+            min-width: 0;
+        }
+
+        .source-error-banner-title {
+            font-size: 13px;
+            font-weight: 800;
+            line-height: 1.35;
+        }
+
+        .source-error-banner-detail {
+            margin: 4px 0 0;
+            font-size: 12.5px;
+            line-height: 1.45;
+            opacity: .94;
+        }
+
+        .source-error-banner-hint {
+            margin: 5px 0 0;
+            font-size: 11.5px;
+            line-height: 1.45;
+            color: #cbd5e1;
+        }
+
+        .source-error-banner-countdown {
+            margin-top: 6px;
+            font-size: 11.5px;
+            font-weight: 700;
+            color: #fcd34d;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .source-error-banner-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            flex-shrink: 0;
+        }
+
+        .source-error-banner-actions .btn {
+            min-height: 34px !important;
+            padding: 0 12px !important;
+            font-size: 12px !important;
+        }
+
+        .empty.source-empty-card {
+            grid-column: 1 / -1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            min-height: 180px;
+            padding: 28px 20px;
+            border: 1px dashed rgba(148, 163, 184, .24);
+            border-radius: 12px 4px 12px 4px;
+            background: rgba(15, 23, 42, .45);
+            text-align: center;
+            color: #cbd5e1;
+        }
+
+        .source-empty-title {
+            font-size: 14px;
+            font-weight: 700;
+            color: #f8fafc;
+        }
+
+        .source-empty-sub {
+            font-size: 12.5px;
+            color: #94a3b8;
+        }
+
+        .source-empty-actions {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-top: 6px;
+        }
+
+        .source-empty-actions .btn {
+            min-height: 36px !important;
+            padding: 0 13px !important;
+            font-size: 12px !important;
+        }

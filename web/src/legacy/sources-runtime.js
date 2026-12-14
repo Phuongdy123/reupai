@@ -51,6 +51,22 @@ const pageCache = {};
 let sourceSyncPromise = null;
 let lastLoadedSourceUrl = '';
 let lastLoadedInputMode = 'channel';
+let sourceCachedCount = 0;
+
+// Cross-page search, request cancellation, and rate-limit banner state
+let searchDebounceTimer = null;
+let searchAbortController = null;
+let loadVideosAbortController = null;
+let loadPageAbortController = null;
+let activeLoadSeq = 0;
+let activeSearchSeq = 0;
+let activeSearchResult = null;
+let sourceRateLimitUntil = 0;
+let sourceRateLimitTimer = null;
+let sourceRateLimitSourceUrl = '';
+let sourceRateLimitBannerData = null;
+let cachePrewarmRunning = false;
+let syncBtnDefaultHtml = '';
 
 // =========================================================
 // V13 PERSISTENT LIBRARY STATE
@@ -82,6 +98,207 @@ let batchStopRequested = false;
 const isQueueWorkspace = Boolean(document.body?.dataset?.productRuntime === 'queue');
 const queuedVideoIds = new Set();
 let lastQueueSignature = '';
+
+function linkUnmountSignal(controller) {
+    if (!signal || !controller) return;
+    if (signal.aborted) {
+        controller.abort(signal.reason);
+        return;
+    }
+    signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
+}
+
+function sourceCooldownLabel(seconds) {
+    const remaining = Math.max(0, Math.ceil(Number(seconds) || 0));
+    const minutes = Math.floor(remaining / 60);
+    const secondsPart = String(remaining % 60).padStart(2, '0');
+    return minutes > 0 ? `${minutes}:${secondsPart}` : `${remaining}s`;
+}
+
+function clearSourceRateLimitCooldown() {
+    sourceRateLimitUntil = 0;
+    sourceRateLimitSourceUrl = '';
+    if (sourceRateLimitTimer) {
+        clearInterval(sourceRateLimitTimer);
+        sourceRateLimitTimer = null;
+    }
+    const button = document.getElementById('syncSourceBtn');
+    if (button && !loadVideosAbortController) {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        if (syncBtnDefaultHtml) {
+            button.innerHTML = syncBtnDefaultHtml;
+        }
+    }
+    const countdownEl = document.getElementById('sourceBannerCountdown');
+    if (countdownEl) {
+        countdownEl.textContent = 'Có thể thử đồng bộ lại ngay.';
+    }
+}
+
+function renderSourceRateLimitCooldown() {
+    const button = document.getElementById('syncSourceBtn');
+    const countdownEl = document.getElementById('sourceBannerCountdown');
+    const remainingMs = sourceRateLimitUntil - Date.now();
+
+    if (remainingMs <= 0) {
+        clearSourceRateLimitCooldown();
+        return;
+    }
+
+    const label = sourceCooldownLabel(remainingMs / 1000);
+    if (countdownEl) {
+        countdownEl.textContent = `Thời gian chờ gợi ý: ${label} (vẫn xem và tìm trong dữ liệu đã cache bình thường)`;
+    }
+    if (button && !loadVideosAbortController) {
+        if (!syncBtnDefaultHtml) {
+            syncBtnDefaultHtml = button.innerHTML;
+        }
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        button.innerHTML = `${uiIcon('clock', 15)} Thử lại sau ${label}`;
+    }
+}
+
+function setSourceRateLimitCooldown(seconds, sourceUrl = '') {
+    const safeSeconds = Math.max(0, Math.ceil(Number(seconds) || 0));
+    if (!safeSeconds) {
+        clearSourceRateLimitCooldown();
+        return;
+    }
+    sourceRateLimitUntil = Date.now() + (safeSeconds * 1000);
+    sourceRateLimitSourceUrl = sourceUrl || '';
+    if (sourceRateLimitTimer) {
+        clearInterval(sourceRateLimitTimer);
+    }
+    renderSourceRateLimitCooldown();
+    sourceRateLimitTimer = setInterval(renderSourceRateLimitCooldown, 1000);
+}
+
+if (signal) {
+    signal.addEventListener('abort', () => {
+        clearTimeout(searchDebounceTimer);
+        searchAbortController?.abort();
+        loadVideosAbortController?.abort();
+        loadPageAbortController?.abort();
+        clearSourceRateLimitCooldown();
+    }, { once: true });
+}
+
+function extractErrorPayload(error, fallbackMessage = 'Không thể đồng bộ nguồn video.') {
+    const resp = (error && typeof error.response === 'object' && error.response) ? error.response : {};
+    return {
+        detail: String(resp.detail || error?.message || fallbackMessage),
+        error_code: resp.error_code || (error?.status === 429 ? 'BILIBILI_RATE_LIMITED' : ''),
+        upstream_code: resp.upstream_code ?? null,
+        requires_auth: Boolean(resp.requires_auth),
+        retry_after_seconds: Number(resp.retry_after_seconds || 0),
+        action_hint: String(resp.action_hint || ''),
+        cached_available: Boolean(resp.cached_available),
+        cached_count: Number(resp.cached_count || 0),
+    };
+}
+
+function hideSourceErrorBanner() {
+    sourceRateLimitBannerData = null;
+    const banner = document.getElementById('sourceErrorBanner');
+    if (banner) {
+        banner.hidden = true;
+        banner.innerHTML = '';
+        banner.className = 'source-error-banner';
+    }
+}
+
+function renderSourceErrorBanner(payload = {}, sourceUrl = '') {
+    if (isQueueWorkspace) return;
+    const banner = document.getElementById('sourceErrorBanner');
+    if (!banner) return;
+
+    const code = String(payload.error_code || '');
+    const upstreamCode = payload.upstream_code;
+    const detail = cleanDouyinMessage(payload.detail || payload.warning || '');
+    const hint = String(payload.action_hint || '');
+    const retryAfter = Number(payload.retry_after_seconds || 0);
+    const hasCache = Boolean(
+        payload.cached_available
+        || Number(payload.cached_count || 0) > 0
+        || Object.keys(pageCache).length > 0
+        || currentVideos.length > 0
+    );
+
+    if (!detail && !code) {
+        hideSourceErrorBanner();
+        return;
+    }
+
+    sourceRateLimitBannerData = {
+        ...payload,
+        detail,
+        action_hint: hint,
+        cached_available: hasCache,
+        sourceUrl: sourceUrl || currentSourceUrl(),
+    };
+
+    let heading = 'Không thể đồng bộ nguồn video';
+    let toneClass = 'is-error';
+    if (code === 'BILIBILI_RISK_CONTROL' || upstreamCode === -352 || upstreamCode === -412 || upstreamCode === 412) {
+        heading = upstreamCode ? `Bilibili yêu cầu xác thực chống bot (${upstreamCode})` : 'Bilibili yêu cầu xác thực chống bot (-352)';
+        toneClass = 'is-risk';
+    } else if (code === 'BILIBILI_RATE_LIMITED' || payload.rate_limited) {
+        heading = 'Bilibili đang tạm giới hạn truy cập';
+        toneClass = 'is-warn';
+    } else if (code === 'SOURCE_NETWORK_ERROR') {
+        heading = 'Lỗi kết nối tới nguồn video';
+        toneClass = 'is-warn';
+    } else if (code === 'SOURCE_AUTH_REQUIRED') {
+        heading = 'Nguồn yêu cầu đăng nhập / cookie';
+        toneClass = 'is-risk';
+    }
+
+    const countdownActive = sourceRateLimitUntil > Date.now() || retryAfter > 0;
+    const remainingSec = sourceRateLimitUntil > Date.now()
+        ? Math.ceil((sourceRateLimitUntil - Date.now()) / 1000)
+        : Math.ceil(retryAfter);
+
+    banner.className = `source-error-banner ${toneClass}`;
+    banner.hidden = false;
+    banner.innerHTML = `
+        <div class="source-error-banner-body">
+            <div class="source-error-banner-title">${escapeHtml(heading)}</div>
+            <p class="source-error-banner-detail">${escapeHtml(detail)}</p>
+            ${hint ? `<p class="source-error-banner-hint">${escapeHtml(hint)}</p>` : ''}
+            ${countdownActive && remainingSec > 0
+                ? `<div id="sourceBannerCountdown" class="source-error-banner-countdown">Thời gian chờ gợi ý: ${escapeHtml(sourceCooldownLabel(remainingSec))} (vẫn xem và tìm trong dữ liệu đã cache bình thường)</div>`
+                : ''}
+        </div>
+        <div class="source-error-banner-actions">
+            <button type="button" class="btn primary" data-banner-action="retry">Thử đồng bộ lại</button>
+            ${hasCache ? `<button type="button" class="btn secondary" data-banner-action="show-cached">Xem dữ liệu đã cache</button>` : ''}
+            <button type="button" class="btn secondary" data-banner-action="dismiss" aria-label="Đóng thông báo">Đóng</button>
+        </div>
+    `;
+
+    banner.querySelector('[data-banner-action="retry"]')?.addEventListener('click', () => {
+        clearSourceRateLimitCooldown();
+        void loadVideos(true);
+    });
+    banner.querySelector('[data-banner-action="show-cached"]')?.addEventListener('click', () => {
+        if (!currentVideos.length && pageCache[1]) {
+            currentPage = 1;
+            currentVideos = [...pageCache[1]];
+            renderVideos();
+            updateSourceInfo('đang hiển thị dữ liệu đã cache');
+        }
+        scrollToVideoList();
+    });
+    banner.querySelector('[data-banner-action="dismiss"]')?.addEventListener('click', () => {
+        hideSourceErrorBanner();
+    });
+
+    if (retryAfter > 0 && sourceRateLimitUntil <= Date.now()) {
+        setSourceRateLimitCooldown(retryAfter, sourceUrl || currentSourceUrl());
+    }
+}
 
 function dispatchQueueUpdated(detail = {}) {
     try {
@@ -479,206 +696,530 @@ function getVideoById(
 }
 
 
-function getFilteredVideos() {
+function getFilterState() {
+    const q = (document.getElementById('searchInput')?.value || '').trim();
+    const status = document.getElementById('statusFilter')?.value || 'all';
+    return {
+        q,
+        status,
+        series_key: activeSeriesKey || '',
+        sort: currentSort === 'view' ? 'view' : 'new',
+    };
+}
 
-    const keyword = (
-        document
-        .getElementById(
-            'searchInput'
-        )
-        .value
-        .trim()
-        .toLowerCase()
-    );
+function hasActiveFilters() {
+    if (isQueueWorkspace) return false;
+    const { q, status, series_key } = getFilterState();
+    return Boolean(q || (status && status !== 'all') || series_key);
+}
 
-    const status = (
-        document
-        .getElementById(
-            'statusFilter'
-        )
-        .value
-    );
+function syncClearFiltersButton() {
+    const btn = document.getElementById('clearFiltersBtn');
+    if (!btn) return;
+    const active = hasActiveFilters();
+    btn.hidden = !active;
+    btn.disabled = !active;
+}
 
-    let videos = [
-        ...currentVideos
-    ];
+function syncSortButtons() {
+    const normalized = currentSort === 'view' ? 'view' : 'new';
+    for (const btn of document.querySelectorAll('.source-filter-row .toolbar button[data-sort]')) {
+        const isActive = btn.dataset.sort === normalized;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    }
+}
 
-    if (activeSeriesKey) {
-        videos = videos.filter(
-            video =>
-                video.series_key
-                === activeSeriesKey
-        );
+function allCachedPageVideos() {
+    const merged = new Map();
+    for (const pageNum of Object.keys(pageCache).sort((a, b) => Number(a) - Number(b))) {
+        const list = Array.isArray(pageCache[pageNum]) ? pageCache[pageNum] : [];
+        for (const video of list) {
+            if (!video || !video.video_id) continue;
+            const vid = String(video.video_id);
+            if (!merged.has(vid)) {
+                merged.set(vid, video);
+            }
+        }
+    }
+    if (!merged.size && currentView === 'source' && !activeSearchResult) {
+        for (const video of currentVideos) {
+            if (!video || !video.video_id) continue;
+            const vid = String(video.video_id);
+            if (!merged.has(vid)) {
+                merged.set(vid, video);
+            }
+        }
+    }
+    return Array.from(merged.values());
+}
+
+function filterAndSortVideoList(list, criteria = {}) {
+    const keyword = String(criteria.q || '').trim().toLowerCase();
+    const status = String(criteria.status || 'all');
+    const seriesKey = String(criteria.series_key || '');
+    const sort = criteria.sort === 'view' ? 'view' : 'new';
+
+    let videos = [...(Array.isArray(list) ? list : [])];
+
+    if (seriesKey) {
+        videos = videos.filter((video) => video.series_key === seriesKey);
     }
 
     if (keyword) {
-
-        videos = (
-            videos.filter(
-                video => {
-
-                    const haystack = (
-                        String(
-                            video.title
-                            || ''
-                        )
-                        + ' '
-                        + String(
-                            video.video_id
-                            || ''
-                        )
-                    )
-                    .toLowerCase();
-
-                    return (
-                        haystack.includes(
-                            keyword
-                        )
-                    );
-                }
-            )
-        );
+        videos = videos.filter((video) => {
+            const haystack = [
+                video.title,
+                video.video_id,
+                video.series_label,
+                video.series_name,
+                video.author_name,
+                video.uploader,
+                video.channel_name,
+                video.channel,
+            ]
+                .map((part) => String(part || ''))
+                .join(' ')
+                .toLowerCase();
+            return haystack.includes(keyword);
+        });
     }
 
-    if (
-        status
-        !== 'all'
-    ) {
-
-        videos = (
-            videos.filter(
-                video => {
-
-                    if (
-                        status
-                        === 'not_downloaded'
-                    ) {
-                        return (
-                            !video.downloaded
-                        );
-                    }
-
-                    if (
-                        status
-                        === 'downloaded'
-                    ) {
-                        return (
-                            !!video.downloaded
-                        );
-                    }
-
-                    if (
-                        status
-                        === 'processing'
-                    ) {
-                        return (
-                            !!video.processing
-                        );
-                    }
-
-                    if (
-                        status
-                        === 'subtitle'
-                    ) {
-                        return (
-                            !!video
-                            .has_subtitle_result
-                        );
-                    }
-
-                    if (
-                        status
-                        === 'voiceover'
-                    ) {
-                        return (
-                            !!video
-                            .has_voice_result
-                        );
-                    }
-
-                    if (
-                        status
-                        === 'failed'
-                    ) {
-                        return (
-                            video.db_status
-                            === 'failed'
-                        );
-                    }
-
-                    if (
-                        status
-                        === 'favorite'
-                    ) {
-                        return (
-                            !!video.favorite
-                        );
-                    }
-
-                    return true;
-                }
-            )
-        );
+    if (status !== 'all') {
+        videos = videos.filter((video) => {
+            if (status === 'not_downloaded') return !video.downloaded;
+            if (status === 'downloaded') return !!video.downloaded;
+            if (status === 'processing') return !!video.processing;
+            if (status === 'subtitle') return !!video.has_subtitle_result;
+            if (status === 'voiceover') return !!video.has_voice_result;
+            if (status === 'failed') return video.db_status === 'failed';
+            if (status === 'favorite') return !!video.favorite;
+            return true;
+        });
     }
 
-    if (
-        currentSort
-        === 'view'
-    ) {
-
-        videos.sort(
-            (a, b) =>
-                Number(
-                    b.play_count
-                    || 0
-                )
-                -
-                Number(
-                    a.play_count
-                    || 0
-                )
-        );
-
+    if (sort === 'view') {
+        videos.sort((a, b) => Number(b.play_count || 0) - Number(a.play_count || 0));
     } else {
-
-        videos.sort(
-            (a, b) =>
-                String(
-                    b.published_at
-                    || ''
-                )
-                .localeCompare(
-                    String(
-                        a.published_at
-                        || ''
-                    )
-                )
-        );
+        videos.sort((a, b) => String(b.published_at || '').localeCompare(String(a.published_at || '')));
     }
 
     return videos;
 }
 
+function resetChannelFilterState() {
+    clearTimeout(searchDebounceTimer);
+    searchAbortController?.abort();
+    searchAbortController = null;
+    activeSearchSeq += 1;
+    activeSearchResult = null;
+    activeSeriesKey = '';
 
-function setSort(
-    type
-) {
-
-    currentSort = type;
-
-    renderVideos();
+    const searchInput = document.getElementById('searchInput');
+    if (searchInput) searchInput.value = '';
+    const statusFilter = document.getElementById('statusFilter');
+    if (statusFilter) statusFilter.value = 'all';
+    const seriesSelect = document.getElementById('seriesSelect');
+    if (seriesSelect) seriesSelect.value = '';
+    if (typeof syncSaveSeriesButton === 'function') syncSaveSeriesButton();
+    syncClearFiltersButton();
 }
 
+function getFilteredVideos() {
+    if (isQueueWorkspace) {
+        const keyword = (document.getElementById('searchInput')?.value || '').trim().toLowerCase();
+        const status = document.getElementById('statusFilter')?.value || 'all';
+        return filterAndSortVideoList(currentVideos, {
+            q: keyword,
+            status,
+            series_key: activeSeriesKey,
+            sort: currentSort,
+        });
+    }
 
-function resetAndRender() {
+    if (currentView === 'source' && activeSearchResult && hasActiveFilters()) {
+        return [...currentVideos];
+    }
 
-    renderVideos();
+    const { q, status, series_key, sort } = getFilterState();
+    return filterAndSortVideoList(currentVideos, { q, status, series_key, sort });
 }
 
+async function searchSourceVideos(targetPage = 1) {
+    if (isQueueWorkspace || currentView !== 'source') return;
+
+    const rawUrl = currentSourceUrl();
+    const sourceUrl = rawUrl ? prepareSourceInput(rawUrl) : '';
+    const { q, status, series_key, sort } = getFilterState();
+    const requestedPage = Math.max(1, Number(targetPage) || 1);
+
+    if (!sourceUrl) {
+        activeSearchResult = null;
+        currentPage = 1;
+        renderVideos();
+        updateSourceInfo('Vui lòng nhập link nguồn');
+        return;
+    }
+
+    const seq = ++activeSearchSeq;
+    searchAbortController?.abort();
+    const controller = new AbortController();
+    linkUnmountSignal(controller);
+    searchAbortController = controller;
+
+    const info = document.getElementById('info');
+    if (info) {
+        info.className = 'info-line';
+        info.textContent = 'Đang tìm trong cache kênh...';
+    }
+    const videoList = document.getElementById('videos');
+    videoList?.setAttribute('aria-busy', 'true');
+
+    try {
+        const response = await window.reupEngineClient.request('/api/videos/search', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+                url: sourceUrl,
+                q,
+                status,
+                sort,
+                series_key,
+                page: requestedPage,
+                page_size: PAGE_SIZE,
+                known_videos: allCachedPageVideos(),
+            }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            const err = new Error(data.detail || `HTTP ${response.status}`);
+            err.status = response.status;
+            err.response = data;
+            throw err;
+        }
+        if (seq !== activeSearchSeq || controller.signal.aborted) return;
+
+        const videos = Array.isArray(data.videos) ? data.videos : [];
+        const matchedTotal = Math.max(0, Number(data.matched_total || 0));
+        const filteredTotalPages = Math.max(1, Number(data.total_pages || Math.ceil(matchedTotal / PAGE_SIZE) || 1));
+        const clampedPage = Math.max(1, Math.min(Number(data.page || requestedPage), filteredTotalPages));
+        const cachedCount = Number(data.cached_count ?? allCachedPageVideos().length);
+
+        currentPage = clampedPage;
+        currentVideos = videos;
+        sourceCachedCount = Math.max(sourceCachedCount, cachedCount);
+        if (data.total_is_exact === true && data.total !== null && data.total !== undefined) {
+            sourceTotal = Number(data.total);
+            updateTotalPages();
+        }
+        if (data.has_more !== undefined) {
+            remoteHasMore = !!data.has_more;
+        }
+
+        activeSearchResult = {
+            matched_total: matchedTotal,
+            total_pages: filteredTotalPages,
+            page: clampedPage,
+            page_size: Number(data.page_size || PAGE_SIZE),
+            cached_count: cachedCount,
+            total: data.total ?? sourceTotal,
+            total_is_exact: Boolean(data.total_is_exact || Number.isFinite(sourceTotal)),
+            has_more: Boolean(data.has_more ?? remoteHasMore),
+            unfetched_count: Math.max(0, Number(data.unfetched_count ?? (Number.isFinite(sourceTotal) && sourceTotal > cachedCount ? sourceTotal - cachedCount : 0))),
+            search_scope: data.search_scope || 'cached',
+            q,
+            status,
+            series_key,
+            sort,
+        };
+
+        await hydrateCurrentLibraryMeta();
+        if (seq !== activeSearchSeq || controller.signal.aborted) return;
+        renderVideos();
+        updateSourceInfo();
+        saveUiState();
+    } catch (error) {
+        if (error?.name === 'AbortError' || seq !== activeSearchSeq || controller.signal.aborted) return;
+
+        // Offline / older-Engine fallback across all cached pages in memory
+        const cachedPool = allCachedPageVideos();
+        const localMatched = filterAndSortVideoList(cachedPool, { q, status, series_key, sort });
+        const matchedTotal = localMatched.length;
+        const filteredTotalPages = Math.max(1, Math.ceil(matchedTotal / PAGE_SIZE));
+        const clampedPage = Math.max(1, Math.min(requestedPage, filteredTotalPages));
+        const cachedCount = Math.max(sourceCachedCount, cachedPool.length);
+        const unfetched = Number.isFinite(sourceTotal) && sourceTotal > cachedCount ? (sourceTotal - cachedCount) : 0;
+
+        currentPage = clampedPage;
+        currentVideos = localMatched.slice((clampedPage - 1) * PAGE_SIZE, clampedPage * PAGE_SIZE);
+        activeSearchResult = {
+            matched_total: matchedTotal,
+            total_pages: filteredTotalPages,
+            page: clampedPage,
+            page_size: PAGE_SIZE,
+            cached_count: cachedCount,
+            total: sourceTotal,
+            total_is_exact: Number.isFinite(sourceTotal),
+            has_more: remoteHasMore,
+            unfetched_count: unfetched,
+            search_scope: 'local_fallback',
+            q,
+            status,
+            series_key,
+            sort,
+        };
+        renderVideos();
+        updateSourceInfo('lọc cục bộ từ cache');
+        saveUiState();
+    } finally {
+        if (searchAbortController === controller) {
+            searchAbortController = null;
+            videoList?.removeAttribute('aria-busy');
+        }
+    }
+}
+
+async function restoreUnfilteredSourceView() {
+    activeSearchResult = null;
+    searchAbortController?.abort();
+    searchAbortController = null;
+    activeSearchSeq += 1;
+    currentPage = 1;
+
+    if (pageCache[1]) {
+        currentVideos = [...pageCache[1]];
+        updateTotalPages();
+        await hydrateCurrentLibraryMeta();
+        renderVideos();
+        updateSourceInfo();
+        saveUiState();
+        return;
+    }
+
+    const sourceUrl = currentSourceUrl();
+    if (sourceUrl) {
+        await loadVideos(false);
+    } else {
+        currentVideos = [];
+        renderVideos();
+        updateSourceInfo('Vui lòng nhập link nguồn');
+        saveUiState();
+    }
+}
+
+async function applySourceFilterChange() {
+    syncClearFiltersButton();
+    if (isQueueWorkspace) {
+        currentPage = 1;
+        renderVideos();
+        return;
+    }
+    if (currentView !== 'source') {
+        currentPage = 1;
+        renderVideos();
+        updateSourceInfo();
+        saveUiState();
+        return;
+    }
+    if (hasActiveFilters()) {
+        currentPage = 1;
+        await searchSourceVideos(1);
+    } else {
+        await restoreUnfilteredSourceView();
+    }
+}
+
+function handleSearchInput() {
+    syncClearFiltersButton();
+    if (isQueueWorkspace) {
+        currentPage = 1;
+        renderVideos();
+        return;
+    }
+    if (currentView !== 'source') {
+        currentPage = 1;
+        renderVideos();
+        updateSourceInfo();
+        saveUiState();
+        return;
+    }
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => {
+        void applySourceFilterChange();
+    }, 180);
+}
+
+function handleSearchKeydown(event) {
+    if (event?.key === 'Enter') {
+        event.preventDefault?.();
+        clearTimeout(searchDebounceTimer);
+        void applySourceFilterChange();
+    }
+}
+
+function clearFilters() {
+    clearTimeout(searchDebounceTimer);
+    resetChannelFilterState();
+    if (isQueueWorkspace) {
+        currentPage = 1;
+        renderVideos();
+        return;
+    }
+    if (currentView !== 'source') {
+        currentPage = 1;
+        renderVideos();
+        updateSourceInfo();
+        saveUiState();
+        return;
+    }
+    void restoreUnfilteredSourceView();
+}
+
+async function loadMorePagesIntoCache(maxPages = 5) {
+    if (cachePrewarmRunning || isQueueWorkspace || currentView !== 'source') return;
+    const rawUrl = currentSourceUrl();
+    const sourceUrl = rawUrl ? prepareSourceInput(rawUrl) : '';
+    if (!sourceUrl) return;
+
+    cachePrewarmRunning = true;
+    for (const btn of document.querySelectorAll('.prewarm-cache-btn')) {
+        btn.disabled = true;
+        btn.textContent = 'Đang tải thêm vào cache...';
+    }
+
+    const info = document.getElementById('info');
+    const maxAllowedPage = totalPages ? Math.max(1, Number(totalPages)) : 50;
+    const targetPages = [];
+    for (let p = 1; p <= maxAllowedPage && targetPages.length < maxPages; p += 1) {
+        if (!pageCache[p]) {
+            targetPages.push(p);
+        }
+    }
+    if (!targetPages.length && remoteHasMore) {
+        const cachedNums = Object.keys(pageCache).map(Number).filter(Number.isFinite);
+        const startNext = (cachedNums.length ? Math.max(...cachedNums) : 1) + 1;
+        for (let p = startNext; p <= maxAllowedPage && targetPages.length < maxPages; p += 1) {
+            targetPages.push(p);
+        }
+    }
+
+    let stoppedByRateLimit = false;
+    try {
+        for (const p of targetPages) {
+            if (signal?.aborted) break;
+            if (info) {
+                info.className = 'info-line';
+                info.textContent = `Đang tải thêm trang ${p} vào cache...`;
+            }
+            const response = await window.reupEngineClient.request('/api/videos/page', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url: sourceUrl, page: p, page_size: PAGE_SIZE }),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const err = new Error(data.detail || `Không lấy được trang ${p}.`);
+                err.status = response.status;
+                err.response = data;
+                const errPayload = extractErrorPayload(err);
+                if (errPayload.retry_after_seconds > 0) {
+                    setSourceRateLimitCooldown(errPayload.retry_after_seconds, sourceUrl);
+                }
+                renderSourceErrorBanner(errPayload, sourceUrl);
+                stoppedByRateLimit = true;
+                break;
+            }
+
+            const videos = Array.isArray(data.videos) ? data.videos : [];
+            if (data.total_is_exact === true && data.total !== null && data.total !== undefined) {
+                sourceTotal = Number(data.total);
+                updateTotalPages();
+            }
+            if (Number.isFinite(Number(data.cached_count))) {
+                sourceCachedCount = Math.max(sourceCachedCount, Number(data.cached_count));
+            }
+            if (videos.length === 0) {
+                remoteHasMore = false;
+                break;
+            }
+            pageCache[p] = videos;
+            sourceCachedCount = Math.max(sourceCachedCount, allCachedPageVideos().length);
+            if (data.rate_limited || data.error_code) {
+                renderSourceErrorBanner(data, sourceUrl);
+                stoppedByRateLimit = true;
+                break;
+            }
+            if (data.has_more === false) {
+                remoteHasMore = false;
+                break;
+            }
+        }
+        void loadSavedSources();
+        if (hasActiveFilters()) {
+            await searchSourceVideos(1);
+        } else if (!currentVideos.length && pageCache[1]) {
+            currentPage = 1;
+            currentVideos = [...pageCache[1]];
+            renderVideos();
+            updateSourceInfo(stoppedByRateLimit ? 'đã tải một phần vào cache' : 'đọc từ cache');
+        }
+    } catch (error) {
+        if (error?.name !== 'AbortError') {
+            renderSourceErrorBanner(extractErrorPayload(error, 'Không tải thêm được trang vào cache.'), sourceUrl);
+        }
+    } finally {
+        cachePrewarmRunning = false;
+        for (const btn of document.querySelectorAll('.prewarm-cache-btn')) {
+            btn.disabled = false;
+            btn.textContent = 'Tải thêm trang vào cache';
+        }
+    }
+}
+
+function setSort(type) {
+    currentSort = type === 'view' ? 'view' : 'new';
+    syncSortButtons();
+    if (isQueueWorkspace) {
+        renderVideos();
+        return;
+    }
+    if (currentView === 'source' && hasActiveFilters()) {
+        currentPage = 1;
+        void searchSourceVideos(1);
+        return;
+    }
+    renderVideos();
+    saveUiState();
+}
+
+function resetAndRender(immediate = true) {
+    syncClearFiltersButton();
+    if (isQueueWorkspace) {
+        currentPage = 1;
+        renderVideos();
+        return;
+    }
+    if (immediate) {
+        clearTimeout(searchDebounceTimer);
+        void applySourceFilterChange();
+    } else {
+        handleSearchInput();
+    }
+}
 
 function refreshDisplay() {
-
-    renderVideos();
+    if (isQueueWorkspace || currentView !== 'source') {
+        renderVideos();
+        return;
+    }
+    if (hasActiveFilters()) {
+        void searchSourceVideos(currentPage);
+    } else if (currentSourceUrl()) {
+        void loadPage(currentPage, true);
+    } else {
+        renderVideos();
+    }
 }
 
 
@@ -790,253 +1331,179 @@ function pageItems(
 
 
 function renderPagination() {
-    if (!currentVideos.length && !Object.keys(pageCache).length) {
-        const pages = document.getElementById('bottomPages');
-        const info = document.getElementById('pageInfo');
-        if (pages) { pages.innerHTML = ''; pages.style.display = 'none'; }
-        if (info) info.textContent = '';
+    const root = document.getElementById('bottomPages');
+    const pageInfo = document.getElementById('pageInfo');
+    if (!root || !pageInfo) return;
+
+    const isFilteredSource = Boolean(
+        !isQueueWorkspace
+        && currentView === 'source'
+        && activeSearchResult
+        && hasActiveFilters()
+    );
+
+    if (isFilteredSource) {
+        const matchedTotal = Number(activeSearchResult.matched_total || 0);
+        const filteredTotalPages = Math.max(1, Number(activeSearchResult.total_pages || 1));
+
+        if (matchedTotal === 0 || currentVideos.length === 0) {
+            root.innerHTML = '';
+            root.style.display = 'none';
+            pageInfo.textContent = 'Trang 1 / 1 · 0 kết quả';
+            return;
+        }
+
+        root.innerHTML = '';
+        root.style.display = 'flex';
+
+        for (const item of pageItems(currentPage, filteredTotalPages)) {
+            if (item === 'dots') {
+                const dots = document.createElement('span');
+                dots.className = 'bottom-page-dots';
+                dots.textContent = '…';
+                root.appendChild(dots);
+                continue;
+            }
+            const button = document.createElement('button');
+            button.className = 'bottom-page-btn' + (Number(item) === Number(currentPage) ? ' active' : '');
+            button.type = 'button';
+            button.setAttribute('aria-label', `Trang ${item}`);
+            if (Number(item) === Number(currentPage)) {
+                button.setAttribute('aria-current', 'page');
+            }
+            button.dataset.page = String(item);
+            button.textContent = String(item);
+            button.onclick = () => loadPage(Number(item));
+            root.appendChild(button);
+        }
+
+        const start = (currentPage - 1) * PAGE_SIZE + 1;
+        const end = start + currentVideos.length - 1;
+        pageInfo.textContent = `Trang ${currentPage} / ${filteredTotalPages} · kết quả ${start}-${end} / ${matchedTotal}`;
         return;
     }
 
-
-    const root = (
-        document
-        .getElementById(
-            'bottomPages'
-        )
-    );
-
-    const pageInfo = (
-        document
-        .getElementById(
-            'pageInfo'
-        )
-    );
-
-    root.innerHTML =
-        '';
-
-    let effectiveTotalPages = (
-        totalPages
-    );
-
-    if (
-        !effectiveTotalPages
-    ) {
-
-        const cachedPages = (
-            Object.keys(
-                pageCache
-            )
-            .map(
-                value =>
-                    Number(
-                        value
-                    )
-            )
-            .filter(
-                value =>
-                    Number.isFinite(
-                        value
-                    )
-            )
-        );
-
-        const highestCached = (
-            cachedPages.length
-            ? Math.max(
-                ...cachedPages
-            )
-            : 1
-        );
-
-        const furthestRequested = Math.max(
-            highestCached,
-            currentPage,
-            Number(pendingPage) || 1,
-        );
-        // Totals are sometimes unavailable for a source. Keep a short window
-        // of direct page targets visible so users can jump to page 3+ without
-        // having to wait through every intermediate page.
-        effectiveTotalPages = remoteHasMore
-            ? furthestRequested + 3
-            : highestCached;
+    if (!isQueueWorkspace && currentView !== 'source') {
+        const filtered = getFilteredVideos();
+        root.innerHTML = '';
+        root.style.display = 'none';
+        if (!filtered.length) {
+            pageInfo.textContent = '';
+            return;
+        }
+        pageInfo.textContent = `Trang 1 / 1 · video 1-${filtered.length} / ${filtered.length}`;
+        return;
     }
 
-    effectiveTotalPages = Math.max(
-        1,
-        effectiveTotalPages
-    );
+    if (!currentVideos.length && !Object.keys(pageCache).length) {
+        root.innerHTML = '';
+        root.style.display = 'none';
+        pageInfo.textContent = '';
+        return;
+    }
 
-    root.style.display =
-        'flex';
+    root.innerHTML = '';
 
-    for (
-        const item
-        of pageItems(
-            currentPage,
-            effectiveTotalPages
-        )
-    ) {
+    let effectiveTotalPages = totalPages;
+    if (!effectiveTotalPages) {
+        const cachedPages = Object.keys(pageCache).map(Number).filter(Number.isFinite);
+        const highestCached = cachedPages.length ? Math.max(...cachedPages) : 1;
+        const furthestRequested = Math.max(highestCached, currentPage, Number(pendingPage) || 1);
+        effectiveTotalPages = remoteHasMore ? furthestRequested + 3 : highestCached;
+    }
 
-        if (
-            item === 'dots'
-        ) {
+    effectiveTotalPages = Math.max(1, effectiveTotalPages);
+    root.style.display = 'flex';
 
-            const dots = (
-                document
-                .createElement(
-                    'span'
-                )
-            );
-
-            dots.className =
-                'bottom-page-dots';
-
-            dots.textContent =
-                '…';
-
-            root.appendChild(
-                dots
-            );
-
+    for (const item of pageItems(currentPage, effectiveTotalPages)) {
+        if (item === 'dots') {
+            const dots = document.createElement('span');
+            dots.className = 'bottom-page-dots';
+            dots.textContent = '…';
+            root.appendChild(dots);
             continue;
         }
-
-        const button = (
-            document
-            .createElement(
-                'button'
-            )
+        const button = document.createElement('button');
+        button.className = (
+            'bottom-page-btn'
+            + (Number(item) === Number(currentPage) ? ' active' : '')
+            + (Number(item) === pendingPage ? ' is-pending' : '')
         );
-
-        button.className =
-            (
-                'bottom-page-btn'
-                + (
-                    Number(item)
-                    === Number(currentPage)
-                    ? ' active'
-                    : ''
-                )
-                + (
-                    Number(item) === pendingPage
-                    ? ' is-pending'
-                    : ''
-                )
-            );
-
         button.type = 'button';
         button.setAttribute('aria-label', `Trang ${item}`);
         if (Number(item) === Number(currentPage)) {
             button.setAttribute('aria-current', 'page');
         }
-
-        button.dataset.page =
-            String(
-                item
-            );
-
-        button.textContent =
-            String(
-                item
-            );
-
+        button.dataset.page = String(item);
+        button.textContent = String(item);
         if (Number(item) === Number(pendingPage)) {
             button.setAttribute('aria-busy', 'true');
         }
-
-        button.onclick =
-            () => loadPage(
-                Number(
-                    item
-                )
-            );
-
-        root.appendChild(
-            button
-        );
+        button.onclick = () => loadPage(Number(item));
+        root.appendChild(button);
     }
 
-    const firstVideo = (
-        (
-            currentPage - 1
-        )
-        * PAGE_SIZE
-        + 1
-    );
+    if (!currentVideos.length) {
+        pageInfo.textContent = Number.isFinite(sourceTotal)
+            ? `Trang ${currentPage} / ${effectiveTotalPages} · 0 / ${sourceTotal}`
+            : '';
+        return;
+    }
 
-    const lastVideo = (
-        firstVideo
-        + currentVideos.length
-        - 1
-    );
+    const firstVideo = (currentPage - 1) * PAGE_SIZE + 1;
+    const lastVideo = firstVideo + currentVideos.length - 1;
 
-    if (
-        Number.isFinite(
-            sourceTotal
-        )
-    ) {
-
-        pageInfo.textContent =
-            (
-                `Trang ${currentPage}`
-                + ` / ${effectiveTotalPages}`
-                + ` · video ${firstVideo}-${lastVideo}`
-                + ` / ${sourceTotal}`
-            );
-
+    if (Number.isFinite(sourceTotal)) {
+        pageInfo.textContent = `Trang ${currentPage} / ${effectiveTotalPages} · video ${firstVideo}-${lastVideo} / ${sourceTotal}`;
     } else {
-
-        pageInfo.textContent =
-            (
-                `Trang ${currentPage}`
-                + ` · ${currentVideos.length} video`
-            );
+        pageInfo.textContent = `Trang ${currentPage} · ${currentVideos.length} video`;
     }
 }
 
 
-function updateSourceInfo(
-    extraMessage = ''
-) {
+function updateSourceInfo(extraMessage = '') {
+    const info = document.getElementById('info');
+    if (!info) return;
 
-    const info = (
-        document
-        .getElementById(
-            'info'
-        )
+    const isFilteredSource = Boolean(
+        !isQueueWorkspace
+        && currentView === 'source'
+        && activeSearchResult
+        && hasActiveFilters()
     );
 
-    let text = (
-        `Trang ${currentPage}`
-    );
-
-    if (
-        Number.isFinite(
-            sourceTotal
-        )
-    ) {
-
-        text += (
-            ` · tổng ${sourceTotal} video`
-        );
+    if (isFilteredSource) {
+        const matchedTotal = Number(activeSearchResult.matched_total || 0);
+        const cachedCount = Math.max(Number(activeSearchResult.cached_count || 0), allCachedPageVideos().length);
+        const totalKnown = Number.isFinite(sourceTotal)
+            ? sourceTotal
+            : (activeSearchResult.total_is_exact && Number.isFinite(Number(activeSearchResult.total))
+                ? Number(activeSearchResult.total)
+                : null);
+        let text = Number.isFinite(totalKnown) && totalKnown > 0
+            ? `Tìm thấy ${matchedTotal} video phù hợp (trong ${cachedCount} video đã cache / tổng ${totalKnown} video)`
+            : `Tìm thấy ${matchedTotal} video phù hợp (trong ${cachedCount} video đã cache)`;
+        if (extraMessage) {
+            text += ` · ${extraMessage}`;
+        }
+        info.className = 'info-line';
+        info.textContent = text;
+        return;
     }
 
-    if (
-        extraMessage
-    ) {
-
-        text += (
-            ` · ${extraMessage}`
-        );
+    let text = `Trang ${currentPage}`;
+    if (Number.isFinite(sourceTotal)) {
+        text += ` · tổng ${sourceTotal} video`;
+    } else if (currentView === 'source' && sourceCachedCount > 0) {
+        text += ` · đã cache ${sourceCachedCount} video`;
     }
 
-    info.className =
-        'info-line';
+    if (extraMessage) {
+        text += ` · ${extraMessage}`;
+    }
 
-    info.textContent =
-        text;
+    info.className = 'info-line';
+    info.textContent = text;
 }
 
 
@@ -1219,23 +1686,19 @@ function scrollToVideoList() {
 }
 
 
-async function loadPage(
-    page,
-    force = false
-) {
+async function loadPage(page, force = false) {
+    if (isQueueWorkspace || currentView !== 'source') {
+        return;
+    }
 
-    page = Math.max(
-        1,
-        Number(
-            page
-        )
-        || 1
-    );
+    page = Math.max(1, Number(page) || 1);
 
-    if (
-        totalPages
-        && page > totalPages
-    ) {
+    if (hasActiveFilters()) {
+        await searchSourceVideos(page);
+        return;
+    }
+
+    if (totalPages && page > totalPages) {
         page = totalPages;
     }
 
@@ -1252,56 +1715,32 @@ async function loadPage(
         return;
     }
 
-    if (!force && page === currentPage) {
+    if (!force && page === currentPage && currentVideos.length > 0) {
         return;
     }
 
-    if (
-        !force
-        && pageCache[
-            page
-        ]
-    ) {
-
-        currentPage =
-            page;
-
-        currentVideos = [
-            ...pageCache[
-                page
-            ]
-        ];
-
+    if (!force && pageCache[page]) {
+        currentPage = page;
+        currentVideos = [...pageCache[page]];
+        await hydrateCurrentLibraryMeta();
         renderVideos();
-
-        updateSourceInfo(
-            'đọc từ cache'
-        );
-
+        updateSourceInfo('đọc từ cache');
+        saveUiState();
         scrollToVideoList();
-
         return;
     }
 
-    const sourceUrl = (
-        document
-        .getElementById(
-            'sourceUrl'
-        )
-        .value
-        .trim()
-    );
+    const rawUrl = document.getElementById('sourceUrl')?.value?.trim() || '';
+    const sourceUrl = rawUrl ? prepareSourceInput(rawUrl) : '';
+    const info = document.getElementById('info');
 
-    const info = (
-        document
-        .getElementById(
-            'info'
-        )
-    );
+    const seq = activeLoadSeq;
+    loadPageAbortController?.abort();
+    const controller = new AbortController();
+    linkUnmountSignal(controller);
+    loadPageAbortController = controller;
 
-    loadingPage =
-        true;
-
+    loadingPage = true;
     pendingPage = page;
     loadingPageNumber = page;
     const videoList = document.getElementById('videos');
@@ -1311,129 +1750,91 @@ async function loadPage(
 
     renderPagination();
 
-    const startNumber = (
-        (page - 1)
-        * PAGE_SIZE
-        + 1
-    );
-
-    const endNumber = (
-        page
-        * PAGE_SIZE
-    );
-
-    info.className =
-        'info-line';
-
-    info.textContent =
-        (
-            `Đang lấy trang ${page}`
-            + ` · video ${startNumber}-${endNumber}...`
-        );
+    const startNumber = (page - 1) * PAGE_SIZE + 1;
+    const endNumber = page * PAGE_SIZE;
+    if (info) {
+        info.className = 'info-line';
+        info.textContent = `Đang lấy trang ${page} · video ${startNumber}-${endNumber}...`;
+    }
 
     if (!keepCurrentVideos) renderVideoLoadingState();
     else scrollToVideoList();
 
     try {
+        const response = await window.reupEngineClient.request('/api/videos/page', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+                url: sourceUrl,
+                page,
+                page_size: PAGE_SIZE,
+                refresh: Boolean(force),
+            }),
+        });
 
-        const response = (
-            await window.reupEngineClient.request(
-                '/api/videos/page',
-                {
-                    method:
-                        'POST',
-
-                    headers: {
-                        'Content-Type':
-                            'application/json'
-                    },
-
-                    body:
-                        JSON.stringify({
-                            url:
-                                sourceUrl,
-
-                            page:
-                                page,
-
-                            page_size:
-                                PAGE_SIZE
-                        })
-                }
-            )
-        );
-
-        const data = (
-            await response.json()
-        );
-
-        if (
-            !response.ok
-        ) {
-
-            throw new Error(
-                data.detail
-                || (
-                    `Không lấy được trang ${page}.`
-                )
-            );
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            const err = new Error(data.detail || `Không lấy được trang ${page}.`);
+            err.status = response.status;
+            err.response = data;
+            throw err;
         }
 
-        const videos = (
-            data.videos
-            || []
-        );
+        if (seq !== activeLoadSeq || controller.signal.aborted) return;
 
-        if (
-            data.total_is_exact === true
-            && data.total !== null
-            && data.total !== undefined
-        ) {
+        const videos = data.videos || [];
 
-            sourceTotal = Number(
-                data.total
-            );
-
+        if (data.total_is_exact === true && data.total !== null && data.total !== undefined) {
+            sourceTotal = Number(data.total);
             updateTotalPages();
+        }
+        if (Number.isFinite(Number(data.cached_count))) {
+            sourceCachedCount = Math.max(sourceCachedCount, Number(data.cached_count));
         }
 
         remoteHasMore = data.has_more !== undefined
             ? !!data.has_more
             : videos.length === PAGE_SIZE;
         if (!remoteHasMore && pendingPage !== page && pendingPage > page) {
-            // The remote page confirmed this is the end; keep the last valid
-            // page visible instead of firing queued taps past the end.
             pendingPage = page;
         }
 
         if (videos.length === 0) {
             remoteHasMore = false;
-            const loadedPages = Object.keys(pageCache)
-                .map(Number)
-                .filter(Number.isFinite);
-            const lastAvailable = loadedPages.length
-                ? Math.max(...loadedPages)
-                : Math.max(1, currentPage - 1);
+            const loadedPages = Object.keys(pageCache).map(Number).filter(Number.isFinite);
+            const lastAvailable = loadedPages.length ? Math.max(...loadedPages) : Math.max(1, currentPage);
             totalPages = lastAvailable;
             const lastPageVideos = pageCache[lastAvailable];
             if (lastPageVideos) {
                 currentPage = lastAvailable;
                 currentVideos = [...lastPageVideos];
                 sourceTotal = (lastAvailable - 1) * PAGE_SIZE + lastPageVideos.length;
+                await hydrateCurrentLibraryMeta();
                 renderVideos();
                 updateSourceInfo('Đã đến trang cuối');
             }
             pendingPage = null;
-            info.className = 'info-line';
-            info.textContent = `Đã đến trang cuối (${lastAvailable}).`;
+            if (info) {
+                info.className = 'info-line';
+                info.textContent = `Đã đến trang cuối (${lastAvailable}).`;
+            }
             return;
         }
 
         pageCache[page] = videos;
+        sourceCachedCount = Math.max(sourceCachedCount, allCachedPageVideos().length);
 
-        // If the user tapped another page while this request was running,
-        // cache this response but keep the current cards visible until the
-        // newest requested page is ready.
+        if (data.rate_limited || data.error_code) {
+            if (Number(data.retry_after_seconds || 0) > 0) {
+                setSourceRateLimitCooldown(data.retry_after_seconds, sourceUrl);
+            }
+            renderSourceErrorBanner(data, sourceUrl);
+        } else if (!data.from_cache) {
+            clearSourceRateLimitCooldown();
+            hideSourceErrorBanner();
+        }
+
         if (pendingPage === page) {
             currentPage = page;
             currentVideos = [...videos];
@@ -1441,39 +1842,49 @@ async function loadPage(
                 sourceTotal = (page - 1) * PAGE_SIZE + videos.length;
                 updateTotalPages();
             }
+            await hydrateCurrentLibraryMeta();
+            if (seq !== activeLoadSeq || controller.signal.aborted) return;
             renderVideos();
             updateSourceInfo(
-                data.from_cache ? 'cache SQLite' : 'Bilibili'
+                data.warning || (data.from_cache ? 'cache SQLite' : 'Bilibili')
             );
+            saveUiState();
             if (!keepCurrentVideos) scrollToVideoList();
         }
 
-    } catch (
-        error
-    ) {
-
-        if (pendingPage === page) {
-            info.className = 'info-line warning';
-            info.textContent = `Lỗi: ${error.message}`;
+        if (!data.from_cache) {
+            void loadSavedSources();
         }
+    } catch (error) {
+        if (error?.name === 'AbortError' || seq !== activeLoadSeq || controller.signal.aborted) return;
 
+        const errPayload = extractErrorPayload(error, `Không lấy được trang ${page}.`);
+        if (errPayload.retry_after_seconds > 0) {
+            setSourceRateLimitCooldown(errPayload.retry_after_seconds, sourceUrl);
+        }
+        renderSourceErrorBanner({
+            ...errPayload,
+            cached_available: Boolean(errPayload.cached_available || currentVideos.length > 0 || Object.keys(pageCache).length > 0),
+        }, sourceUrl);
+
+        if (pendingPage === page && info) {
+            info.className = 'info-line warning';
+            info.textContent = currentVideos.length
+                ? `Không lấy được trang ${page}; đang giữ trang ${currentPage}. (${errPayload.detail})`
+                : `Lỗi: ${errPayload.detail}`;
+        }
     } finally {
-
-        const nextPage = pendingPage !== page
-            ? pendingPage
-            : null;
-
-        loadingPage =
-            false;
-
+        if (loadPageAbortController === controller) {
+            loadPageAbortController = null;
+        }
+        const nextPage = pendingPage !== page ? pendingPage : null;
+        loadingPage = false;
         pendingPage = null;
         loadingPageNumber = null;
         videoList?.classList.remove('is-page-loading');
         videoList?.removeAttribute('aria-busy');
-
         renderPagination();
-
-        if (nextPage && nextPage !== currentPage && remoteHasMore) {
+        if (nextPage && nextPage !== currentPage && remoteHasMore && seq === activeLoadSeq && !hasActiveFilters()) {
             void loadPage(nextPage);
         }
     }
@@ -1481,125 +1892,135 @@ async function loadPage(
 
 
 async function loadVideos(refresh = false) {
+    if (isQueueWorkspace) return;
+
+    currentView = 'source';
+    const videosEl = document.getElementById('videos');
+    if (videosEl) videosEl.classList.remove('tracked-sources-view');
+    setSidebarFavoriteActive(false);
+    setTrackedSidebarActive(false);
 
     const sourceUrl = prepareSourceInput(
-        document
-        .getElementById(
-            'sourceUrl'
-        )
-        .value
-        .trim()
+        document.getElementById('sourceUrl')?.value?.trim() || ''
     );
-
-    const inputMode = isDirectVideoInput(sourceUrl) ? 'video' : (
-        document
-        .getElementById(
-            'sourceInputMode'
-        )
-        ?.value
-        || 'channel'
-    );
+    const inputMode = isDirectVideoInput(sourceUrl)
+        ? 'video'
+        : (document.getElementById('sourceInputMode')?.value || 'channel');
 
     saveSourceSession();
 
-    const info = (
-        document
-        .getElementById(
-            'info'
-        )
-    );
+    const info = document.getElementById('info');
 
-    const canReuseCurrent = (
-        sourceUrl === lastLoadedSourceUrl
-        && inputMode === lastLoadedInputMode
-        && currentVideos.length > 0
-    );
+    // Snapshot full prior state BEFORE mutating anything so failures never wipe valid cached videos
+    const previousVideos = [...currentVideos];
+    const previousPageCache = {};
+    for (const [k, v] of Object.entries(pageCache)) {
+        previousPageCache[k] = Array.isArray(v) ? [...v] : v;
+    }
+    const previousCurrentPage = currentPage;
     const previousSourceTotal = sourceTotal;
     const previousTotalPages = totalPages;
     const previousRemoteHasMore = remoteHasMore;
+    const previousLastLoadedSourceUrl = lastLoadedSourceUrl;
+    const previousLastLoadedInputMode = lastLoadedInputMode;
+    const previousCachedCount = sourceCachedCount;
+    const previousActiveSearchResult = activeSearchResult;
 
-    info.className =
-        'info-line';
+    const isSameSource = Boolean(
+        sourceUrl
+        && previousLastLoadedSourceUrl
+        && normalizeSourceUrlClient(sourceUrl) === normalizeSourceUrlClient(previousLastLoadedSourceUrl)
+        && inputMode === previousLastLoadedInputMode
+    );
+    const canReuseCurrent = Boolean(
+        isSameSource
+        && (previousVideos.length > 0 || Object.keys(previousPageCache).length > 0)
+    );
 
-    info.textContent = refresh
-        ? 'Đang kiểm tra video mới...'
-        : 'Đang tải video nguồn...';
+    const seq = ++activeLoadSeq;
+    loadVideosAbortController?.abort();
+    loadPageAbortController?.abort();
+    searchAbortController?.abort();
+    const controller = new AbortController();
+    linkUnmountSignal(controller);
+    loadVideosAbortController = controller;
 
+    if (!isSameSource) {
+        resetChannelFilterState();
+        hideSourceErrorBanner();
+        clearSourceRateLimitCooldown();
+    } else {
+        hideDouyinAuthPrompt();
+    }
+
+    if (info) {
+        info.className = 'info-line';
+        info.textContent = refresh ? 'Đang kiểm tra video mới...' : 'Đang tải video nguồn...';
+    }
     hideDouyinAuthPrompt();
     syncQuickDouyinButton();
 
+    const syncButton = document.getElementById('syncSourceBtn');
+    if (syncButton) {
+        if (!syncBtnDefaultHtml) {
+            syncBtnDefaultHtml = syncButton.innerHTML;
+        }
+        syncButton.disabled = true;
+        syncButton.setAttribute('aria-busy', 'true');
+        syncButton.innerHTML = `${uiIcon('refresh', 15)} Đang kiểm tra...`;
+    }
+
     if (!canReuseCurrent) {
+        currentPage = 1;
         currentVideos = [];
+        activeSeriesKey = '';
+        activeSearchResult = null;
+        sourceTotal = null;
+        totalPages = null;
+        remoteHasMore = true;
+        sourceCachedCount = 0;
+        for (const key of Object.keys(pageCache)) {
+            delete pageCache[key];
+        }
         renderVideoLoadingState();
     }
 
-    currentPage =
-        1;
-
-    currentVideos =
-        [];
-
-    activeSeriesKey = '';
-
-    sourceTotal =
-        null;
-
-    totalPages =
-        null;
-
-    remoteHasMore =
-        true;
-
-    for (
-        const key
-        of Object.keys(
-            pageCache
-        )
-    ) {
-
-        delete pageCache[
-            key
-        ];
-    }
-
     try {
-
         if (inputMode === 'video') {
-
-            const response = await window.reupEngineClient.request(
-                '/api/library/direct/inspect',
-                {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                        url: sourceUrl,
-                        channel: 'default',
-                    }),
-                }
-            );
-
-            const data = await response.json();
-
+            const response = await window.reupEngineClient.request('/api/library/direct/inspect', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                signal: controller.signal,
+                body: JSON.stringify({ url: sourceUrl, channel: 'default' }),
+            });
+            const data = await response.json().catch(() => ({}));
             if (!response.ok) {
                 const detail = String(data.detail || '');
                 const isShortLink = /(?:^|\/\/)(?:[a-z0-9-]+\.)?(?:b23\.tv|v\.douyin\.com|vt\.tiktok\.com|vm\.tiktok\.com|fb\.watch|t\.co|xhslink\.com|dai\.ly)\//i.test(sourceUrl);
                 if (isShortLink && response.status === 400 && /kênh|playlist|mã video|một video/i.test(detail)) {
                     const modeEl = document.getElementById('sourceInputMode');
                     if (modeEl) modeEl.value = 'channel';
-                    // Fall through to channel loader below for short links pointing to a creator profile.
                 } else {
-                    throw new Error(detail || 'Không lấy được video.');
+                    const err = new Error(detail || 'Không lấy được video.');
+                    err.status = response.status;
+                    err.response = data;
+                    throw err;
                 }
             } else {
+                if (seq !== activeLoadSeq || controller.signal.aborted) return;
                 currentView = 'direct';
+                activeSearchResult = null;
                 currentVideos = [data.video];
+                currentPage = 1;
                 lastLoadedSourceUrl = sourceUrl;
                 lastLoadedInputMode = inputMode;
                 sourceTotal = 1;
                 totalPages = 1;
                 remoteHasMore = false;
+                clearSourceRateLimitCooldown();
+                hideSourceErrorBanner();
+                await hydrateCurrentLibraryMeta();
+                if (seq !== activeLoadSeq || controller.signal.aborted) return;
                 renderVideos();
                 updateSourceInfo('Đã nhận diện 1 video');
                 updateViewLabel('Video lẻ');
@@ -1611,105 +2032,81 @@ async function loadVideos(refresh = false) {
 
         currentView = 'source';
 
-        const response = (
-            await window.reupEngineClient.request(
-                '/api/videos',
-                {
-                    method:
-                        'POST',
+        const knownVideosSeed = canReuseCurrent
+            ? (previousPageCache[1] || previousVideos).slice(0, PAGE_SIZE)
+            : [];
 
-                    headers: {
-                        'Content-Type':
-                            'application/json'
-                    },
+        const response = await window.reupEngineClient.request('/api/videos', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+                url: sourceUrl,
+                limit: PAGE_SIZE,
+                refresh: !!refresh,
+                known_videos: knownVideosSeed,
+            }),
+        });
 
-                        body:
-                        JSON.stringify({
-                            url:
-                                sourceUrl,
-
-                            limit:
-                                PAGE_SIZE,
-
-                            refresh:
-                                !!refresh,
-
-                            known_videos:
-                                canReuseCurrent
-                                    ? currentVideos.slice(0, PAGE_SIZE)
-                                    : []
-                        })
-                }
-            )
-        );
-
-        const data = (
-            await response.json()
-        );
-
+        const data = await response.json().catch(() => ({}));
         if (!response.ok) {
-
-            throw new Error(
-                data.detail
-                || 'Không lấy được video.'
-            );
+            const err = new Error(data.detail || 'Không lấy được video.');
+            err.status = response.status;
+            err.response = data;
+            throw err;
         }
 
+        if (seq !== activeLoadSeq || controller.signal.aborted) return;
+
         const videos = data.videos || [];
-        if (
-            canReuseCurrent
-            && videos.length === 0
-            && !data.checked_remote
-        ) {
+
+        if (data.rate_limited || data.error_code) {
+            if (Number(data.retry_after_seconds || 0) > 0) {
+                setSourceRateLimitCooldown(data.retry_after_seconds, sourceUrl);
+            }
+            renderSourceErrorBanner(data, sourceUrl);
+        } else if (data.checked_remote) {
+            clearSourceRateLimitCooldown();
+            hideSourceErrorBanner();
+        } else if (!data.warning) {
+            hideSourceErrorBanner();
+        }
+
+        if (canReuseCurrent && videos.length === 0 && !data.checked_remote) {
             renderVideos();
-            updateSourceInfo(
-                data.warning || 'Đang giữ danh sách đã tải trước đó.'
-            );
+            updateSourceInfo(data.warning || 'Đang giữ danh sách đã tải trước đó.');
+            saveUiState();
             return;
         }
 
         sourceTotal = (
-            data.total_is_exact === true
-            && data.total !== null
-            && data.total !== undefined
-            ? Number(
-                data.total
-            )
-            : null
+            data.total_is_exact === true && data.total !== null && data.total !== undefined
+                ? Number(data.total)
+                : null
         );
-
         updateTotalPages();
+        remoteHasMore = data.has_more !== undefined ? !!data.has_more : true;
 
-        remoteHasMore = (
-            data.has_more
-            !== undefined
-            ? !!data.has_more
-            : true
-        );
-
-        // /api/videos có thể trả cả cache cũ.
-        // Trang 1 chỉ lấy đúng 10 video đầu tiên.
-        const pageOne = (
-            videos.slice(
-                0,
-                PAGE_SIZE
-            )
-        );
-
-        pageCache[
-            1
-        ] = pageOne;
-
-        currentVideos = [
-            ...pageOne
-        ];
-
-        currentPage =
-            1;
-
+        const pageOne = videos.slice(0, PAGE_SIZE);
+        for (const key of Object.keys(pageCache)) {
+            delete pageCache[key];
+        }
+        pageCache[1] = pageOne;
+        currentVideos = [...pageOne];
+        currentPage = 1;
         lastLoadedSourceUrl = sourceUrl;
         lastLoadedInputMode = inputMode;
+        sourceCachedCount = Number(data.cached_count ?? pageOne.length);
 
+        if (isSameSource && hasActiveFilters()) {
+            await searchSourceVideos(1);
+            void loadSavedSources();
+            return;
+        }
+
+        activeSearchResult = null;
+        await hydrateCurrentLibraryMeta();
+        if (seq !== activeLoadSeq || controller.signal.aborted) return;
         renderVideos();
 
         let extra = data.warning || '';
@@ -1719,65 +2116,150 @@ async function loadVideos(refresh = false) {
                 : (extra || 'Đã kiểm tra nguồn, chưa có video mới.');
         }
 
-        updateSourceInfo(
-            extra
-        );
+        updateSourceInfo(extra);
+        updateViewLabel(labelForCurrentView());
+        updateFollowSourceButton();
+        saveUiState();
+        void loadSavedSources();
+    } catch (error) {
+        if (error?.name === 'AbortError' || seq !== activeLoadSeq || controller.signal.aborted) return;
 
-    } catch (
-        error
-    ) {
+        const errPayload = extractErrorPayload(error, 'Không lấy được video.');
+        if (errPayload.retry_after_seconds > 0) {
+            setSourceRateLimitCooldown(errPayload.retry_after_seconds, sourceUrl);
+        }
 
         if (canReuseCurrent) {
+            currentVideos = [...previousVideos];
+            for (const key of Object.keys(pageCache)) delete pageCache[key];
+            for (const [k, v] of Object.entries(previousPageCache)) {
+                pageCache[k] = Array.isArray(v) ? [...v] : v;
+            }
+            currentPage = previousCurrentPage;
             sourceTotal = previousSourceTotal;
             totalPages = previousTotalPages;
             remoteHasMore = previousRemoteHasMore;
+            lastLoadedSourceUrl = previousLastLoadedSourceUrl;
+            lastLoadedInputMode = previousLastLoadedInputMode;
+            sourceCachedCount = previousCachedCount;
+            activeSearchResult = previousActiveSearchResult;
             renderVideos();
-            info.className = 'info-line warning';
-            info.textContent = 'Chưa cập nhật được nguồn; vẫn giữ danh sách video đã tải trước đó.';
+            if (info) {
+                info.className = 'info-line warning';
+                info.textContent = 'Chưa cập nhật được nguồn; vẫn giữ danh sách video đã tải trước đó.';
+            }
+            renderSourceErrorBanner({
+                ...errPayload,
+                cached_available: true,
+                cached_count: Math.max(previousCachedCount, previousVideos.length),
+            }, sourceUrl);
         } else {
             currentVideos = [];
+            for (const key of Object.keys(pageCache)) delete pageCache[key];
             renderVideos();
-            info.className = 'info-line warning';
-            info.textContent = 'Lỗi: ' + cleanDouyinMessage(error.message);
+            if (info) {
+                info.className = 'info-line warning';
+                info.textContent = 'Lỗi: ' + cleanDouyinMessage(errPayload.detail);
+            }
+            renderSourceErrorBanner(errPayload, sourceUrl);
         }
+
         if (isDouyinLoginMessage(error?.message) || isDouyinUrlText(sourceUrl)) {
             showDouyinAuthPrompt(sourceUrl, error?.message || '');
+        }
+    } finally {
+        if (loadVideosAbortController === controller) {
+            loadVideosAbortController = null;
+        }
+        if (seq === activeLoadSeq && syncButton) {
+            if (sourceRateLimitUntil > Date.now()) {
+                renderSourceRateLimitCooldown();
+            } else {
+                syncButton.disabled = false;
+                syncButton.removeAttribute('aria-busy');
+                if (syncBtnDefaultHtml) {
+                    syncButton.innerHTML = syncBtnDefaultHtml;
+                }
+            }
         }
     }
 }
 
 
 function renderVideos() {
-
-    const root = (
-        document
-        .getElementById(
-            'videos'
-        )
-    );
+    const root = document.getElementById('videos');
+    if (!root) return;
 
     mergeCurrentVideoSeries();
+    syncSortButtons();
+    syncClearFiltersButton();
 
-    const filtered = (
-        getFilteredVideos()
-    );
+    const filtered = getFilteredVideos();
+    root.innerHTML = '';
 
-    root.innerHTML =
-        '';
-
-    if (
-        filtered.length
-        === 0
-    ) {
-
-        root.innerHTML = `
-            <div class="empty">
-                Không có video phù hợp ở trang này.
-            </div>
-        `;
+    if (filtered.length === 0) {
+        if (isQueueWorkspace) {
+            root.innerHTML = `<div class="empty">Không có video phù hợp.</div>`;
+        } else if (currentView === 'source' && hasActiveFilters()) {
+            const { q } = getFilterState();
+            const cachedCount = activeSearchResult
+                ? Math.max(Number(activeSearchResult.cached_count || 0), allCachedPageVideos().length)
+                : Math.max(sourceCachedCount, allCachedPageVideos().length);
+            const unfetchedCount = activeSearchResult
+                ? Math.max(0, Number(activeSearchResult.unfetched_count || 0))
+                : (Number.isFinite(sourceTotal) && sourceTotal > cachedCount ? sourceTotal - cachedCount : 0);
+            const msg = q
+                ? `Không tìm thấy video phù hợp với "${escapeHtml(q)}" trong ${cachedCount} video đã cache.`
+                : `Không tìm thấy video phù hợp với bộ lọc hiện tại trong ${cachedCount} video đã cache.`;
+            const canPrewarm = unfetchedCount > 0 || (remoteHasMore && Boolean(currentSourceUrl()));
+            root.innerHTML = `
+                <div class="empty source-empty-card">
+                    <div class="source-empty-title">${msg}</div>
+                    ${unfetchedCount > 0 ? `<div class="source-empty-sub">Còn ${unfetchedCount} video chưa tải về cache.</div>` : ''}
+                    <div class="source-empty-actions">
+                        <button type="button" class="btn secondary empty-clear-filters-btn" onclick="clearFilters()">Xóa bộ lọc</button>
+                        ${canPrewarm ? `<button type="button" class="btn primary prewarm-cache-btn" onclick="loadMorePagesIntoCache()">Tải thêm trang vào cache</button>` : ''}
+                    </div>
+                </div>
+            `;
+        } else if (currentView !== 'source' && hasActiveFilters()) {
+            const { q } = getFilterState();
+            const msg = q
+                ? `Không tìm thấy video phù hợp với "${escapeHtml(q)}".`
+                : 'Không tìm thấy video phù hợp với bộ lọc hiện tại.';
+            root.innerHTML = `
+                <div class="empty source-empty-card">
+                    <div class="source-empty-title">${msg}</div>
+                    <div class="source-empty-actions">
+                        <button type="button" class="btn secondary empty-clear-filters-btn" onclick="clearFilters()">Xóa bộ lọc</button>
+                    </div>
+                </div>
+            `;
+        } else if (currentView === 'source' && !currentSourceUrl()) {
+            root.innerHTML = `
+                <div class="empty source-empty-card">
+                    <div class="source-empty-title">Chưa có nguồn video nào được mở.</div>
+                    <div class="source-empty-sub">Dán link kênh hoặc video ở phía trên rồi bấm Đồng bộ nguồn.</div>
+                </div>
+            `;
+        } else {
+            const msg = sourceRateLimitBannerData
+                ? 'Chưa tải được danh sách mới từ nguồn. Hãy kiểm tra thông báo phía trên để thử lại.'
+                : 'Không tìm thấy video nào từ nguồn này.';
+            root.innerHTML = `
+                <div class="empty source-empty-card">
+                    <div class="source-empty-title">${msg}</div>
+                    ${currentView === 'source' && currentSourceUrl() ? `
+                    <div class="source-empty-actions">
+                        <button type="button" class="btn primary" onclick="loadVideos(true)">Thử đồng bộ lại</button>
+                    </div>` : ''}
+                </div>
+            `;
+        }
 
         renderPagination();
-
+        renderBatchBar();
+        if (!isQueueWorkspace) saveUiState();
         return;
     }
 
@@ -1789,24 +2271,24 @@ function renderVideos() {
         ? viewCounts[Math.floor(viewCounts.length / 2)]
         : 0;
 
-    for (
-        const video
-        of filtered
-    ) {
+    for (const video of filtered) {
         const vc = Number(video.views ?? video.view_count ?? 0);
         video._outlierRatio = (medianViews >= 1000 && vc >= 5000)
             ? Math.round((vc / medianViews) * 10) / 10
             : 1;
 
-        root.appendChild(
-            buildCard(
-                video
-            )
-        );
+        const card = buildCard(video);
+        const favoriteButton = card.querySelector('.favorite-btn');
+        if (favoriteButton) {
+            favoriteButton.classList.toggle('is-favorite', !!video.favorite);
+        }
+        root.appendChild(card);
     }
 
     renderPagination();
+    renderBatchBar();
     scheduleResumeActiveJobs();
+    if (!isQueueWorkspace) saveUiState();
 }
 
 
@@ -4189,6 +4671,7 @@ async function apiJson(
             )
         );
         err.status = response.status;
+        err.response = data;
         throw err;
     }
 
@@ -6192,6 +6675,38 @@ function updateViewLabel(
 }
 
 
+function formatSavedSourceCountLabel(source, { forInfo = false } = {}) {
+    const cachedCount = Number(source?.cached_count ?? source?.video_count ?? 0);
+    const hasExactRemote = Boolean(
+        source?.total_is_exact
+        && source?.remote_total !== null
+        && source?.remote_total !== undefined
+    );
+    const remoteTotal = hasExactRemote ? Number(source.remote_total) : null;
+    if (hasExactRemote && remoteTotal > cachedCount) {
+        return `${remoteTotal} video (đã cache ${cachedCount})`;
+    }
+    if (hasExactRemote) {
+        return `${remoteTotal} video`;
+    }
+    return forInfo ? `${cachedCount} video đã cache` : `${cachedCount} video`;
+}
+
+
+function syncSavedSourceSelectToCurrentUrl() {
+    const select = document.getElementById('savedSourceSelect');
+    if (!select) return;
+    const matched = savedSourceForCurrentUrl();
+    const targetVal = matched ? String(matched.id) : '';
+    if (targetVal && select.querySelector(`option[value="${CSS.escape(targetVal)}"]`)) {
+        select.value = targetVal;
+    } else {
+        select.value = '';
+    }
+    renderSavedSourceInfo();
+}
+
+
 async function loadSavedSources() {
 
     try {
@@ -6217,13 +6732,18 @@ async function loadSavedSources() {
             return;
         }
 
+        const matchedCurrent = savedSourceForCurrentUrl();
         const previous = (
-            select.value
-            || (
-                readUiState()
-                ?.selectedSavedSource
-                || ''
-            )
+            matchedCurrent
+                ? String(matchedCurrent.id)
+                : (
+                    currentSourceUrl()
+                        ? ''
+                        : (
+                            select.value
+                            || (readUiState()?.selectedSavedSource || '')
+                        )
+                )
         );
 
         select.innerHTML = `
@@ -6232,39 +6752,13 @@ async function loadSavedSources() {
             </option>
         `;
 
-        for (
-            const source
-            of savedSources
-        ) {
-
-            const option = (
-                document.createElement(
-                    'option'
-                )
-            );
-
-            option.value =
-                String(
-                    source.id
-                );
-
-            option.textContent =
-                (
-                    `${source.name}`
-                    + ` · ${source.platform}`
-                    + ` · ${Number(source.video_count || 0)} video`
-                );
-
-            option.dataset.url =
-                source.profile_url;
-
-            option.dataset.channel =
-                source.channel_key
-                || 'default';
-
-            select.appendChild(
-                option
-            );
+        for (const source of savedSources) {
+            const option = document.createElement('option');
+            option.value = String(source.id);
+            option.textContent = `${source.name} · ${source.platform} · ${formatSavedSourceCountLabel(source)}`;
+            option.dataset.url = source.profile_url;
+            option.dataset.channel = source.channel_key || 'default';
+            select.appendChild(option);
         }
 
         if (
@@ -6273,33 +6767,21 @@ async function loadSavedSources() {
                 `option[value="${CSS.escape(String(previous))}"]`
             )
         ) {
-
-            select.value =
-                String(
-                    previous
-                );
+            select.value = String(previous);
+        } else {
+            select.value = '';
         }
 
         renderSavedSourceInfo();
         renderTrackedSourcesSidebar();
         updateFollowSourceButton();
 
-        if (
-            currentView
-            === 'tracked'
-        ) {
-
+        if (currentView === 'tracked') {
             renderTrackedSourcesView();
         }
 
-    } catch (
-        error
-    ) {
-
-        console.warn(
-            'loadSavedSources:',
-            error
-        );
+    } catch (error) {
+        console.warn('loadSavedSources:', error);
     }
 }
 
@@ -6358,18 +6840,13 @@ function renderSavedSourceInfo() {
         return;
     }
 
-    info.textContent =
-        (
-            `${source.name}`
-            + ` · ${source.platform}`
-            + ` · channel ${source.channel_key}`
-            + (
-                source.auto_process
-                ? ' · Auto ON'
-                : ' · Auto OFF'
-            )
-            + ` · ${Number(source.video_count || 0)} video đã cache`
-        );
+    info.textContent = (
+        `${source.name}`
+        + ` · ${source.platform}`
+        + ` · channel ${source.channel_key}`
+        + (source.auto_process ? ' · Auto ON' : ' · Auto OFF')
+        + ` · ${formatSavedSourceCountLabel(source, { forInfo: true })}`
+    );
 }
 
 
@@ -7769,7 +8246,7 @@ function mergeCurrentVideoSeries() {
                 localStorage.setItem('reupai:channel-names-v1', JSON.stringify(nameMap));
             } catch {}
         }
-        if (savedSource && isPlaceholderSourceName(savedSource.name) && savedSource.id) {
+        if (!isQueueWorkspace && savedSource && isPlaceholderSourceName(savedSource.name) && savedSource.id) {
             const nextName = String(detectedAuthor).trim();
             savedSource.name = nextName;
             apiJson(`/api/library/sources/${encodeURIComponent(savedSource.id)}`, {
@@ -8383,16 +8860,16 @@ async function openSeriesUi() {
         )
     );
 
-    const localVideos = currentVideos.filter(
+    const localVideos = allCachedPageVideos().filter(
         video => video.series_key === key
     );
 
-    if (localVideos.length && currentView === 'source') {
+    if (currentView === 'source' && (localVideos.length || currentSourceUrl())) {
         activeSeriesKey = key;
+        currentPage = 1;
         updateViewLabel(item?.name || 'Series');
-        renderVideos();
-        updateSourceInfo(`${item?.name || 'Series'} · ${localVideos.length} phần`);
-        saveUiState();
+        syncClearFiltersButton();
+        await searchSourceVideos(1);
         return;
     }
 
@@ -11062,6 +11539,10 @@ function bindV13Manager() {
         () => {
             renderSavedSourceInfo();
             saveUiState();
+            const source = selectedSavedSource();
+            if (source && !isQueueWorkspace) {
+                void openTrackedSource(source);
+            }
         }
     );
 
@@ -11183,7 +11664,7 @@ function bindV13Manager() {
             }
 
             syncSaveSeriesButton();
-            renderVideos();
+            resetAndRender(true);
             saveUiState();
         }
     );
@@ -12229,80 +12710,55 @@ async function openTrackedSource(
         return;
     }
 
-    const sourceInput = (
-        document.getElementById(
-            'sourceUrl'
-        )
-    );
-
+    const sourceInput = document.getElementById('sourceUrl');
     if (!sourceInput) {
         return;
     }
 
-    const root = (
-        document.getElementById(
-            'videos'
-        )
-    );
-
+    const root = document.getElementById('videos');
     if (root) {
-
-        root.classList.remove(
-            'tracked-sources-view'
-        );
+        root.classList.remove('tracked-sources-view');
     }
 
-    sourceInput.value =
-        source.profile_url;
+    resetChannelFilterState();
+    hideSourceErrorBanner();
+    clearSourceRateLimitCooldown();
 
-    const select = (
-        document.getElementById(
-            'savedSourceSelect'
-        )
-    );
+    currentPage = 1;
+    sourceTotal = null;
+    totalPages = null;
+    remoteHasMore = true;
+    sourceCachedCount = 0;
+    for (const key of Object.keys(pageCache)) {
+        delete pageCache[key];
+    }
 
+    sourceInput.value = source.profile_url;
+    const modeEl = document.getElementById('sourceInputMode');
+    if (modeEl) modeEl.value = 'channel';
+
+    const select = document.getElementById('savedSourceSelect');
     if (select) {
-
-        select.value =
-            String(
-                source.id
-            );
+        select.value = String(source.id);
     }
+    renderSavedSourceInfo();
 
-    currentView =
-        'source';
-
-    setSidebarFavoriteActive(
-        false
-    );
-
-    updateViewLabel(
-        `Nguồn: ${source.name}`
-    );
+    currentView = 'source';
+    setSidebarFavoriteActive(false);
+    updateViewLabel(`Nguồn: ${source.name}`);
 
     if (updateUrl) {
-
         history.pushState(
-            {
-                source:
-                    source.id
-            },
+            { source: source.id },
             '',
-            (
-                '/sources?source='
-                + encodeURIComponent(
-                    source.id
-                )
-            )
+            '/sources?source=' + encodeURIComponent(source.id)
         );
     }
 
+    saveSourceSession();
     await loadVideos();
 
-    setTrackedSidebarActive(
-        true
-    );
-
+    setTrackedSidebarActive(true);
     updateFollowSourceButton();
     saveUiState();
 }
@@ -12374,7 +12830,7 @@ function trackedSourceCardHtml(
                     </div>
                     <div class="tracked-channel-meta">
                         <span class="tracked-platform-pill is-${escapeHtml(platform)}">${escapeHtml(platformName)}</span>
-                        <span>${Number(source.video_count || 0)} video</span>
+                        <span>${escapeHtml(formatSavedSourceCountLabel(source))}</span>
                     </div>
                 </div>
 
@@ -13940,23 +14396,21 @@ function applyUiStateFields(
             state.directVideoChannel;
     }
 
+    const restoredHasFilter = Boolean(
+        String(state.search || '').trim()
+        || (state.status && state.status !== 'all')
+    );
+
     if (
-        Array.isArray(
-            state.currentVideos
-        )
+        Array.isArray(state.currentVideos)
         && state.currentVideos.length
+        && !restoredHasFilter
     ) {
-
-        currentVideos = [
-            ...state.currentVideos
-        ];
-
-        pageCache[
-            currentPage
-        ] = [
-            ...currentVideos
-        ];
+        currentVideos = [...state.currentVideos];
+        pageCache[currentPage] = [...currentVideos];
     }
+    syncSortButtons();
+    syncClearFiltersButton();
 }
 
 
@@ -14281,157 +14735,8 @@ async function resumeActiveJobs() {
 }
 
 
-// =========================================================
-// WRAP EXISTING FUNCTIONS
-// =========================================================
-
-const v12LoadVideos =
-    loadVideos;
-
-loadVideos = async function(
-    ...args
-) {
-
-    currentView =
-        'source';
-
-    const root = (
-        document.getElementById(
-            'videos'
-        )
-    );
-
-    if (root) {
-
-        root.classList.remove(
-            'tracked-sources-view'
-        );
-    }
-
-    setSidebarFavoriteActive(
-        false
-    );
-
-    setTrackedSidebarActive(
-        false
-    );
-
-    const result = (
-        await v12LoadVideos(
-            ...args
-        )
-    );
-
-    await hydrateCurrentLibraryMeta();
-
-    renderVideos();
-
-    saveUiState();
-
-    return result;
-};
-
-
-const v12LoadPage =
-    loadPage;
-
-loadPage = async function(
-    ...args
-) {
-
-    if (
-        currentView
-        !== 'source'
-    ) {
-
-        return;
-    }
-
-    const result = (
-        await v12LoadPage(
-            ...args
-        )
-    );
-
-    await hydrateCurrentLibraryMeta();
-
-    renderVideos();
-
-    saveUiState();
-
-    return result;
-};
-
-
-const v12RenderVideos =
-    renderVideos;
-
-renderVideos = function(
-    ...args
-) {
-
-    const result = (
-        v12RenderVideos(
-            ...args
-        )
-    );
-
-    for (
-        const card
-        of document.querySelectorAll(
-            '.card'
-        )
-    ) {
-
-        const video = (
-            getVideoById(
-                card.dataset.videoId
-            )
-        );
-
-        const favoriteButton = (
-            card.querySelector(
-                '.favorite-btn'
-            )
-        );
-
-        if (
-            favoriteButton
-            && video
-        ) {
-
-            favoriteButton.classList.toggle(
-                'is-favorite',
-                !!video.favorite
-            );
-        }
-    }
-
-    renderBatchBar();
-
-    saveUiState();
-
-    return result;
-};
-
-
-const v12SetSort =
-    setSort;
-
-setSort = function(
-    ...args
-) {
-
-    const result = (
-        v12SetSort(
-            ...args
-        )
-    );
-
-    saveUiState();
-
-    return result;
-};
+// Unified handlers (loadVideos, loadPage, renderVideos, setSort) handle library meta hydration,
+// UI state persistence, and active card syncing directly without redundant wrapper layers.
 
 
 
@@ -14575,85 +14880,45 @@ async function initializeV13() {
     }
 
     if (state) {
+        syncSavedSourceSelectToCurrentUrl();
 
-        const savedSelect = (
-            document.getElementById(
-                'savedSourceSelect'
-            )
-        );
-
-        if (savedSelect) {
-            savedSelect.value = '';
+        const collectionSelect = document.getElementById('collectionSelect');
+        if (collectionSelect && state.selectedCollection) {
+            collectionSelect.value = String(state.selectedCollection);
         }
 
-        const collectionSelect = (
-            document.getElementById(
-                'collectionSelect'
-            )
-        );
-
-        if (
-            collectionSelect
-            && state.selectedCollection
-        ) {
-
-            collectionSelect.value =
-                String(
-                    state.selectedCollection
-                );
-        }
-
-        const seriesSelect = (
-            document.getElementById(
-                'seriesSelect'
-            )
-        );
-
-        if (seriesSelect) {
+        const seriesSelect = document.getElementById('seriesSelect');
+        if (seriesSelect && !activeSeriesKey) {
             seriesSelect.value = '';
         }
 
         renderSavedSourceInfo();
+    } else {
+        syncSavedSourceSelectToCurrentUrl();
     }
 
-    if (
-        currentVideos.length
-    ) {
+    syncSortButtons();
+    syncClearFiltersButton();
 
-        await hydrateCurrentLibraryMeta();
+    const restoredSourceUrl = document.getElementById('sourceUrl')?.value?.trim() || '';
 
-        renderVideos();
-
-        updateSourceInfo(
-            'khôi phục trạng thái trước'
-        );
-
-        updateViewLabel(
-            labelForCurrentView()
-        );
-
-    } else {
-
-        const sourceUrl = (
-            document
-            .getElementById(
-                'sourceUrl'
-            )
-            ?.value
-            ?.trim()
-            || ''
-        );
-
-        if (sourceUrl) {
-
-            await loadVideos();
-
-        } else {
-
-            renderVideos();
-            updateViewLabel('Nguồn mới');
-            updateSourceInfo('Vui lòng nhập link nguồn');
+    if (currentView === 'source' && hasActiveFilters() && restoredSourceUrl) {
+        await searchSourceVideos(currentPage);
+        updateViewLabel(labelForCurrentView());
+    } else if (currentVideos.length) {
+        if (currentView !== 'source') {
+            currentPage = 1;
         }
+        await hydrateCurrentLibraryMeta();
+        renderVideos();
+        updateSourceInfo('khôi phục trạng thái trước');
+        updateViewLabel(labelForCurrentView());
+    } else if (restoredSourceUrl) {
+        await loadVideos();
+    } else {
+        renderVideos();
+        updateViewLabel('Nguồn mới');
+        updateSourceInfo('Vui lòng nhập link nguồn');
     }
 
     setTimeout(
@@ -15920,37 +16185,6 @@ injectV137CompactProcessingPopup();
 
 
 
-const previousLoadVideos = loadVideos;
-loadVideos = async function(...args) {
-    if (sourceSyncPromise) {
-        return sourceSyncPromise;
-    }
-
-    const button = document.getElementById('syncSourceBtn');
-    const originalHtml = button?.innerHTML;
-    if (button) {
-        button.disabled = true;
-        button.setAttribute('aria-busy', 'true');
-        button.innerHTML = `${uiIcon('refresh', 15)} Đang kiểm tra...`;
-    }
-
-    sourceSyncPromise = Promise.resolve().then(
-        () => previousLoadVideos(...args)
-    );
-
-    try {
-        return await sourceSyncPromise;
-    } finally {
-        if (button) {
-            button.disabled = false;
-            button.removeAttribute('aria-busy');
-            button.innerHTML = originalHtml;
-        }
-        sourceSyncPromise = null;
-    }
-};
-
-
 const v137SourceInput = (
     document.getElementById(
         'sourceUrl'
@@ -15964,8 +16198,21 @@ if (v137SourceInput) {
         () => {
 
             updateFollowSourceButton();
+            syncSavedSourceSelectToCurrentUrl();
         }
     );
+
+    if (!isQueueWorkspace) {
+        v137SourceInput.addEventListener(
+            'keydown',
+            (event) => {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    void loadVideos(true);
+                }
+            }
+        );
+    }
 }
 
 

@@ -1,3 +1,5 @@
+import json
+import os
 import re
 import threading
 import time
@@ -47,20 +49,97 @@ _BILIBILI_CARD_API = "https://api.bilibili.com/x/web-interface/card"
 _CHANNEL_NAME_CACHE = {}
 _COOKIE_LOCK = threading.Lock()
 _COOKIES_WARMED_AT = 0.0
+_BILIBILI_COOKIE_MAP: dict[str, str] = {}
 
 
-def _ensure_bilibili_cookies(*, force: bool = False) -> None:
-    """Warm Bilibili buvid3/buvid4 anti-bot cookies so archive APIs avoid HTTP 412."""
+def _parse_env_bilibili_cookies() -> dict[str, str]:
+    raw = os.getenv("REUP_BILIBILI_COOKIE", "").strip()
+    if not raw:
+        return {}
+    cookies: dict[str, str] = {}
+    if raw.startswith("[") or raw.startswith("{"):
+        try:
+            loaded = json.loads(raw)
+            if isinstance(loaded, dict):
+                for k, v in loaded.items():
+                    name = str(k or "").strip()
+                    if name and v is not None:
+                        cookies[name] = str(v)
+                return cookies
+            if isinstance(loaded, list):
+                for item in loaded:
+                    if not isinstance(item, dict):
+                        continue
+                    domain = str(item.get("domain") or "").lstrip(".").lower()
+                    if domain and domain != "bilibili.com" and not domain.endswith(".bilibili.com"):
+                        continue
+                    name = str(item.get("name") or "").strip()
+                    val = item.get("value")
+                    if name and val is not None:
+                        cookies[name] = str(val)
+                return cookies
+        except Exception:
+            pass
+    for part in raw.split(";"):
+        name, sep, val = part.strip().partition("=")
+        name = name.strip()
+        if sep and name:
+            cookies[name] = val.strip()
+    return cookies
+
+
+def _read_browser_bilibili_cookies() -> dict[str, str]:
+    if os.getenv("REUP_DISABLE_BROWSER_COOKIES", "").strip() == "1":
+        return {}
+    if not os.getenv("REUP_COOKIE_BROWSER", "").strip():
+        return {}
+    try:
+        from services.bilibili_browser import _bilibili_cookies
+
+        items, _state = _bilibili_cookies()
+        cookies: dict[str, str] = {}
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            val = item.get("value")
+            if name and val is not None:
+                cookies[name] = str(val)
+        return cookies
+    except Exception:
+        return {}
+
+
+def _ensure_bilibili_cookies(*, force: bool = False) -> dict[str, str]:
+    """Warm Bilibili cookies in a locked, thread-safe snapshot for per-request use."""
     global _COOKIES_WARMED_AT
     now = time.monotonic()
-    if not force and _COOKIES_WARMED_AT and now - _COOKIES_WARMED_AT < _COOKIE_TTL_SECONDS and session.cookies.get("buvid3"):
-        return
+    if (
+        not force
+        and _COOKIES_WARMED_AT
+        and now - _COOKIES_WARMED_AT < _COOKIE_TTL_SECONDS
+        and _BILIBILI_COOKIE_MAP.get("buvid3")
+    ):
+        with _COOKIE_LOCK:
+            return dict(_BILIBILI_COOKIE_MAP)
+
     with _COOKIE_LOCK:
         now = time.monotonic()
-        if not force and _COOKIES_WARMED_AT and now - _COOKIES_WARMED_AT < _COOKIE_TTL_SECONDS and session.cookies.get("buvid3"):
-            return
+        if (
+            not force
+            and _COOKIES_WARMED_AT
+            and now - _COOKIES_WARMED_AT < _COOKIE_TTL_SECONDS
+            and _BILIBILI_COOKIE_MAP.get("buvid3")
+        ):
+            return dict(_BILIBILI_COOKIE_MAP)
+
+        hydrated: dict[str, str] = dict(_BILIBILI_COOKIE_MAP)
         try:
-            session.get("https://www.bilibili.com/", timeout=8)
+            home_resp = session.get("https://www.bilibili.com/", timeout=8)
+            if getattr(home_resp, "cookies", None):
+                for cookie in home_resp.cookies:
+                    if getattr(cookie, "name", None) and getattr(cookie, "value", None) is not None:
+                        hydrated[str(cookie.name)] = str(cookie.value)
         except Exception:
             pass
         try:
@@ -72,12 +151,31 @@ def _ensure_bilibili_cookies(*, force: bool = False) -> None:
             if spi.ok:
                 data = (spi.json() or {}).get("data") or {}
                 if data.get("b_3"):
-                    session.cookies.set("buvid3", str(data["b_3"]), domain=".bilibili.com")
+                    b3 = str(data["b_3"])
+                    hydrated["buvid3"] = b3
+                    session.cookies.set("buvid3", b3, domain=".bilibili.com")
                 if data.get("b_4"):
-                    session.cookies.set("buvid4", str(data["b_4"]), domain=".bilibili.com")
+                    b4 = str(data["b_4"])
+                    hydrated["buvid4"] = b4
+                    session.cookies.set("buvid4", b4, domain=".bilibili.com")
         except Exception:
             pass
+
+        if force:
+            browser_cookies = _read_browser_bilibili_cookies()
+            for name, val in browser_cookies.items():
+                hydrated[name] = val
+                session.cookies.set(name, val, domain=".bilibili.com")
+
+            env_cookies = _parse_env_bilibili_cookies()
+            for name, val in env_cookies.items():
+                hydrated[name] = val
+                session.cookies.set(name, val, domain=".bilibili.com")
+
+        _BILIBILI_COOKIE_MAP.clear()
+        _BILIBILI_COOKIE_MAP.update(hydrated)
         _COOKIES_WARMED_AT = time.monotonic()
+        return dict(_BILIBILI_COOKIE_MAP)
 
 
 def fetch_bilibili_channel_name(mid):
@@ -121,7 +219,39 @@ def _attach_channel_author(mid, videos):
 # =========================================================
 
 class BilibiliRateLimited(RuntimeError):
-    pass
+    def __init__(
+        self,
+        message: str = "BILIBILI_RATE_LIMITED",
+        *,
+        upstream_code: int | None = None,
+        error_code: str | None = None,
+        requires_auth: bool | None = None,
+    ) -> None:
+        super().__init__(message)
+        msg = str(message or "")
+        if upstream_code is None:
+            if "-352" in msg:
+                upstream_code = -352
+            elif "-412" in msg:
+                upstream_code = -412
+            elif "412" in msg:
+                upstream_code = 412
+            elif "429" in msg:
+                upstream_code = 429
+        self.upstream_code = upstream_code
+        if error_code is None:
+            error_code = (
+                "BILIBILI_RATE_LIMITED"
+                if upstream_code == 429
+                else "BILIBILI_RISK_CONTROL"
+            )
+        self.error_code = error_code
+        if requires_auth is None:
+            requires_auth = bool(
+                upstream_code in (-352, -412, 412)
+                or error_code == "BILIBILI_RISK_CONTROL"
+            )
+        self.requires_auth = bool(requires_auth)
 
 
 # =========================================================
@@ -208,7 +338,7 @@ def extract_mid(profile_url):
         value = resolve_short_url(value)
 
     match = re.search(
-        r"(?:space\.bilibili\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?|m\.bilibili\.com/space/)(\d+)",
+        r"(?:space\.bilibili\.com/(?:[a-z]{2}(?:-[a-z]{2,4})?/)?|m\.bilibili\.com/(?:[a-z]{2}(?:-[a-z]{2,4})?/)?space/)(\d+)",
         value,
         flags=re.IGNORECASE,
     )
@@ -438,27 +568,68 @@ def request_archive_page(
         "Origin": "https://space.bilibili.com",
     }
 
-    _ensure_bilibili_cookies()
+    req_cookies = _ensure_bilibili_cookies()
 
     for attempt in range(2):
+        req_headers = dict(headers)
+        if req_cookies:
+            req_headers["Cookie"] = "; ".join(
+                f"{k}={v}" for k, v in req_cookies.items()
+            )
         response = session.get(
             ARCHIVE_API,
             params=params,
-            headers=headers,
+            headers=req_headers,
             timeout=TIMEOUT,
         )
 
         if response.status_code == 412:
             if attempt == 0:
-                _ensure_bilibili_cookies(force=True)
+                req_cookies = _ensure_bilibili_cookies(force=True)
                 continue
             raise BilibiliRateLimited(
-                "BILIBILI_HTTP_412"
+                "BILIBILI_HTTP_412",
+                upstream_code=412,
+                error_code="BILIBILI_RISK_CONTROL",
+                requires_auth=True,
+            )
+
+        if response.status_code == 429:
+            if attempt == 0:
+                req_cookies = _ensure_bilibili_cookies(force=True)
+                continue
+            raise BilibiliRateLimited(
+                "BILIBILI_HTTP_429",
+                upstream_code=429,
+                error_code="BILIBILI_RATE_LIMITED",
+                requires_auth=False,
             )
 
         response.raise_for_status()
 
-        payload = response.json()
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            if attempt == 0:
+                req_cookies = _ensure_bilibili_cookies(force=True)
+                continue
+            raise BilibiliRateLimited(
+                "BILIBILI_HTML_ANTIBOT",
+                upstream_code=-352,
+                error_code="BILIBILI_RISK_CONTROL",
+                requires_auth=True,
+            ) from exc
+
+        if not isinstance(payload, dict):
+            if attempt == 0:
+                req_cookies = _ensure_bilibili_cookies(force=True)
+                continue
+            raise BilibiliRateLimited(
+                "BILIBILI_INVALID_PAYLOAD",
+                upstream_code=-352,
+                error_code="BILIBILI_RISK_CONTROL",
+                requires_auth=True,
+            )
 
         code = payload.get(
             "code"
@@ -469,10 +640,13 @@ def request_archive_page(
             -412,
         ):
             if attempt == 0:
-                _ensure_bilibili_cookies(force=True)
+                req_cookies = _ensure_bilibili_cookies(force=True)
                 continue
             raise BilibiliRateLimited(
-                f"BILIBILI_API_{code}"
+                f"BILIBILI_API_{code}",
+                upstream_code=int(code),
+                error_code="BILIBILI_RISK_CONTROL",
+                requires_auth=True,
             )
 
         if code != 0:
@@ -681,19 +855,27 @@ def fetch_latest_meta(
             limit=limit,
         )
 
-    except BilibiliRateLimited:
+    except BilibiliRateLimited as primary_error:
 
         print(
             "[PRIMARY] Rate-limited -> "
             "thử dynamic fallback."
         )
 
-        videos = (
-            fetch_latest_from_dynamic(
-                profile_url,
-                limit=limit,
+        try:
+            videos = (
+                fetch_latest_from_dynamic(
+                    profile_url,
+                    limit=limit,
+                )
             )
-        )
+        except BilibiliRateLimited:
+            raise
+        except Exception as exc:
+            raise primary_error from exc
+
+        if not videos:
+            raise primary_error
 
         return {
             "videos":
@@ -750,27 +932,68 @@ def fetch_latest_from_dynamic(
         "Origin": "https://space.bilibili.com",
     }
 
-    _ensure_bilibili_cookies()
+    req_cookies = _ensure_bilibili_cookies()
 
     for attempt in range(2):
+        req_headers = dict(headers)
+        if req_cookies:
+            req_headers["Cookie"] = "; ".join(
+                f"{k}={v}" for k, v in req_cookies.items()
+            )
         response = session.get(
             DYNAMIC_SPACE_API,
             params=params,
-            headers=headers,
+            headers=req_headers,
             timeout=TIMEOUT,
         )
 
         if response.status_code == 412:
             if attempt == 0:
-                _ensure_bilibili_cookies(force=True)
+                req_cookies = _ensure_bilibili_cookies(force=True)
                 continue
             raise BilibiliRateLimited(
-                "BILIBILI_DYNAMIC_HTTP_412"
+                "BILIBILI_DYNAMIC_HTTP_412",
+                upstream_code=412,
+                error_code="BILIBILI_RISK_CONTROL",
+                requires_auth=True,
+            )
+
+        if response.status_code == 429:
+            if attempt == 0:
+                req_cookies = _ensure_bilibili_cookies(force=True)
+                continue
+            raise BilibiliRateLimited(
+                "BILIBILI_DYNAMIC_HTTP_429",
+                upstream_code=429,
+                error_code="BILIBILI_RATE_LIMITED",
+                requires_auth=False,
             )
 
         response.raise_for_status()
 
-        payload = response.json()
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            if attempt == 0:
+                req_cookies = _ensure_bilibili_cookies(force=True)
+                continue
+            raise BilibiliRateLimited(
+                "BILIBILI_DYNAMIC_HTML_ANTIBOT",
+                upstream_code=-352,
+                error_code="BILIBILI_RISK_CONTROL",
+                requires_auth=True,
+            ) from exc
+
+        if not isinstance(payload, dict):
+            if attempt == 0:
+                req_cookies = _ensure_bilibili_cookies(force=True)
+                continue
+            raise BilibiliRateLimited(
+                "BILIBILI_DYNAMIC_INVALID_PAYLOAD",
+                upstream_code=-352,
+                error_code="BILIBILI_RISK_CONTROL",
+                requires_auth=True,
+            )
 
         code = payload.get(
             "code"
@@ -781,10 +1004,13 @@ def fetch_latest_from_dynamic(
             -412,
         ):
             if attempt == 0:
-                _ensure_bilibili_cookies(force=True)
+                req_cookies = _ensure_bilibili_cookies(force=True)
                 continue
             raise BilibiliRateLimited(
-                f"BILIBILI_DYNAMIC_API_{code}"
+                f"BILIBILI_DYNAMIC_API_{code}",
+                upstream_code=int(code),
+                error_code="BILIBILI_RISK_CONTROL",
+                requires_auth=True,
             )
 
         if code != 0:

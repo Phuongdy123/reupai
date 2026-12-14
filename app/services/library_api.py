@@ -18,6 +18,7 @@ from services.source_db import (
     add_source,
     get_connection,
     init_db,
+    normalize_profile_key,
 )
 
 from services.library_db import (
@@ -188,6 +189,27 @@ def normalize_profile_url(
 
     if platform == "bilibili":
 
+        normalized_bili = normalize_profile_key(value)
+        parsed = urllib.parse.urlsplit(normalized_bili or value)
+        host = (parsed.netloc or "").lower()
+
+        if (
+            "bilibili.com" not in host
+            and "b23.tv" not in host
+        ):
+            try:
+                from services.sources.bilibili import extract_mid
+                mid = extract_mid(value)
+                return f"https://space.bilibili.com/{mid}"
+            except Exception:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Link Bilibili không hợp lệ.",
+                )
+
+        if normalized_bili.startswith("https://space.bilibili.com/"):
+            return normalized_bili
+
         try:
             from services.sources.bilibili import extract_mid
             mid = extract_mid(value)
@@ -195,31 +217,13 @@ def normalize_profile_url(
         except Exception:
             pass
 
-        parsed = (
-            urllib.parse
-            .urlsplit(
-                value
-            )
-        )
-
-        if (
-            "bilibili.com"
-            not in parsed.netloc.lower()
-            and "b23.tv"
-            not in parsed.netloc.lower()
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail="Link Bilibili không hợp lệ.",
-            )
-
         return (
             urllib.parse
             .urlunsplit(
                 (
                     parsed.scheme
                     or "https",
-                    parsed.netloc.lower(),
+                    host,
                     parsed.path.rstrip(
                         "/"
                     )
@@ -408,13 +412,96 @@ def api_saved_sources():
             .fetchall()
         )
 
-        return {
-            "sources": [
-                dict(
-                    row
+        cache_rows = []
+        try:
+            cache_rows = conn.execute(
+                """
+                SELECT
+                    profile_key,
+                    profile_url,
+                    videos_json,
+                    total,
+                    total_is_exact,
+                    has_more
+                FROM source_sync_cache
+                """
+            ).fetchall()
+        except Exception:
+            cache_rows = []
+
+        cache_by_key: dict[str, dict[str, Any]] = {}
+        for crow in cache_rows:
+            raw_url = crow["profile_url"] or crow["profile_key"] or ""
+            key = normalize_profile_key(raw_url)
+            if not key:
+                continue
+            try:
+                parsed_videos = json.loads(crow["videos_json"] or "[]")
+                sync_len = (
+                    sum(1 for item in parsed_videos if isinstance(item, dict))
+                    if isinstance(parsed_videos, list)
+                    else 0
                 )
-                for row in rows
-            ]
+            except (TypeError, ValueError):
+                sync_len = 0
+
+            raw_total = crow["total"]
+            try:
+                parsed_total = int(raw_total) if raw_total is not None else None
+            except (TypeError, ValueError):
+                parsed_total = None
+            is_exact = bool(crow["total_is_exact"] and parsed_total is not None)
+            remote_total = parsed_total if is_exact else None
+
+            existing_cache = cache_by_key.get(key)
+            if existing_cache is None:
+                cache_by_key[key] = {
+                    "cached_videos_len": sync_len,
+                    "remote_total": remote_total,
+                    "total_is_exact": is_exact,
+                }
+            else:
+                existing_cache["cached_videos_len"] = max(
+                    existing_cache["cached_videos_len"],
+                    sync_len,
+                )
+                if is_exact and not existing_cache["total_is_exact"]:
+                    existing_cache["remote_total"] = remote_total
+                    existing_cache["total_is_exact"] = True
+
+        sources = []
+        for row in rows:
+            item = dict(row)
+            sv_count = int(item.get("video_count") or 0)
+            cache_entry = cache_by_key.get(
+                normalize_profile_key(item.get("profile_url") or "")
+            )
+            sync_count = cache_entry["cached_videos_len"] if cache_entry else 0
+            cached_count = max(sv_count, sync_count)
+            total_is_exact = bool(
+                cache_entry
+                and cache_entry["total_is_exact"]
+                and cache_entry["remote_total"] is not None
+            )
+            remote_total = (
+                int(cache_entry["remote_total"])
+                if total_is_exact
+                else None
+            )
+            display_total = (
+                remote_total
+                if (total_is_exact and remote_total is not None)
+                else cached_count
+            )
+            item["video_count"] = sv_count
+            item["cached_count"] = cached_count
+            item["remote_total"] = remote_total
+            item["total_is_exact"] = total_is_exact
+            item["display_total"] = display_total
+            sources.append(item)
+
+        return {
+            "sources": sources,
         }
 
     finally:

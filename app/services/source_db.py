@@ -1,4 +1,6 @@
+import re
 import sqlite3
+import urllib.parse
 from pathlib import Path
 from datetime import datetime
 
@@ -21,6 +23,64 @@ def now():
     return datetime.now().isoformat(
         timespec="seconds"
     )
+
+
+def normalize_profile_key(url: str) -> str:
+    """Canonicalize a channel/profile URL so cache & source lookups match across variants."""
+    value = str(url or "").strip()
+    if not value:
+        return ""
+
+    if "://" not in value and re.match(
+        r"^(?:[a-z0-9-]+\.)?(?:bilibili\.com|b23\.tv|douyin\.com|iesdouyin\.com)/",
+        value,
+        re.IGNORECASE,
+    ):
+        value = "https://" + value
+
+    parsed = urllib.parse.urlsplit(value)
+    host = (parsed.hostname or parsed.netloc or "").lower()
+    if host in {"b23.tv", "www.b23.tv", "v.douyin.com"}:
+        try:
+            from services.video_urls import resolve_short_url
+
+            value = resolve_short_url(value)
+            parsed = urllib.parse.urlsplit(value)
+            host = (parsed.hostname or parsed.netloc or "").lower()
+        except Exception:
+            pass
+
+    path = parsed.path or ""
+    if host == "space.bilibili.com":
+        bili_space = re.match(
+            r"^/(?:[a-z]{2}(?:-[a-z]{2,4})?/)?(\d+)(?:/.*)?$",
+            path,
+            re.IGNORECASE,
+        )
+        if bili_space:
+            return f"https://space.bilibili.com/{bili_space.group(1)}"
+    elif host == "m.bilibili.com":
+        m_space = re.match(
+            r"^/(?:[a-z]{2}(?:-[a-z]{2,4})?/)?space/(\d+)(?:/.*)?$",
+            path,
+            re.IGNORECASE,
+        )
+        if m_space:
+            return f"https://space.bilibili.com/{m_space.group(1)}"
+    elif host == "douyin.com" or host.endswith(".douyin.com"):
+        douyin_user = re.search(r"/user/([^/?#]+)", path)
+        if douyin_user and douyin_user.group(1).strip():
+            return f"https://www.douyin.com/user/{douyin_user.group(1).strip()}"
+
+    clean_path = path.rstrip("/") or "/"
+    scheme = (parsed.scheme or "https").lower()
+    netloc = (parsed.netloc or "").lower()
+    if not netloc:
+        return value
+    return urllib.parse.urlunsplit((scheme, netloc, clean_path, "", ""))
+
+
+normalize_profile_url = normalize_profile_key
 
 
 def get_connection():

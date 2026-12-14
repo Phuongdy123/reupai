@@ -17,6 +17,8 @@ from pathlib import Path
 from datetime import datetime
 from typing import Any, Literal, Optional
 
+import requests
+
 from fastapi import FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import (
     FileResponse,
@@ -123,6 +125,7 @@ from services.sources.douyin import (
 from services.source_db import (
     get_connection,
     init_db,
+    normalize_profile_key,
     save_video,
 )
 
@@ -483,6 +486,18 @@ class PageRequest(BaseModel):
     url: str
     page: int = 1
     page_size: int = 10
+    refresh: bool = False
+
+
+class SourceSearchRequest(BaseModel):
+    url: str
+    q: str = ""
+    status: str = "all"
+    sort: str = "new"
+    series_key: str = ""
+    page: int = 1
+    page_size: int = 10
+    known_videos: list[dict[str, Any]] = []
 
 
 class DownloadRequest(BaseModel):
@@ -696,48 +711,7 @@ def validate_channel(
 def normalize_profile_url(
     url: str,
 ) -> str:
-
-    value = url.strip()
-
-    parsed = urllib.parse.urlsplit(
-        value
-    )
-
-    host = parsed.netloc.lower()
-    if host in {"b23.tv", "www.b23.tv", "v.douyin.com"}:
-        try:
-            from services.video_urls import resolve_short_url
-            value = resolve_short_url(value)
-            parsed = urllib.parse.urlsplit(value)
-            host = parsed.netloc.lower()
-        except Exception:
-            pass
-
-    bili_space = re.match(
-        r"^/(?:[a-z]{2}(?:-[a-z]{2})?/)?(\d+)(?:/.*)?$",
-        parsed.path or "",
-        re.IGNORECASE,
-    )
-    if host == "space.bilibili.com" and bili_space:
-        return f"https://space.bilibili.com/{bili_space.group(1)}"
-    m_space = re.match(r"^/space/(\d+)(?:/.*)?$", parsed.path or "", re.IGNORECASE)
-    if host == "m.bilibili.com" and m_space:
-        return f"https://space.bilibili.com/{m_space.group(1)}"
-
-    path = (
-        parsed.path.rstrip("/")
-        or "/"
-    )
-
-    return urllib.parse.urlunsplit(
-        (
-            parsed.scheme.lower(),
-            host,
-            path,
-            "",
-            "",
-        )
-    )
+    return normalize_profile_key(url)
 
 
 def downloaded_source_path(
@@ -4579,9 +4553,112 @@ def run_platform_download(
 # VIDEOS + CACHE
 # =========================================================
 
+def _build_source_error_payload(
+    *,
+    detail: str,
+    error_code: str,
+    upstream_code: int | None = None,
+    requires_auth: bool = False,
+    retry_after_seconds: int = 0,
+    action_hint: str = "",
+    cached_available: bool = False,
+    cached_count: int = 0,
+) -> dict[str, Any]:
+    return {
+        "detail": detail,
+        "error_code": error_code,
+        "upstream_code": upstream_code,
+        "requires_auth": bool(requires_auth),
+        "retry_after_seconds": max(0, int(retry_after_seconds or 0)),
+        "action_hint": action_hint,
+        "cached_available": bool(cached_available),
+        "cached_count": max(0, int(cached_count or 0)),
+    }
+
+
+def _classify_bilibili_rate_limit(
+    error: BilibiliRateLimited,
+    *,
+    retry_after_seconds: int,
+    has_cache: bool,
+) -> dict[str, Any]:
+    upstream_code = getattr(error, "upstream_code", None)
+    error_code = getattr(error, "error_code", None) or (
+        "BILIBILI_RATE_LIMITED"
+        if upstream_code == 429
+        else "BILIBILI_RISK_CONTROL"
+    )
+    requires_auth = bool(
+        getattr(
+            error,
+            "requires_auth",
+            upstream_code in (-352, -412, 412)
+            or error_code == "BILIBILI_RISK_CONTROL",
+        )
+    )
+    if error_code == "BILIBILI_RISK_CONTROL" or requires_auth:
+        code_label = str(upstream_code if upstream_code is not None else -352)
+        if has_cache:
+            detail = (
+                f"Bilibili yêu cầu xác thực chống bot ({code_label}); "
+                f"đang hiển thị dữ liệu đã cache. Thử đồng bộ lại sau {retry_after_seconds} giây."
+            )
+        else:
+            detail = (
+                f"Bilibili yêu cầu xác thực chống bot ({code_label}). "
+                "Hãy mở Bilibili trên trình duyệt (Chrome/Edge) hoặc thử đồng bộ lại sau."
+            )
+        action_hint = (
+            "Đăng nhập/mở space.bilibili.com trong trình duyệt đang cấu hình "
+            "hoặc đợi hết thời gian chờ rồi bấm Đồng bộ lại."
+        )
+    else:
+        if has_cache:
+            detail = (
+                "Bilibili đang tạm giới hạn yêu cầu (429); "
+                f"đang hiển thị dữ liệu đã cache. Thử đồng bộ lại sau khoảng {retry_after_seconds} giây."
+            )
+        else:
+            detail = (
+                "Bilibili đang tạm giới hạn yêu cầu (429). "
+                f"Vui lòng thử lại sau khoảng {retry_after_seconds} giây."
+            )
+        action_hint = "Đợi hết thời gian chờ rồi bấm Đồng bộ lại."
+    return {
+        "detail": detail,
+        "error_code": error_code,
+        "upstream_code": upstream_code,
+        "requires_auth": requires_auth,
+        "retry_after_seconds": max(0, int(retry_after_seconds or 0)),
+        "action_hint": action_hint,
+    }
+
+
+def _normalize_known_videos(
+    raw_videos: list[dict[str, Any]],
+    *,
+    platform: str,
+    default_channel: str,
+    limit: int = 2000,
+) -> list[dict[str, Any]]:
+    result = []
+    for item in (raw_videos or [])[:limit]:
+        if not isinstance(item, dict):
+            continue
+        video_id = str(item.get("video_id") or "").strip()
+        if not video_id:
+            continue
+        video = dict(item)
+        video["video_id"] = video_id
+        video.setdefault("platform", platform)
+        video.setdefault("channel_key", default_channel)
+        result.append(video)
+    return result
+
+
 def load_source_sync_cache(profile_url: str):
 
-    profile_key = normalize_profile_url(profile_url)
+    profile_key = normalize_profile_key(profile_url)
     conn = get_connection()
 
     try:
@@ -4595,6 +4672,22 @@ def load_source_sync_cache(profile_url: str):
             """,
             (profile_key,),
         ).fetchone()
+        if not row and profile_key:
+            candidates = conn.execute(
+                """
+                SELECT profile_key, platform, profile_url, videos_json, total, total_is_exact,
+                       has_more, checked_at, rate_limited_until, rate_limit_failures
+                FROM source_sync_cache
+                ORDER BY checked_at DESC
+                """
+            ).fetchall()
+            for candidate in candidates:
+                cand_key = normalize_profile_key(
+                    candidate["profile_url"] or candidate["profile_key"] or ""
+                )
+                if cand_key == profile_key:
+                    row = candidate
+                    break
     finally:
         conn.close()
 
@@ -4632,9 +4725,9 @@ def save_source_sync_cache(
     rate_limit_failures=0,
 ):
 
-    profile_key = normalize_profile_url(profile_url)
+    profile_key = normalize_profile_key(profile_url)
     payload = json.dumps(
-        list(videos or [])[:500],
+        list(videos or [])[:2000],
         ensure_ascii=False,
     )
     conn = get_connection()
@@ -4689,9 +4782,15 @@ def api_videos(
     platform = detect_platform(url)
 
     if platform == "unknown" or not is_safe_public_url(url):
-        raise HTTPException(
+        return JSONResponse(
             status_code=400,
-            detail="Link chưa hợp lệ hoặc không phải địa chỉ công khai.",
+            content=_build_source_error_payload(
+                detail="Link chưa hợp lệ hoặc không phải địa chỉ công khai.",
+                error_code="INVALID_SOURCE_URL",
+                action_hint="Kiểm tra lại đường dẫn kênh công khai rồi thử lại.",
+                cached_available=False,
+                cached_count=0,
+            ),
         )
 
     source = find_source_by_profile(url)
@@ -4699,21 +4798,15 @@ def api_videos(
 
     def read_cache_state():
         sync_cache = load_source_sync_cache(url)
-        client_videos = []
-        for item in body.known_videos[:500]:
-            if not isinstance(item, dict):
-                continue
-            video_id = str(item.get("video_id") or "").strip()
-            if not video_id:
-                continue
-            video = dict(item)
-            video["video_id"] = video_id
-            video.setdefault("platform", platform)
-            video.setdefault("channel_key", default_channel)
-            client_videos.append(video)
+        client_videos = _normalize_known_videos(
+            body.known_videos,
+            platform=platform,
+            default_channel=default_channel,
+            limit=500,
+        )
 
         source_videos = (
-            load_cached_videos(source["id"], limit=500)
+            load_cached_videos(source["id"], limit=5000)
             if source
             else []
         )
@@ -4729,7 +4822,12 @@ def api_videos(
             (sync_cache or {}).get("total_is_exact")
             and (sync_cache or {}).get("total") is not None
         )
-        total = (sync_cache or {}).get("total") if total_is_exact else None
+        raw_total = (sync_cache or {}).get("total") if total_is_exact else None
+        try:
+            total = int(raw_total) if raw_total is not None else None
+        except (TypeError, ValueError):
+            total = None
+            total_is_exact = False
         has_more = bool((sync_cache or {}).get("has_more", False))
         if total_is_exact and total is not None and len(cached_videos) < total:
             has_more = True
@@ -4744,6 +4842,12 @@ def api_videos(
         total,
         has_more,
         message,
+        *,
+        error_code: str | None = None,
+        upstream_code: int | None = None,
+        requires_auth: bool = False,
+        action_hint: str | None = None,
+        force_rate_limited: bool = False,
     ):
         page_videos = cached_videos[:limit]
         enriched = [
@@ -4757,21 +4861,28 @@ def api_videos(
             0,
             int(math.ceil(rate_limited_until - time.time())),
         )
+        is_exact = total is not None
         return {
             "platform": platform,
             "videos": enriched,
             "live_count": 0,
             "cached_count": len(cached_videos),
+            "remote_total": total if is_exact else None,
             "warning": message,
             "registered_source": bool(source),
             "channel": default_channel,
             "total": total,
-            "total_is_exact": total is not None,
+            "total_is_exact": is_exact,
             "has_more": has_more,
             "checked_remote": False,
             "new_count": 0,
-            "rate_limited": retry_after_seconds > 0,
+            "rate_limited": bool(force_rate_limited or retry_after_seconds > 0),
             "retry_after_seconds": retry_after_seconds,
+            "error_code": error_code,
+            "upstream_code": upstream_code,
+            "requires_auth": bool(requires_auth),
+            "action_hint": action_hint,
+            "cached_available": bool(cached_videos),
         }
 
     def persist_cache_if_needed(sync_cache, cached_videos, total, has_more):
@@ -4829,22 +4940,42 @@ def api_videos(
                 1,
                 int(math.ceil(rate_limited_until - now)),
             )
+            if not cached:
+                return JSONResponse(
+                    status_code=429,
+                    content=_build_source_error_payload(
+                        detail=(
+                            "Bilibili đang tạm giới hạn yêu cầu. "
+                            f"ReupAI sẽ thử lại sau khoảng {retry_after_seconds} giây."
+                        ),
+                        error_code="BILIBILI_RATE_LIMITED",
+                        upstream_code=429,
+                        requires_auth=False,
+                        retry_after_seconds=retry_after_seconds,
+                        action_hint="Đợi hết thời gian chờ rồi bấm Đồng bộ lại.",
+                        cached_available=False,
+                        cached_count=0,
+                    ),
+                )
             return cache_response(
                 sync_cache,
                 cached,
                 cached_total,
                 cached_has_more,
                 (
-                    "Bilibili đang tạm giới hạn yêu cầu. "
-                    f"ReupAI sẽ thử lại sau khoảng {retry_after_seconds} giây."
-                    if not cached
-                    else "Bilibili đang tạm giới hạn yêu cầu; đang hiển thị dữ liệu đã lưu. "
+                    "Bilibili đang tạm giới hạn yêu cầu; đang hiển thị dữ liệu đã lưu. "
                     f"ReupAI sẽ thử lại sau khoảng {retry_after_seconds} giây."
                 ),
+                error_code="BILIBILI_RATE_LIMITED",
+                upstream_code=429,
+                requires_auth=False,
+                action_hint="Đợi hết thời gian chờ rồi bấm Đồng bộ lại.",
+                force_rate_limited=True,
             )
 
         if (
             sync_cache
+            and (cached or not body.refresh)
             and now - sync_cache["checked_at"] < SOURCE_SYNC_CACHE_TTL_SECONDS
         ):
             persist_cache_if_needed(
@@ -4871,7 +5002,7 @@ def api_videos(
                 url,
                 limit=limit,
             )
-        except BilibiliRateLimited:
+        except BilibiliRateLimited as error:
             previous_failures = int(
                 (sync_cache or {}).get("rate_limit_failures") or 0
             )
@@ -4895,6 +5026,20 @@ def api_videos(
                 rate_limited_until=rate_limited_until,
                 rate_limit_failures=failures,
             )
+            err_info = _classify_bilibili_rate_limit(
+                error,
+                retry_after_seconds=cooldown_seconds,
+                has_cache=bool(cached),
+            )
+            if not cached:
+                return JSONResponse(
+                    status_code=429,
+                    content=_build_source_error_payload(
+                        **err_info,
+                        cached_available=False,
+                        cached_count=0,
+                    ),
+                )
             return cache_response(
                 {
                     "rate_limited_until": rate_limited_until,
@@ -4907,19 +5052,25 @@ def api_videos(
                 cached,
                 cached_total,
                 cached_has_more,
-                (
-                    "Bilibili đang tạm giới hạn yêu cầu. "
-                    f"ReupAI sẽ tự thử lại sau khoảng {cooldown_seconds} giây."
-                    if not cached
-                    else "Bilibili đang tạm giới hạn yêu cầu; đang hiển thị dữ liệu đã lưu. "
-                    f"ReupAI sẽ tự thử lại sau khoảng {cooldown_seconds} giây."
-                ),
+                err_info["detail"],
+                error_code=err_info["error_code"],
+                upstream_code=err_info["upstream_code"],
+                requires_auth=err_info["requires_auth"],
+                action_hint=err_info["action_hint"],
+                force_rate_limited=True,
             )
         except DouyinUnavailable as error:
             if not cached:
-                raise HTTPException(
+                return JSONResponse(
                     status_code=503,
-                    detail="Douyin không lấy được danh sách video: " + str(error),
+                    content=_build_source_error_payload(
+                        detail="Douyin không lấy được danh sách video: " + str(error),
+                        error_code="SOURCE_AUTH_REQUIRED",
+                        requires_auth=True,
+                        action_hint="Mở Douyin trong trình duyệt hoặc nhập cookie hợp lệ rồi thử lại.",
+                        cached_available=False,
+                        cached_count=0,
+                    ),
                 )
             save_source_sync_cache(
                 url,
@@ -4932,19 +5083,65 @@ def api_videos(
                 ),
                 has_more=cached_has_more,
                 checked_at=time.time(),
+                rate_limited_until=(sync_cache or {}).get("rate_limited_until", 0),
+                rate_limit_failures=(sync_cache or {}).get("rate_limit_failures", 0),
             )
             return cache_response(
-                None,
+                sync_cache,
                 cached,
                 cached_total,
                 cached_has_more,
                 "Chưa thể cập nhật nguồn; đang hiển thị dữ liệu đã lưu.",
+                error_code="SOURCE_AUTH_REQUIRED",
+                requires_auth=True,
+                action_hint="Kiểm tra phiên đăng nhập Douyin nếu cần cập nhật video mới.",
+            )
+        except requests.RequestException as error:
+            save_source_sync_cache(
+                url,
+                platform,
+                cached,
+                total=cached_total,
+                total_is_exact=bool(
+                    (sync_cache or {}).get("total_is_exact")
+                    and cached_total is not None
+                ),
+                has_more=cached_has_more,
+                checked_at=time.time(),
+                rate_limited_until=(sync_cache or {}).get("rate_limited_until", 0),
+                rate_limit_failures=(sync_cache or {}).get("rate_limit_failures", 0),
+            )
+            if not cached:
+                return JSONResponse(
+                    status_code=503,
+                    content=_build_source_error_payload(
+                        detail=f"Không kết nối được tới {platform}: {error}",
+                        error_code="SOURCE_NETWORK_ERROR",
+                        action_hint="Kiểm tra kết nối mạng và thử đồng bộ lại.",
+                        cached_available=False,
+                        cached_count=0,
+                    ),
+                )
+            return cache_response(
+                sync_cache,
+                cached,
+                cached_total,
+                cached_has_more,
+                "Lỗi kết nối mạng; đang hiển thị dữ liệu đã lưu.",
+                error_code="SOURCE_NETWORK_ERROR",
+                action_hint="Kiểm tra kết nối mạng rồi bấm Đồng bộ lại.",
             )
         except Exception as error:
             if not cached:
-                raise HTTPException(
+                return JSONResponse(
                     status_code=500,
-                    detail=type(error).__name__ + ": " + str(error),
+                    content=_build_source_error_payload(
+                        detail=type(error).__name__ + ": " + str(error),
+                        error_code="SOURCE_FETCH_ERROR",
+                        action_hint="Kiểm tra lại URL kênh và thử lại.",
+                        cached_available=False,
+                        cached_count=0,
+                    ),
                 )
             save_source_sync_cache(
                 url,
@@ -4957,17 +5154,21 @@ def api_videos(
                 ),
                 has_more=cached_has_more,
                 checked_at=time.time(),
+                rate_limited_until=(sync_cache or {}).get("rate_limited_until", 0),
+                rate_limit_failures=(sync_cache or {}).get("rate_limit_failures", 0),
             )
             return cache_response(
-                None,
+                sync_cache,
                 cached,
                 cached_total,
                 cached_has_more,
                 "Chưa thể cập nhật nguồn; đang hiển thị dữ liệu đã lưu.",
+                error_code="SOURCE_FETCH_ERROR",
+                action_hint="Thử đồng bộ lại sau.",
             )
 
         live = live_meta.get("videos", []) or []
-        remote_total = live_meta.get("total")
+        remote_total_raw = live_meta.get("total")
         remote_has_more = bool(live_meta.get("has_more", True))
         cached_ids = {video.get("video_id") for video in cached}
         new_count = sum(
@@ -4982,7 +5183,7 @@ def api_videos(
 
         if source and live:
             cache_live_videos(source["id"], live)
-            source_videos = load_cached_videos(source["id"], limit=500)
+            source_videos = load_cached_videos(source["id"], limit=5000)
         else:
             source_videos = cached
 
@@ -4991,10 +5192,25 @@ def api_videos(
             video["channel_key"] = default_channel
             video.setdefault("platform", platform)
 
-        total_is_exact = remote_total is not None
-        total = remote_total if total_is_exact else None
+        remote_total = None
+        if remote_total_raw is not None:
+            try:
+                remote_total = int(remote_total_raw)
+            except (TypeError, ValueError):
+                remote_total = None
+
+        if remote_total is not None:
+            total = remote_total
+            total_is_exact = True
+        else:
+            total = cached_total
+            total_is_exact = bool(
+                (sync_cache or {}).get("total_is_exact")
+                and cached_total is not None
+            )
+
         has_more = bool(remote_has_more)
-        if total_is_exact and len(merged) < total:
+        if total_is_exact and total is not None and len(merged) < total:
             has_more = True
         save_source_sync_cache(
             url,
@@ -5004,6 +5220,8 @@ def api_videos(
             total_is_exact=total_is_exact,
             has_more=has_more,
             checked_at=now,
+            rate_limited_until=0,
+            rate_limit_failures=0,
         )
 
         return {
@@ -5013,7 +5231,8 @@ def api_videos(
                 for video in merged[:limit]
             ],
             "live_count": len(live),
-            "cached_count": len(cached),
+            "cached_count": len(merged),
+            "remote_total": remote_total,
             "warning": (
                 "Đã kiểm tra nguồn, chưa có video mới."
                 if new_count == 0 and cached
@@ -5026,6 +5245,13 @@ def api_videos(
             "has_more": has_more,
             "checked_remote": True,
             "new_count": new_count,
+            "rate_limited": False,
+            "retry_after_seconds": 0,
+            "error_code": None,
+            "upstream_code": None,
+            "requires_auth": False,
+            "action_hint": None,
+            "cached_available": bool(merged),
         }
 
 
@@ -5050,10 +5276,14 @@ def api_videos_page(
     )
 
     if platform == "unknown" or not is_safe_public_url(url):
-        raise HTTPException(
+        return JSONResponse(
             status_code=400,
-            detail=(
-                "Link phân trang không hợp lệ hoặc không phải địa chỉ công khai."
+            content=_build_source_error_payload(
+                detail="Link phân trang không hợp lệ hoặc không phải địa chỉ công khai.",
+                error_code="INVALID_SOURCE_URL",
+                action_hint="Kiểm tra lại đường dẫn kênh công khai rồi thử lại.",
+                cached_available=False,
+                cached_count=0,
             ),
         )
 
@@ -5093,102 +5323,181 @@ def api_videos_page(
         * page_size
     )
 
-    if source:
+    sync_cache = load_source_sync_cache(url)
+    sv_all = (
+        load_cached_videos(source["id"], limit=5000)
+        if source
+        else []
+    )
+    sync_videos = list((sync_cache or {}).get("videos", []))
+    all_cached = (
+        merge_videos(sync_videos, sv_all)
+        if len(sync_videos) >= len(sv_all)
+        else merge_videos(sv_all, sync_videos)
+    )
+    for video in all_cached:
+        video["channel_key"] = default_channel
+        video.setdefault("platform", platform)
 
-        cached_total = count_cached_videos(source["id"])
-        sync_cache = load_source_sync_cache(url)
-        cached = (
-            load_cached_videos(
-                source[
-                    "id"
-                ],
-                limit=page_size,
-                offset=start,
-            )
+    cached_count = max(
+        count_cached_videos(source["id"]) if source else 0,
+        len(all_cached),
+    )
+
+    remote_total_is_exact = bool(
+        isinstance(sync_cache, dict)
+        and sync_cache.get("total_is_exact")
+        and sync_cache.get("total") is not None
+    )
+    try:
+        remote_total = (
+            int(sync_cache.get("total"))
+            if remote_total_is_exact
+            else None
         )
+    except (TypeError, ValueError):
+        remote_total = None
+        remote_total_is_exact = False
 
-        if (
-            cached
-        ):
+    sv_page = (
+        load_cached_videos(
+            source["id"],
+            limit=page_size,
+            offset=start,
+        )
+        if source
+        else []
+    )
+    sync_slice = all_cached[start : start + page_size]
+    candidate_slice = sv_page if len(sv_page) >= len(sync_slice) else sync_slice
 
-            page_items = cached
+    cache_has_more = bool(
+        (sync_cache or {}).get("has_more", False)
+    ) or (start + len(candidate_slice) < cached_count)
+    is_known_last_cache_page = (
+        remote_total_is_exact
+        and remote_total is not None
+        and start + len(candidate_slice) >= remote_total
+    ) or (
+        not cache_has_more
+        and 0 < len(candidate_slice) < page_size
+    )
 
-            remote_total_is_exact = bool(
-                isinstance(sync_cache, dict)
-                and sync_cache.get("total_is_exact")
-                and sync_cache.get("total") is not None
+    if (
+        not body.refresh
+        and candidate_slice
+        and (len(candidate_slice) == page_size or is_known_last_cache_page)
+    ):
+        total = remote_total if remote_total_is_exact else None
+        has_more = (
+            start + len(candidate_slice) < remote_total
+            if remote_total_is_exact and remote_total is not None
+            else cache_has_more
+        )
+        for video in candidate_slice:
+            video["channel_key"] = default_channel
+            video.setdefault("platform", platform)
+
+        enriched = [
+            enrich_video(
+                video,
+                default_channel=default_channel,
             )
-            remote_total = (
-                sync_cache.get("total") if remote_total_is_exact else None
+            for video in candidate_slice
+        ]
+
+        return {
+            "page": page,
+            "page_size": page_size,
+            "videos": enriched,
+            "from_cache": True,
+            "total": total,
+            "total_is_exact": total is not None,
+            "has_more": bool(has_more),
+            "cached_count": cached_count,
+            "warning": None,
+            "error_code": None,
+            "retry_after_seconds": 0,
+            "action_hint": None,
+        }
+
+    def _page_stale_fallback(
+        *,
+        warning: str,
+        error_code: str,
+        upstream_code: int | None = None,
+        requires_auth: bool = False,
+        retry_after_seconds: int = 0,
+        action_hint: str = "",
+        rate_limited: bool = False,
+    ):
+        if candidate_slice:
+            for video in candidate_slice:
+                video["channel_key"] = default_channel
+                video.setdefault("platform", platform)
+            enriched_stale = [
+                enrich_video(video, default_channel=default_channel)
+                for video in candidate_slice
+            ]
+            total_val = remote_total if remote_total_is_exact else None
+            has_more_val = (
+                start + len(candidate_slice) < remote_total
+                if remote_total_is_exact and remote_total is not None
+                else cache_has_more
             )
-            try:
-                remote_total = int(remote_total) if remote_total is not None else None
-            except (TypeError, ValueError):
-                remote_total = None
-                remote_total_is_exact = False
+            return {
+                "page": page,
+                "page_size": page_size,
+                "videos": enriched_stale,
+                "from_cache": True,
+                "total": total_val,
+                "total_is_exact": total_val is not None,
+                "has_more": bool(has_more_val),
+                "cached_count": cached_count,
+                "warning": warning,
+                "error_code": error_code,
+                "upstream_code": upstream_code,
+                "requires_auth": bool(requires_auth),
+                "rate_limited": bool(rate_limited),
+                "retry_after_seconds": max(0, int(retry_after_seconds or 0)),
+                "action_hint": action_hint,
+            }
+        return None
 
-            cache_has_more = bool(
-                (sync_cache or {}).get("has_more", False)
-            ) or start + len(page_items) < cached_total
-            is_known_last_cache_page = (
-                remote_total_is_exact
-                and remote_total is not None
-                and start + len(page_items) >= remote_total
-            ) or (
-                not cache_has_more
-                and len(page_items) < page_size
-            )
-
-            if len(page_items) == page_size or is_known_last_cache_page:
-                # The local database may hold only the most recently synced
-                # videos, so its row count is not a channel total. Treat a
-                # total as authoritative only when the remote API supplied it.
-                total = remote_total if remote_total_is_exact else None
-                has_more = (
-                    start + len(page_items) < remote_total
-                    if remote_total_is_exact and remote_total is not None
-                    else cache_has_more
-                )
-
-                for video in page_items:
-                    video[
-                        "channel_key"
-                    ] = (
-                        default_channel
-                    )
-
-                enriched = [
-                    enrich_video(
-                        video,
-                        default_channel=
-                            default_channel,
-                    )
-                    for video
-                    in page_items
-                ]
-
-                return {
-                    "page":
-                        page,
-
-                    "page_size":
-                        page_size,
-
-                    "videos":
-                        enriched,
-
-                    "from_cache":
-                        True,
-
-                    "total":
-                        total,
-
-                    "total_is_exact":
-                        total is not None,
-
-                    "has_more":
-                        has_more,
-                }
+    now = time.time()
+    rate_limited_until = float((sync_cache or {}).get("rate_limited_until") or 0)
+    if rate_limited_until > now:
+        retry_after_seconds = max(1, int(math.ceil(rate_limited_until - now)))
+        stale_resp = _page_stale_fallback(
+            warning=(
+                "Bilibili đang tạm giới hạn yêu cầu; đang hiển thị dữ liệu đã cache. "
+                f"Thử lại sau khoảng {retry_after_seconds} giây."
+            ),
+            error_code="BILIBILI_RATE_LIMITED",
+            upstream_code=429,
+            requires_auth=False,
+            retry_after_seconds=retry_after_seconds,
+            action_hint="Đợi hết thời gian chờ rồi thử lại.",
+            rate_limited=True,
+        )
+        if stale_resp is not None:
+            return stale_resp
+        return JSONResponse(
+            status_code=429,
+            content=_build_source_error_payload(
+                detail=(
+                    "Bilibili đang tạm giới hạn yêu cầu. "
+                    f"Vui lòng thử lại sau khoảng {retry_after_seconds} giây."
+                ),
+                error_code="BILIBILI_RATE_LIMITED",
+                upstream_code=429,
+                requires_auth=False,
+                retry_after_seconds=retry_after_seconds,
+                action_hint="Đợi hết thời gian chờ rồi thử lại.",
+                cached_available=bool(all_cached),
+                cached_count=cached_count,
+            ),
+        )
 
     try:
 
@@ -5206,13 +5515,14 @@ def api_videos_page(
                 "videos",
                 [],
             )
+            or []
         )
 
-        total = (
-            live_meta.get(
-                "total"
-            )
-        )
+        raw_live_total = live_meta.get("total")
+        try:
+            live_total = int(raw_live_total) if raw_live_total is not None else None
+        except (TypeError, ValueError):
+            live_total = None
 
         has_more = (
             live_meta.get(
@@ -5222,96 +5532,392 @@ def api_videos_page(
             )
         )
 
-    except BilibiliRateLimited:
-
-        raise HTTPException(
+    except BilibiliRateLimited as error:
+        previous_failures = int(
+            (sync_cache or {}).get("rate_limit_failures") or 0
+        )
+        failures = min(previous_failures + 1, 4)
+        cooldown_seconds = min(
+            SOURCE_SYNC_RATE_LIMIT_BASE_SECONDS * (2 ** (failures - 1)),
+            SOURCE_SYNC_RATE_LIMIT_MAX_SECONDS,
+        )
+        rate_limited_until = time.time() + cooldown_seconds
+        save_source_sync_cache(
+            url,
+            platform,
+            all_cached,
+            total=remote_total if remote_total_is_exact else None,
+            total_is_exact=remote_total_is_exact,
+            has_more=bool((sync_cache or {}).get("has_more", True)),
+            checked_at=time.time(),
+            rate_limited_until=rate_limited_until,
+            rate_limit_failures=failures,
+        )
+        err_info = _classify_bilibili_rate_limit(
+            error,
+            retry_after_seconds=cooldown_seconds,
+            has_cache=bool(candidate_slice),
+        )
+        stale_resp = _page_stale_fallback(
+            warning=err_info["detail"],
+            error_code=err_info["error_code"],
+            upstream_code=err_info["upstream_code"],
+            requires_auth=err_info["requires_auth"],
+            retry_after_seconds=cooldown_seconds,
+            action_hint=err_info["action_hint"],
+            rate_limited=True,
+        )
+        if stale_resp is not None:
+            return stale_resp
+        return JSONResponse(
             status_code=429,
-            detail=(
-                "Bilibili dang rate-limit. "
-                "Thu lai sau."
+            content=_build_source_error_payload(
+                **err_info,
+                cached_available=bool(all_cached),
+                cached_count=cached_count,
             ),
         )
 
     except DouyinUnavailable as error:
-
-        raise HTTPException(
+        stale_resp = _page_stale_fallback(
+            warning="Douyin chưa tải được trang mới; đang hiển thị dữ liệu đã cache.",
+            error_code="SOURCE_AUTH_REQUIRED",
+            requires_auth=True,
+            action_hint="Kiểm tra phiên đăng nhập Douyin rồi thử lại.",
+        )
+        if stale_resp is not None:
+            return stale_resp
+        return JSONResponse(
             status_code=503,
-            detail=(
-                "Douyin fetch loi: "
-                + str(error)
+            content=_build_source_error_payload(
+                detail="Douyin fetch lỗi: " + str(error),
+                error_code="SOURCE_AUTH_REQUIRED",
+                requires_auth=True,
+                action_hint="Kiểm tra phiên đăng nhập Douyin rồi thử lại.",
+                cached_available=bool(all_cached),
+                cached_count=cached_count,
+            ),
+        )
+
+    except requests.RequestException as error:
+        stale_resp = _page_stale_fallback(
+            warning="Lỗi kết nối mạng; đang hiển thị dữ liệu đã cache.",
+            error_code="SOURCE_NETWORK_ERROR",
+            action_hint="Kiểm tra kết nối Internet rồi thử lại.",
+        )
+        if stale_resp is not None:
+            return stale_resp
+        return JSONResponse(
+            status_code=503,
+            content=_build_source_error_payload(
+                detail=f"Không kết nối được tới {platform}: {error}",
+                error_code="SOURCE_NETWORK_ERROR",
+                action_hint="Kiểm tra kết nối Internet rồi thử lại.",
+                cached_available=bool(all_cached),
+                cached_count=cached_count,
             ),
         )
 
     except Exception as error:
-
-        raise HTTPException(
+        stale_resp = _page_stale_fallback(
+            warning="Chưa tải được trang mới; đang hiển thị dữ liệu đã cache.",
+            error_code="SOURCE_FETCH_ERROR",
+            action_hint="Thử tải lại trang sau.",
+        )
+        if stale_resp is not None:
+            return stale_resp
+        return JSONResponse(
             status_code=500,
-            detail=(
-                type(error).__name__
-                + ": "
-                + str(error)
+            content=_build_source_error_payload(
+                detail=type(error).__name__ + ": " + str(error),
+                error_code="SOURCE_FETCH_ERROR",
+                action_hint="Thử tải lại trang sau.",
+                cached_available=bool(all_cached),
+                cached_count=cached_count,
             ),
         )
 
-    if (
-        source
-        and live
-    ):
+    for video in live:
+        video["channel_key"] = default_channel
+        video.setdefault("platform", platform)
 
+    if source and live:
         cache_live_videos(
-            source[
-                "id"
-            ],
+            source["id"],
             live,
         )
 
-    for video in live:
+    merged_sync = (
+        merge_videos(live, all_cached)
+        if page == 1
+        else merge_videos(all_cached, live)
+    )
+    if live_total is not None:
+        eff_total = live_total
+        eff_total_is_exact = True
+    else:
+        eff_total = remote_total
+        eff_total_is_exact = remote_total_is_exact
 
-        video[
-            "channel_key"
-        ] = (
-            default_channel
-        )
+    eff_has_more = bool(has_more)
+    if eff_total_is_exact and eff_total is not None:
+        eff_has_more = bool(live) and (start + len(live) < eff_total)
 
-        video.setdefault(
-            "platform",
-            platform,
-        )
+    save_source_sync_cache(
+        url,
+        platform,
+        merged_sync,
+        total=eff_total,
+        total_is_exact=eff_total_is_exact,
+        has_more=eff_has_more,
+        checked_at=time.time(),
+        rate_limited_until=0,
+        rate_limit_failures=0,
+    )
+
+    new_cached_count = max(
+        count_cached_videos(source["id"]) if source else 0,
+        len(merged_sync),
+    )
 
     enriched = [
         enrich_video(
             video,
-            default_channel=
-                default_channel,
+            default_channel=default_channel,
         )
-        for video
-        in live
+        for video in live
     ]
 
     return {
-        "page":
-            page,
-
-        "page_size":
-            page_size,
-
-        "videos":
-            enriched,
-
-        "from_cache":
-            False,
-
-        "total":
-            total,
-
-        "total_is_exact":
-            total is not None,
-
-        "has_more":
-            bool(
-                has_more
-            ),
+        "page": page,
+        "page_size": page_size,
+        "videos": enriched,
+        "from_cache": False,
+        "total": eff_total,
+        "total_is_exact": eff_total_is_exact,
+        "has_more": eff_has_more,
+        "cached_count": new_cached_count,
+        "warning": None,
+        "error_code": None,
+        "retry_after_seconds": 0,
+        "action_hint": None,
     }
+
+
+def api_videos_search(
+    body: SourceSearchRequest,
+    *,
+    user_id: int = 0,
+):
+    from services.library_db import library_meta, local_video_states
+    from services.video_urls import is_safe_public_url
+
+    url = body.url.strip()
+    platform = detect_platform(url)
+
+    if platform == "unknown" or not is_safe_public_url(url):
+        return JSONResponse(
+            status_code=400,
+            content=_build_source_error_payload(
+                detail="Link tìm kiếm không hợp lệ hoặc không phải địa chỉ công khai.",
+                error_code="INVALID_SOURCE_URL",
+                action_hint="Kiểm tra lại đường dẫn kênh công khai rồi thử lại.",
+                cached_available=False,
+                cached_count=0,
+            ),
+        )
+
+    source = find_source_by_profile(url)
+    default_channel = source["channel_key"] if source else "default"
+    sync_cache = load_source_sync_cache(url)
+    sv_all = load_cached_videos(source["id"], limit=5000) if source else []
+    sync_videos = list((sync_cache or {}).get("videos", []))
+    client_videos = _normalize_known_videos(
+        body.known_videos,
+        platform=platform,
+        default_channel=default_channel,
+        limit=2000,
+    )
+
+    merged = merge_videos(
+        sv_all,
+        merge_videos(sync_videos, client_videos),
+    )
+    for video in merged:
+        video["channel_key"] = default_channel
+        video.setdefault("platform", platform)
+
+    enriched = [
+        enrich_video(video, default_channel=default_channel)
+        for video in merged
+    ]
+
+    if enriched:
+        specs = [
+            (item["video_id"], item.get("channel_key") or default_channel)
+            for item in enriched
+        ]
+        try:
+            states = local_video_states(specs)
+        except Exception:
+            states = {}
+        try:
+            meta_map = library_meta(
+                user_id,
+                [item["video_id"] for item in enriched],
+            )
+        except Exception:
+            meta_map = {}
+
+        for item in enriched:
+            vid = item["video_id"]
+            st = states.get(vid, {})
+            item["downloaded"] = bool(
+                item.get("downloaded") or st.get("downloaded")
+            )
+            item["has_subtitle_result"] = bool(
+                item.get("has_subtitle_result") or st.get("has_subtitle_result")
+            )
+            item["has_voice_result"] = bool(
+                item.get("has_voice_result") or st.get("has_voice_result")
+            )
+            item["processing"] = bool(
+                item.get("processing") or st.get("processing")
+            )
+            if st.get("db_status"):
+                item["db_status"] = st["db_status"]
+            else:
+                item.setdefault("db_status", "new")
+            meta = meta_map.get(vid, {})
+            item["favorite"] = bool(
+                meta.get("favorite") or item.get("favorite")
+            )
+            if "collection_ids" in meta:
+                item["collection_ids"] = meta["collection_ids"]
+
+    series_key = str(body.series_key or "").strip()
+    query_text = str(body.q or "").strip().casefold()
+    status_filter = str(body.status or "all").strip().lower()
+
+    indexed_matches: list[tuple[int, dict[str, Any]]] = []
+    for idx, item in enumerate(enriched):
+        if series_key and item.get("series_key") != series_key:
+            continue
+        if query_text:
+            haystack = " ".join(
+                str(val or "")
+                for val in (
+                    item.get("title"),
+                    item.get("video_id"),
+                    item.get("series_label"),
+                    item.get("series_name"),
+                    item.get("author_name"),
+                    item.get("uploader"),
+                    item.get("author"),
+                    item.get("channel"),
+                    item.get("channel_key"),
+                )
+            ).casefold()
+            if query_text not in haystack:
+                continue
+
+        if status_filter != "all":
+            if status_filter == "not_downloaded" and item.get("downloaded"):
+                continue
+            elif status_filter == "downloaded" and not item.get("downloaded"):
+                continue
+            elif status_filter == "processing" and not item.get("processing"):
+                continue
+            elif status_filter == "subtitle" and not item.get("has_subtitle_result"):
+                continue
+            elif status_filter == "voiceover" and not item.get("has_voice_result"):
+                continue
+            elif (
+                status_filter == "failed"
+                and str(item.get("db_status") or "").lower() != "failed"
+            ):
+                continue
+            elif status_filter == "favorite" and not item.get("favorite"):
+                continue
+
+        indexed_matches.append((idx, item))
+
+    sort_mode = str(body.sort or "new").strip().lower()
+    if sort_mode in {"view", "views"}:
+        indexed_matches.sort(
+            key=lambda pair: (-int(pair[1].get("play_count") or 0), pair[0])
+        )
+    else:
+        indexed_matches.sort(
+            key=lambda pair: str(pair[1].get("published_at") or ""),
+            reverse=True,
+        )
+
+    page_size = max(1, min(int(body.page_size or 10), 50))
+    matched_total = len(indexed_matches)
+    total_pages = max(1, math.ceil(matched_total / page_size))
+    requested_page = max(1, int(body.page or 1))
+    clamped_page = max(1, min(requested_page, total_pages))
+    start = (clamped_page - 1) * page_size
+    page_videos = [
+        pair[1] for pair in indexed_matches[start : start + page_size]
+    ]
+
+    cached_count = len(enriched)
+    total_is_exact = bool(
+        isinstance(sync_cache, dict)
+        and sync_cache.get("total_is_exact")
+        and sync_cache.get("total") is not None
+    )
+    try:
+        total = (
+            int(sync_cache["total"])
+            if total_is_exact
+            else None
+        )
+    except (TypeError, ValueError):
+        total = None
+        total_is_exact = False
+
+    has_more = bool((sync_cache or {}).get("has_more", False))
+    if total_is_exact and total is not None and cached_count < total:
+        has_more = True
+    unfetched_count = (
+        max(0, total - cached_count)
+        if (total_is_exact and total is not None)
+        else 0
+    )
+
+    return {
+        "platform": platform,
+        "videos": page_videos,
+        "page": clamped_page,
+        "page_size": page_size,
+        "matched_total": matched_total,
+        "total_pages": total_pages,
+        "cached_count": cached_count,
+        "total": total,
+        "total_is_exact": total_is_exact,
+        "has_more": has_more,
+        "search_scope": "cached",
+        "unfetched_count": unfetched_count,
+    }
+
+
+@app.post(
+    "/api/videos/search",
+)
+def api_videos_search_route(
+    body: SourceSearchRequest,
+    request: Request,
+):
+    user = getattr(getattr(request, "state", None), "user", None)
+    user_id = (
+        int(user["id"])
+        if isinstance(user, dict) and user.get("id") is not None
+        else 0
+    )
+    return api_videos_search(body, user_id=user_id)
 
 
 # =========================================================
