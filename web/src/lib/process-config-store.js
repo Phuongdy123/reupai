@@ -147,6 +147,7 @@ function normalizeLastConfigRecord(record) {
             ...record.config,
             processOutputFormat: 'video',
             processTranscriptSource: 'audio',
+            source_subtitle_mode: 'auto',
         },
         savedAt: Number(record.savedAt || 0),
         presetName: typeof record.presetName === 'string' ? record.presetName : '',

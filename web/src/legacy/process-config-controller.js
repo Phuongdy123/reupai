@@ -3455,6 +3455,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         ...cfg,
         processOutputFormat: 'video',
         processTranscriptSource: 'audio',
+        source_subtitle_mode: 'auto',
     });
 
     const persistLastConfigNow = async (syncRemote = true) => {
