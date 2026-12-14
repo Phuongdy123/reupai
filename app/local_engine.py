@@ -3692,7 +3692,7 @@ def api_studio_thumbnail_clean_bg(payload: dict[str, Any], _: bool = Depends(req
     if not data_url.startswith("data:image/") or "," not in data_url:
         raise HTTPException(status_code=400, detail="Thiếu ảnh nền hợp lệ để làm sạch.")
     model = str(payload.get("model") or "migan").strip().lower()
-    if model not in {"migan", "lama", "propainter"}:
+    if model not in {"migan", "lama", "propainter", "blur"}:
         model = "migan"
     raw_boxes = payload.get("boxes") if isinstance(payload.get("boxes"), list) else []
     auto_detect = bool(payload.get("auto_detect", not raw_boxes))
@@ -3750,7 +3750,17 @@ def api_studio_thumbnail_clean_bg(payload: dict[str, Any], _: bool = Depends(req
     note = ""
     cleaned_rgb: np.ndarray | None = None
 
-    if model == "propainter":
+    if model == "blur":
+        from PIL import ImageFilter
+
+        base_pil = Image.fromarray(frame_rgb)
+        blurred_pil = base_pil.filter(ImageFilter.GaussianBlur(radius=18))
+        mask_pil = Image.fromarray(mask, mode="L").filter(ImageFilter.GaussianBlur(radius=4))
+        merged = Image.composite(blurred_pil, base_pil, mask_pil)
+        cleaned_rgb = np.array(merged, dtype=np.uint8)
+        used_model = "blur"
+
+    if cleaned_rgb is None and model == "propainter":
         try:
             from services import cloud_inpainter
 

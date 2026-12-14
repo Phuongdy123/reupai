@@ -121,6 +121,8 @@ export function ThumbnailStudio() {
   const [downloadedVideos, setDownloadedVideos] = useState([]);
   const [videoPickerTab, setVideoPickerTab] = useState("outputs"); // outputs | downloads | local
   const [selectedVideoSrcKey, setSelectedVideoSrcKey] = useState("");
+  const [videoSearch, setVideoSearch] = useState("");
+  const [videoCovers, setVideoCovers] = useState({});
   const [activeVideoMeta, setActiveVideoMeta] = useState(null);
   const [resolvedSourceTitle, setResolvedSourceTitle] = useState("");
   const [framePreviewUrl, setFramePreviewUrl] = useState("");
@@ -160,6 +162,10 @@ export function ThumbnailStudio() {
   const [bgBrightness, setBgBrightness] = useState(100);
   const [bgContrast, setBgContrast] = useState(100);
   const [bgSaturate, setBgSaturate] = useState(100);
+  const [bgZoom, setBgZoom] = useState(1);
+  const [bgPanX, setBgPanX] = useState(0);
+  const [bgPanY, setBgPanY] = useState(0);
+  const [shortsTrim, setShortsTrim] = useState({ enabled: false, start: 0, end: 60 });
   const [textAlign, setTextAlign] = useState("left");
   const [logoImage, setLogoImage] = useState(null);
   const [logoCorner, setLogoCorner] = useState("tr");
@@ -171,7 +177,7 @@ export function ThumbnailStudio() {
   const [hooks, setHooks] = useState([]);
   const [fileName, setFileName] = useState("reupai-thumbnail");
   const layouts = shorts ? shortsLayouts : savedLayouts;
-  const design = { panels, line1, line2, line1Color, line2Color, badge, badgeBg, episodeBadge, episodeBg, fontSize, logoImage, logoSize };
+  const design = { panels, line1, line2, line1Color, line2Color, badge, badgeBg, episodeBadge, episodeBg, fontSize, logoImage, logoSize, bgZoom, bgPanX, bgPanY };
   const chosenOutput = outputVideos.find((o) => `${o.channel || "default"}::${o.video_id}::${o.mode}` === selectedOutputKey);
   const changeEpisode = (value) => { editedEpisode.current = true; setEpisodeBadge(value); };
 
@@ -230,6 +236,50 @@ export function ThumbnailStudio() {
       }
     }).catch(() => {});
   }, [connected, client]);
+
+  useEffect(() => {
+    if (!connected || !client) return;
+    if (videoPickerTab !== "outputs" && videoPickerTab !== "downloads") return;
+    const list = (videoPickerTab === "outputs" ? outputVideos : downloadedVideos).slice(0, 24);
+    let cancelled = false;
+    const loadCovers = async () => {
+      for (const item of list) {
+        if (cancelled) return;
+        const k = videoPickerTab === "outputs"
+          ? `${item.channel || "default"}::${item.video_id}::${item.mode || "voiceover"}`
+          : `${item.channel || item.channel_key || "default"}::${item.video_id}`;
+        if (videoCovers[k]) continue;
+        try {
+          const remoteThumb = String(item.thumbnail || item.cover || item.poster || "").trim();
+          if (remoteThumb.startsWith("http://") || remoteThumb.startsWith("https://")) {
+            const resp = await client.request(`/api/cover?url=${encodeURIComponent(remoteThumb)}`, { timeoutMs: 8000 });
+            if (resp.ok) {
+              const blob = await resp.blob();
+              if (!cancelled && blob.size > 200) {
+                const url = URL.createObjectURL(blob);
+                setVideoCovers((prev) => (prev[k] ? prev : { ...prev, [k]: url }));
+                continue;
+              }
+            }
+          }
+          const qs = new URLSearchParams({
+            video_id: String(item.video_id || ""),
+            channel: String(item.channel || item.channel_key || "default"),
+            mode: String(item.mode || "voiceover"),
+            source: videoPickerTab === "outputs" ? "output" : "download",
+            t: "-1",
+            include_metadata: "false",
+          });
+          const fr = await client.json(`/api/studio/thumbnail/frame?${qs.toString()}`, { timeoutMs: 10000 });
+          if (!cancelled && fr?.image_data_url) {
+            setVideoCovers((prev) => (prev[k] ? prev : { ...prev, [k]: fr.image_data_url }));
+          }
+        } catch {}
+      }
+    };
+    void loadCovers();
+    return () => { cancelled = true; };
+  }, [connected, client, videoPickerTab, outputVideos, downloadedVideos]);
 
   const saveCurrentLayout = () => {
     const cleanName = layoutName.trim() || `${shorts ? "Shorts" : "Bố cục"} ${PRESETS[presetKey]?.label || presetKey} #${layouts.length + 1}`;
@@ -393,16 +443,16 @@ export function ThumbnailStudio() {
     if (bgImage) {
       const imgRatio = bgImage.width / bgImage.height;
       const canvasRatio = W / H;
-      let dw = W, dh = H, dx = 0, dy = 0;
+      let dw = W, dh = H;
       if (imgRatio > canvasRatio) {
-        dh = H;
-        dw = H * imgRatio;
-        dx = (W - dw) / 2;
+        dh = H * bgZoom;
+        dw = dh * imgRatio;
       } else {
-        dw = W;
-        dh = W / imgRatio;
-        dy = (H - dh) / 2;
+        dw = W * bgZoom;
+        dh = dw / imgRatio;
       }
+      const dx = (W - dw) / 2 + (bgPanX / 100) * (W * 0.5);
+      const dy = (H - dh) / 2 + (bgPanY / 100) * (H * 0.5);
       ctx.save();
       if (bgBrightness !== 100 || bgContrast !== 100 || bgSaturate !== 100) {
         ctx.filter = `brightness(${bgBrightness}%) contrast(${bgContrast}%) saturate(${bgSaturate}%)`;
@@ -555,7 +605,7 @@ export function ThumbnailStudio() {
     }
   }, [shorts, showSafeZone, shortsSafeZone, bgImage, panels, line1, line2, line1Color, line2Color, badge, badgeBg,
       episodeBadge, episodeBg, fontSize, bgFrom, bgTo, textY, vignette, bgBrightness, bgContrast, bgSaturate,
-      textAlign, logoImage, logoCorner, logoSize, eraseBoxes, dragBox]);
+      bgZoom, bgPanX, bgPanY, textAlign, logoImage, logoCorner, logoSize, eraseBoxes, dragBox]);
 
   const fetchKeyframes = async () => {
     if (!activeVideoMeta || activeVideoMeta.source === "local" || !client) return;
@@ -593,7 +643,7 @@ export function ThumbnailStudio() {
       return;
     }
     setCleanBusy(true);
-    const labelMap = { migan: "MI-GAN", lama: "LaMa HD", propainter: "ProPainter Cloud" };
+    const labelMap = { migan: "MI-GAN", lama: "LaMa HD", propainter: "ProPainter Cloud", blur: "Làm mờ (Blur)" };
     setStudioStatus(`Đang làm sạch chữ/logo trên ảnh nền bằng ${labelMap[cleanModel] || cleanModel}…`);
     try {
       const off = document.createElement("canvas");
@@ -953,73 +1003,76 @@ export function ThumbnailStudio() {
           />
           {shorts && <PanelDesigner panels={panels} onChange={setPanels} showSafeZone={shortsSafeZone} onToggleSafeZone={setShortsSafeZone} />}
         </div>
-        {!shorts && <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
-          <label className="ts-fit" style={{ margin: 0 }}>
-            <input type="checkbox" checked={showSafeZone} onChange={(e) => setShowSafeZone(e.target.checked)} />
-            Khung thời lượng 12:34
-          </label>
-          {bgImage && (
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-              <select
-                aria-label="Mô hình AI làm sạch nền"
-                value={cleanModel}
-                onChange={(e) => setCleanModel(e.target.value)}
-                style={{ minHeight: 30, padding: "0 8px", borderRadius: 7, border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: 11.5 }}
-              >
-                <option value="migan">MI-GAN (Nhanh)</option>
-                <option value="lama">LaMa HD (Mịn)</option>
-                <option value="propainter">ProPainter (Cloud Siêu sạch)</option>
-              </select>
+        {!shorts && <label className="ts-fit" style={{ margin: 0 }}>
+          <input type="checkbox" checked={showSafeZone} onChange={(e) => setShowSafeZone(e.target.checked)} />
+          Khung thời lượng 12:34
+        </label>}
+        {bgImage && (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.10)", background: "rgba(255,255,255,0.025)" }}>
+            <strong style={{ fontSize: 11.5, marginRight: 2 }}>🧹 Làm sạch / Làm mờ nền:</strong>
+            <select
+              aria-label="Mô hình AI làm sạch nền"
+              value={cleanModel}
+              onChange={(e) => setCleanModel(e.target.value)}
+              style={{ minHeight: 30, padding: "0 8px", borderRadius: 7, border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: 11.5 }}
+            >
+              <option value="migan">MI-GAN (Xóa AI nhanh)</option>
+              <option value="lama">LaMa HD (Xóa AI mịn)</option>
+              <option value="propainter">ProPainter (Cloud Siêu sạch)</option>
+              <option value="blur">Làm mờ vùng chữ (Blur nhanh)</option>
+            </select>
+            {!shorts && (
               <button
                 type="button"
                 className={eraseMode ? "btn primary" : "btn secondary"}
                 style={{ minHeight: 30, padding: "0 9px", fontSize: 11.5 }}
                 onClick={() => setEraseMode((v) => !v)}
               >
-                {eraseMode ? `Đang khoanh (${eraseBoxes.length})` : "✏️ Khoanh vùng xóa"}
+                {eraseMode ? `Đang khoanh (${eraseBoxes.length})` : "✏️ Khoanh vùng"}
               </button>
-              {eraseBoxes.length > 0 && (
-                <button
-                  type="button"
-                  className="btn primary"
-                  disabled={cleanBusy || !connected}
-                  style={{ minHeight: 30, padding: "0 10px", fontSize: 11.5 }}
-                  onClick={() => handleCleanBackground({ autoDetect: false })}
-                >
-                  {cleanBusy ? "Đang xóa…" : `🧹 Xóa ${eraseBoxes.length} vùng`}
-                </button>
-              )}
+            )}
+            {!shorts && eraseBoxes.length > 0 && (
               <button
                 type="button"
-                className="btn secondary"
+                className="btn primary"
                 disabled={cleanBusy || !connected}
                 style={{ minHeight: 30, padding: "0 10px", fontSize: 11.5 }}
-                onClick={() => handleCleanBackground({ autoDetect: true })}
+                onClick={() => handleCleanBackground({ autoDetect: false })}
               >
-                {cleanBusy ? "Đang xử lý…" : "✨ Tự xóa chữ/logo gốc"}
+                {cleanBusy ? "Đang xử lý…" : (cleanModel === "blur" ? `💧 Làm mờ ${eraseBoxes.length} vùng` : `🧹 Xóa ${eraseBoxes.length} vùng`)}
               </button>
-              {eraseBoxes.length > 0 && (
-                <button type="button" className="btn" style={{ minHeight: 30, padding: "0 8px", fontSize: 11 }} onClick={() => setEraseBoxes([])}>Bỏ khoanh</button>
-              )}
-              {bgHistory.length > 0 && (
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ minHeight: 30, padding: "0 8px", fontSize: 11 }}
-                  onClick={() => {
-                    const prev = bgHistory[bgHistory.length - 1];
-                    setBgHistory((h) => h.slice(0, -1));
-                    if (prev) setBgImage(prev);
-                    setStudioStatus("Đã hoàn tác ảnh nền trước đó.");
-                  }}
-                >
-                  ↩️ Hoàn tác
-                </button>
-              )}
-            </div>
-          )}
-        </div>}
+            )}
+            <button
+              type="button"
+              className="btn secondary"
+              disabled={cleanBusy || !connected}
+              style={{ minHeight: 30, padding: "0 10px", fontSize: 11.5 }}
+              onClick={() => handleCleanBackground({ autoDetect: true })}
+            >
+              {cleanBusy ? "Đang xử lý…" : (cleanModel === "blur" ? "💧 Tự làm mờ sub/logo" : "✨ Tự xóa chữ/logo gốc")}
+            </button>
+            {eraseBoxes.length > 0 && (
+              <button type="button" className="btn" style={{ minHeight: 30, padding: "0 8px", fontSize: 11 }} onClick={() => setEraseBoxes([])}>Bỏ khoanh</button>
+            )}
+            {bgHistory.length > 0 && (
+              <button
+                type="button"
+                className="btn"
+                style={{ minHeight: 30, padding: "0 8px", fontSize: 11 }}
+                onClick={() => {
+                  const prev = bgHistory[bgHistory.length - 1];
+                  setBgHistory((h) => h.slice(0, -1));
+                  if (prev) setBgImage(prev);
+                  setStudioStatus("Đã hoàn tác ảnh nền trước đó.");
+                }}
+              >
+                ↩️ Hoàn tác
+              </button>
+            )}
+          </div>
+        )}
         <ThumbnailDelivery client={client} connected={connected} shorts={shorts} source={activeVideoMeta} duration={pickerDuration}
+          trimRange={shortsTrim} onTrimChange={setShortsTrim}
           target={chosenOutput} design={design} makeJpeg={makeJpeg} busy={frameBusy || ctrBusy || cleanBusy} canRender={canRender} onRendered={setOutputVideos} />
 
         {/* Export bar */}
@@ -1119,34 +1172,69 @@ export function ThumbnailStudio() {
             ))}
           </div>
 
-          {videoPickerTab === "outputs" && (
-            <select
-              aria-label="Video từ Thành phẩm"
-              value={selectedVideoSrcKey}
-              onChange={(e) => handleSelectLibraryVideo(e.target.value)}
-              style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
-            >
-              <option value="">Chọn video từ Thành phẩm…</option>
-              {outputVideos.map((o) => {
-                const k = `${o.channel || "default"}::${o.video_id}::${o.mode || "voiceover"}`;
-                return <option key={k} value={k}>{o.title || o.video_id} ({o.mode_label || o.mode})</option>;
-              })}
-            </select>
-          )}
-
-          {videoPickerTab === "downloads" && (
-            <select
-              aria-label="Video đã tải"
-              value={selectedVideoSrcKey}
-              onChange={(e) => handleSelectLibraryVideo(e.target.value)}
-              style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
-            >
-              <option value="">Chọn video đã tải…</option>
-              {downloadedVideos.map((d) => {
-                const k = `${d.channel || d.channel_key || "default"}::${d.video_id}`;
-                return <option key={k} value={k}>{d.title || d.video_id}</option>;
-              })}
-            </select>
+          {(videoPickerTab === "outputs" || videoPickerTab === "downloads") && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              <input
+                type="search"
+                value={videoSearch}
+                onChange={(e) => setVideoSearch(e.target.value)}
+                placeholder={videoPickerTab === "outputs" ? "Tìm video Thành phẩm…" : "Tìm video Đã tải…"}
+                style={{ minHeight: "30px", padding: "0 8px", borderRadius: "7px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: "11.5px" }}
+              />
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "6px", maxHeight: "210px", overflowY: "auto", paddingRight: "2px" }}>
+                {(videoPickerTab === "outputs" ? outputVideos : downloadedVideos)
+                  .filter((item) => {
+                    const q = videoSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return `${item.title || ""} ${item.video_id || ""}`.toLowerCase().includes(q);
+                  })
+                  .map((item) => {
+                    const k = videoPickerTab === "outputs"
+                      ? `${item.channel || "default"}::${item.video_id}::${item.mode || "voiceover"}`
+                      : `${item.channel || item.channel_key || "default"}::${item.video_id}`;
+                    const active = selectedVideoSrcKey === k;
+                    const thumbSrc = videoCovers[k]
+                      || (item.thumbnail && String(item.thumbnail).startsWith("data:") ? item.thumbnail : "")
+                      || (item.cover && String(item.cover).startsWith("data:") ? item.cover : "");
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => handleSelectLibraryVideo(k)}
+                        title={item.title || item.video_id}
+                        style={{
+                          padding: 0,
+                          textAlign: "left",
+                          borderRadius: "7px",
+                          overflow: "hidden",
+                          border: active ? "1.5px solid #ef4444" : "1px solid rgba(255,255,255,0.12)",
+                          background: active ? "rgba(239,68,68,0.14)" : "#0d0d10",
+                          color: "#f8fafc",
+                          cursor: "pointer",
+                          display: "flex",
+                          flexDirection: "column",
+                        }}
+                      >
+                        <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", background: "#14161f", overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                          {thumbSrc ? (
+                            <img src={thumbSrc} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                          ) : (
+                            <span style={{ fontSize: "10px", color: "#94a3b8", padding: "0 4px", textAlign: "center" }}>{item.video_id}</span>
+                          )}
+                          {item.mode_label && (
+                            <span style={{ position: "absolute", left: 3, top: 3, fontSize: "9px", fontWeight: 700, padding: "1px 4px", borderRadius: 4, background: "rgba(0,0,0,0.75)", color: "#fde047" }}>
+                              {item.mode_label}
+                            </span>
+                          )}
+                        </div>
+                        <span style={{ padding: "4px 6px", fontSize: "10.5px", lineHeight: 1.25, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", display: "block" }}>
+                          {item.title || item.video_id}
+                        </span>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
           )}
 
           {videoPickerTab === "local" && (
@@ -1201,6 +1289,39 @@ export function ThumbnailStudio() {
                       ))}
                     </div>
                   </div>
+                  {shorts && (
+                    <div style={{ display: "flex", gap: "4px", flexWrap: "wrap", alignItems: "center", marginTop: "2px" }}>
+                      <button
+                        type="button"
+                        className="btn secondary"
+                        style={{ padding: "2px 7px", fontSize: "10.5px" }}
+                        onClick={() => {
+                          const s = Math.floor(pickerTime);
+                          setShortsTrim((prev) => ({ enabled: true, start: s, end: Math.max(s + 15, prev.end || s + 45) }));
+                          setStudioStatus(`Đã đặt mốc đầu cắt Shorts tại ${formatTimecode(s)}.`);
+                        }}
+                      >
+                        ✂️ Đặt đầu ({formatTimecode(pickerTime)})
+                      </button>
+                      <button
+                        type="button"
+                        className="btn secondary"
+                        style={{ padding: "2px 7px", fontSize: "10.5px" }}
+                        onClick={() => {
+                          const e = Math.ceil(pickerTime);
+                          setShortsTrim((prev) => ({ enabled: true, start: Math.min(prev.start || 0, Math.max(0, e - 5)), end: Math.max(1, e) }));
+                          setStudioStatus(`Đã đặt mốc cuối cắt Shorts tại ${formatTimecode(e)}.`);
+                        }}
+                      >
+                        ✂️ Đặt cuối ({formatTimecode(pickerTime)})
+                      </button>
+                      {shortsTrim.enabled && (
+                        <span className="muted" style={{ fontSize: "10.5px" }}>
+                          Đoạn cắt: {formatTimecode(shortsTrim.start)} → {formatTimecode(shortsTrim.end)}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1405,6 +1526,32 @@ export function ThumbnailStudio() {
               {shortsStudioThemes.map((t) => <option key={t.id} value={t.id}>★ {t.name}</option>)}
             </select>
           </label>
+        )}
+
+        {bgImage && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "8px 10px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.09)", background: "rgba(255,255,255,0.02)", fontSize: "11.5px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+              <strong>✂️ Cắt / Phóng to khung ảnh nền</strong>
+              <div style={{ display: "flex", gap: 4 }}>
+                <button type="button" style={pillBtn(bgZoom === 1.2 && bgPanY === 12)} onClick={() => { setBgZoom(1.2); setBgPanX(0); setBgPanY(12); }}>✂️ Cắt sub đáy</button>
+                <button type="button" style={pillBtn(false)} onClick={() => { setBgZoom(1); setBgPanX(0); setBgPanY(0); }}>Đặt lại</button>
+              </div>
+            </div>
+            <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <span>Phóng to / Crop: {Math.round(bgZoom * 100)}%</span>
+              <input type="range" min="1" max="2.2" step="0.02" value={bgZoom} onChange={(e) => setBgZoom(Number(e.target.value))} style={{ accentColor: "#ef4444" }} />
+            </label>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+              <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                <span>Dịch ngang: {bgPanX}%</span>
+                <input type="range" min="-50" max="50" step="1" value={bgPanX} onChange={(e) => setBgPanX(Number(e.target.value))} style={{ accentColor: "#ef4444" }} />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                <span>Dịch dọc: {bgPanY}%</span>
+                <input type="range" min="-50" max="50" step="1" value={bgPanY} onChange={(e) => setBgPanY(Number(e.target.value))} style={{ accentColor: "#ef4444" }} />
+              </label>
+            </div>
+          </div>
         )}
 
         <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>

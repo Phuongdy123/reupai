@@ -186,13 +186,18 @@ export function drawShorts(canvas, design, image, { overlay = false, guide = fal
     ctx.fillStyle = "#09090b";
     ctx.fillRect(0, h, 1080, p.slot);
     if (image) {
-      const scale = (p.fit ? Math.min : Math.max)(1080 / image.width, p.slot / image.height);
+      const zoom = Math.max(1, Math.min(2.2, Number(design.bgZoom) || 1));
+      const panX = Math.max(-50, Math.min(50, Number(design.bgPanX) || 0));
+      const panY = Math.max(-50, Math.min(50, Number(design.bgPanY) || 0));
+      const scale = (p.fit ? Math.min : Math.max)(1080 / image.width, p.slot / image.height) * zoom;
       const w = image.width * scale, height = image.height * scale;
+      const ox = (panX / 100) * 1080 * (zoom - 1);
+      const oy = (panY / 100) * p.slot * (zoom - 1);
       ctx.save();
       ctx.beginPath();
       ctx.rect(0, h, 1080, p.slot);
       ctx.clip();
-      ctx.drawImage(image, (1080 - w) / 2, (1920 - height) / 2, w, height);
+      ctx.drawImage(image, (1080 - w) / 2 + ox, (1920 - height) / 2 + oy, w, height);
       ctx.restore();
     } else if (guide) {
       ctx.fillStyle = "#9ca3af";

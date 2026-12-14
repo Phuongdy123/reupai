@@ -84,7 +84,7 @@ async function renderShort(client, source, design, title, trim = null) {
   return client.json("/api/studio/thumbnail/shorts", { method: "POST", body, timeoutMs: 180000 });
 }
 
-export function ThumbnailDelivery({ client, connected, shorts, source, duration = 0, target, design, makeJpeg, busy, canRender, onRendered }) {
+export function ThumbnailDelivery({ client, connected, shorts, source, duration = 0, trimRange, onTrimChange, target, design, makeJpeg, busy, canRender, onRendered }) {
   const youtube = useYoutubeConnection(connected);
   const social = useSocialConnections(connected);
   const [publishing, setPublishing] = useState(null);
@@ -94,9 +94,16 @@ export function ThumbnailDelivery({ client, connected, shorts, source, duration 
   const [result, setResult] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [error, setError] = useState("");
-  const [trimEnabled, setTrimEnabled] = useState(false);
-  const [trimStart, setTrimStart] = useState(0);
-  const [trimEnd, setTrimEnd] = useState(60);
+  const [localTrim, setLocalTrim] = useState({ enabled: false, start: 0, end: 60 });
+  const trim = trimRange || localTrim;
+  const setTrim = (next) => {
+    const merged = typeof next === "function" ? next(trim) : { ...trim, ...next };
+    if (onTrimChange) onTrimChange(merged);
+    else setLocalTrim(merged);
+  };
+  const trimEnabled = Boolean(trim.enabled);
+  const trimStart = Number(trim.start) || 0;
+  const trimEnd = Number(trim.end) || 60;
   const key = JSON.stringify({ ...design, logoImage: Boolean(design?.logoImage), trimEnabled, trimStart, trimEnd });
   const ready = result && result.key === key && result.source === source;
   const title = [design.line1, design.line2].map(t => t.trim()).filter(Boolean).join(" — ")
@@ -180,25 +187,25 @@ export function ThumbnailDelivery({ client, connected, shorts, source, duration 
           <div style={{ display: "flex", flexDirection: "column", gap: 6, margin: "6px 0 8px", padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.10)", background: "rgba(255,255,255,0.025)" }}>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
               <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5, cursor: "pointer" }}>
-                <input type="checkbox" checked={trimEnabled} onChange={e => setTrimEnabled(e.target.checked)} />
+                <input type="checkbox" checked={trimEnabled} onChange={e => setTrim({ enabled: e.target.checked })} />
                 <strong>✂️ Cắt đoạn ngắn Shorts</strong>
               </label>
-              <button type="button" className="btn secondary" style={{ padding: "2px 7px", fontSize: 10.5 }} onClick={() => { setTrimEnabled(false); }}>Toàn video</button>
-              <button type="button" className="btn secondary" style={{ padding: "2px 7px", fontSize: 10.5 }} onClick={() => { setTrimEnabled(true); setTrimStart(0); setTrimEnd(Math.min(60, Math.max(5, Math.floor(duration || 60)))); }}>60s đầu</button>
-              <button type="button" className="btn secondary" style={{ padding: "2px 7px", fontSize: 10.5 }} onClick={() => { const mid = Math.max(0, Math.floor((duration || 90) / 2 - 22)); setTrimEnabled(true); setTrimStart(mid); setTrimEnd(mid + 45); }}>45s giữa</button>
+              <button type="button" className="btn secondary" style={{ padding: "2px 7px", fontSize: 10.5 }} onClick={() => setTrim({ enabled: false })}>Toàn video</button>
+              <button type="button" className="btn secondary" style={{ padding: "2px 7px", fontSize: 10.5 }} onClick={() => setTrim({ enabled: true, start: 0, end: Math.min(60, Math.max(5, Math.floor(duration || 60))) })}>60s đầu</button>
+              <button type="button" className="btn secondary" style={{ padding: "2px 7px", fontSize: 10.5 }} onClick={() => { const mid = Math.max(0, Math.floor((duration || 90) / 2 - 22)); setTrim({ enabled: true, start: mid, end: mid + 45 }); }}>45s giữa</button>
             </div>
             {trimEnabled && (
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 11.5 }}>
                 <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                   Từ (giây):
                   <input type="number" min={0} max={Math.max(3600, Math.ceil(duration || 3600))} step={1} value={trimStart}
-                    onChange={e => setTrimStart(Math.max(0, Number(e.target.value) || 0))}
+                    onChange={e => setTrim({ start: Math.max(0, Number(e.target.value) || 0) })}
                     style={{ width: 64, padding: "2px 6px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }} />
                 </label>
                 <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                   Đến (giây):
                   <input type="number" min={1} max={Math.max(3600, Math.ceil(duration || 3600))} step={1} value={trimEnd}
-                    onChange={e => setTrimEnd(Math.max(1, Number(e.target.value) || 1))}
+                    onChange={e => setTrim({ end: Math.max(1, Number(e.target.value) || 1) })}
                     style={{ width: 64, padding: "2px 6px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }} />
                 </label>
                 <span className="muted">({Math.max(0, trimEnd - trimStart)}s)</span>
