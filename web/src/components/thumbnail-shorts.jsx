@@ -5,7 +5,7 @@ import { drawShorts, SHORTS_PATTERNS, SHORTS_SLOTS } from "../lib/thumbnail-shor
 import { PLATFORM_META, PLATFORM_ORDER, PlatformLogoIcon, UnifiedPublishModal, useSocialConnections } from "./social-platforms";
 import { useYoutubeConnection } from "./youtube-connection";
 
-export function PanelDesigner({ panels, onChange }) {
+export function PanelDesigner({ panels, onChange, showSafeZone, onToggleSafeZone }) {
   const update = (changes) => onChange({ ...panels, ...changes });
   return <div className="ts-panels">
     {["top", "bottom"].map(side => {
@@ -29,16 +29,35 @@ export function PanelDesigner({ panels, onChange }) {
     <label>Độ đậm họa tiết · {panels.strength}%
       <input type="range" min="0" max="35" value={panels.strength} onChange={e => update({ strength: Number(e.target.value) })} />
     </label>
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+      <label className="ts-fit" style={{ margin: 0 }}>
+        <input type="checkbox" checked={panels.accentBorder !== false} onChange={e => update({ accentBorder: e.target.checked })} />
+        Viền sáng tách khung video
+      </label>
+      <input type="color" aria-label="Màu viền sáng" value={panels.accentColor || "#ef4444"}
+        onChange={e => update({ accentColor: e.target.value })}
+        style={{ width: 32, height: 26, border: "none", borderRadius: 6, cursor: "pointer" }} />
+    </div>
+    <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12 }}>
+      <span>Tag thương hiệu cuối video (VD: @ReupAI · Xem Full)</span>
+      <input type="text" value={panels.channelTag || ""} maxLength={48}
+        placeholder="Để trống nếu không cần…"
+        onChange={e => update({ channelTag: e.target.value })}
+        style={{ minHeight: 32, padding: "0 8px", borderRadius: 7, border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: 12 }} />
+    </label>
     <div role="group" aria-label="Khung video ở giữa">
       <strong>Khung video ở giữa</strong>
       <div className="ts-switch">{SHORTS_SLOTS.map(([value, label]) =>
         <button type="button" key={value} aria-pressed={panels.slot === value} onClick={() => update({ slot: value })}>{label}</button>)}</div>
       <label className="ts-fit"><input type="checkbox" checked={panels.fit} onChange={e => update({ fit: e.target.checked })} />Giữ trọn hình, thêm viền nếu cần</label>
+      {typeof onToggleSafeZone === "function" && (
+        <label className="ts-fit"><input type="checkbox" checked={Boolean(showSafeZone)} onChange={e => onToggleSafeZone(e.target.checked)} />Hiện khung an toàn TikTok / Shorts</label>
+      )}
     </div>
   </div>;
 }
 
-async function renderShort(client, source, design, title) {
+async function renderShort(client, source, design, title, trim = null) {
   const canvas = document.createElement("canvas");
   canvas.width = 1080;
   canvas.height = 1920;
@@ -51,6 +70,10 @@ async function renderShort(client, source, design, title) {
   body.set("title", title);
   body.set("slot_height", String(design.panels.slot));
   body.set("fit", String(design.panels.fit));
+  if (trim && trim.enabled && Number(trim.end) > Number(trim.start) + 0.5) {
+    body.set("trim_start", String(Math.max(0, Number(trim.start) || 0)));
+    body.set("trim_end", String(Number(trim.end)));
+  }
   if (source.source === "local") {
     body.set("video", source.file);
   } else {
@@ -61,7 +84,7 @@ async function renderShort(client, source, design, title) {
   return client.json("/api/studio/thumbnail/shorts", { method: "POST", body, timeoutMs: 180000 });
 }
 
-export function ThumbnailDelivery({ client, connected, shorts, source, target, design, makeJpeg, busy, canRender, onRendered }) {
+export function ThumbnailDelivery({ client, connected, shorts, source, duration = 0, target, design, makeJpeg, busy, canRender, onRendered }) {
   const youtube = useYoutubeConnection(connected);
   const social = useSocialConnections(connected);
   const [publishing, setPublishing] = useState(null);
@@ -71,7 +94,10 @@ export function ThumbnailDelivery({ client, connected, shorts, source, target, d
   const [result, setResult] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [error, setError] = useState("");
-  const key = JSON.stringify(design);
+  const [trimEnabled, setTrimEnabled] = useState(false);
+  const [trimStart, setTrimStart] = useState(0);
+  const [trimEnd, setTrimEnd] = useState(60);
+  const key = JSON.stringify({ ...design, logoImage: Boolean(design?.logoImage), trimEnabled, trimStart, trimEnd });
   const ready = result && result.key === key && result.source === source;
   const title = [design.line1, design.line2].map(t => t.trim()).filter(Boolean).join(" — ")
     || (shorts ? source?.title : target?.title) || (shorts ? "Shorts" : target?.video_id);
@@ -125,7 +151,7 @@ export function ThumbnailDelivery({ client, connected, shorts, source, target, d
     setProgress(0);
     setPending(true);
     try {
-      const next = await renderShort(client, source, design, title);
+      const next = await renderShort(client, source, design, title, { enabled: trimEnabled, start: trimStart, end: trimEnd });
       setJob({ ...next, key, source });
     } catch (err) {
       setError(err.status === 404 ? "Cần khởi động Local Engine có hỗ trợ xuất Shorts từ Thumbnail Studio." : err.message);
@@ -149,7 +175,37 @@ export function ThumbnailDelivery({ client, connected, shorts, source, target, d
           : !canRender ? "Engine hiện tại chỉ hỗ trợ tải ảnh. Mở Engine có tính năng xuất Shorts để tạo MP4."
           : !source ? "Chọn video thành phẩm, video đã tải hoặc tệp từ máy."
           : ready ? "Kiểm tra video trước khi chọn nền tảng đăng."
-          : "Giữ nguyên thời lượng và âm thanh. Nền và chữ hiển thị suốt video. Bản gốc được giữ nguyên."}</p>
+          : "Nền và chữ hiển thị suốt video. Có thể giữ nguyên hoặc cắt đoạn ngắn 30s/45s/60s."}</p>
+        {source && !ready && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, margin: "6px 0 8px", padding: "8px 10px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.10)", background: "rgba(255,255,255,0.025)" }}>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5, cursor: "pointer" }}>
+                <input type="checkbox" checked={trimEnabled} onChange={e => setTrimEnabled(e.target.checked)} />
+                <strong>✂️ Cắt đoạn ngắn Shorts</strong>
+              </label>
+              <button type="button" className="btn secondary" style={{ padding: "2px 7px", fontSize: 10.5 }} onClick={() => { setTrimEnabled(false); }}>Toàn video</button>
+              <button type="button" className="btn secondary" style={{ padding: "2px 7px", fontSize: 10.5 }} onClick={() => { setTrimEnabled(true); setTrimStart(0); setTrimEnd(Math.min(60, Math.max(5, Math.floor(duration || 60)))); }}>60s đầu</button>
+              <button type="button" className="btn secondary" style={{ padding: "2px 7px", fontSize: 10.5 }} onClick={() => { const mid = Math.max(0, Math.floor((duration || 90) / 2 - 22)); setTrimEnabled(true); setTrimStart(mid); setTrimEnd(mid + 45); }}>45s giữa</button>
+            </div>
+            {trimEnabled && (
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 11.5 }}>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  Từ (giây):
+                  <input type="number" min={0} max={Math.max(3600, Math.ceil(duration || 3600))} step={1} value={trimStart}
+                    onChange={e => setTrimStart(Math.max(0, Number(e.target.value) || 0))}
+                    style={{ width: 64, padding: "2px 6px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }} />
+                </label>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  Đến (giây):
+                  <input type="number" min={1} max={Math.max(3600, Math.ceil(duration || 3600))} step={1} value={trimEnd}
+                    onChange={e => setTrimEnd(Math.max(1, Number(e.target.value) || 1))}
+                    style={{ width: 64, padding: "2px 6px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc" }} />
+                </label>
+                <span className="muted">({Math.max(0, trimEnd - trimStart)}s)</span>
+              </div>
+            )}
+          </div>
+        )}
         {job && <progress max="100" value={progress} aria-label="Đang xuất Shorts" />}
         {ready ? <button type="button" className="btn secondary"
           onClick={() => client.downloadFile(result.url, result.item.video_id + ".mp4").catch(err => setError(err.message))}>Tải MP4</button> :

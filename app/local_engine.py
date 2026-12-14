@@ -3544,6 +3544,8 @@ def render_thumbnail_shorts(
     channel: str = Form("default"),
     mode: str = Form("subtitle"),
     title: str = Form(""),
+    trim_start: float = Form(0.0),
+    trim_end: float = Form(0.0),
     video: UploadFile | None = File(None),
     _: bool = Depends(require_token),
 ):
@@ -3591,10 +3593,23 @@ def render_thumbnail_shorts(
                 upload = input_path = Path(tmp.name)
                 shutil.copyfileobj(video.file, tmp, length=1024 * 1024)
         (out_dir / "shorts.json").write_text(json.dumps({"title": short_title}, ensure_ascii=False), encoding="utf-8")
+        project_cfg = {
+            "aspect_ratio": "9:16",
+            "resolution": "1080p",
+            "bg_mode": "shorts_panels",
+            "slot_height": slot_height,
+            "fit": fit,
+            "panel_png": buffer.getvalue(),
+        }
+        if float(trim_end or 0) > max(0.0, float(trim_start or 0)) + 0.5:
+            project_cfg["segments"] = [{
+                "start": max(0.0, float(trim_start or 0)),
+                "end": float(trim_end),
+                "speed": 1.0,
+            }]
         task = manual_edit_manager.start_render(
             input_path=input_path, video_id=short_id, channel="shorts", mode="subtitle",
-            project={"aspect_ratio": "9:16", "resolution": "1080p", "bg_mode": "shorts_panels",
-                     "slot_height": slot_height, "fit": fit, "panel_png": buffer.getvalue()},
+            project=project_cfg,
             shorts_dir=out_dir, remove_upload=upload is not None,
         )
     except Exception:
@@ -3605,6 +3620,218 @@ def render_thumbnail_shorts(
         raise
     return {"task_id": task["task_id"], "item": {"video_id": short_id, "channel": "shorts",
             "mode": "subtitle", "title": short_title, "mode_label": "Shorts 9:16", "asset_type": "video"}}
+
+
+@app.get("/api/studio/thumbnail/keyframes")
+def api_studio_thumbnail_keyframes(
+    video_id: str,
+    channel: str = "default",
+    mode: str = "voiceover",
+    source: str = "output",
+    _: bool = Depends(require_token),
+):
+    """Extract 4 representative 640x360 keyframes (15%, 38%, 62%, 85%) for 1-click Thumbnail background picking."""
+    import base64
+    import subprocess as _sp
+    from services.thumbnail_generator import _find_ffmpeg
+
+    vid = validate_video_id(video_id)
+    ch = validate_channel(channel)
+    src_kind = str(source or "output").strip().lower()
+    if src_kind == "download":
+        target = local_source_for_process(ch, vid) or find_result_file(ch, vid, mode) or find_result_file(ch, vid, "voiceover") or find_result_file(ch, vid, "subtitle")
+    else:
+        target = find_result_file(ch, vid, mode) or find_result_file(ch, vid, "subtitle") or find_result_file(ch, vid, "voiceover") or local_source_for_process(ch, vid)
+    if not target or not Path(target).is_file():
+        raise HTTPException(status_code=404, detail="Không tìm thấy file video trên máy để cắt khung hình.")
+
+    ffmpeg_bin = _find_ffmpeg()
+    if not ffmpeg_bin:
+        raise HTTPException(status_code=500, detail="Không tìm thấy FFmpeg.")
+
+    video_path = Path(target)
+    duration = _probe_video_duration(video_path)
+    if duration <= 0.5:
+        duration = 8.0
+    creationflags = 0x08000000 if sys.platform == "win32" else 0
+    pcts = [15, 38, 62, 85]
+    frames = []
+    for pct in pcts:
+        sec = max(0.1, min(duration - 0.15, round(duration * (pct / 100.0), 2)))
+        cmd = [
+            ffmpeg_bin, "-hide_banner", "-loglevel", "error",
+            "-ss", f"{sec:.2f}", "-i", str(video_path),
+            "-frames:v", "1",
+            "-vf", "scale=640:360:force_original_aspect_ratio=increase,crop=640:360",
+            "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "-",
+        ]
+        res = _sp.run(cmd, capture_output=True, timeout=12, creationflags=creationflags)
+        if res.returncode == 0 and res.stdout:
+            frames.append({
+                "t": sec,
+                "pct": pct,
+                "image_data_url": f"data:image/jpeg;base64,{base64.b64encode(res.stdout).decode('ascii')}",
+            })
+    if not frames:
+        raise HTTPException(status_code=500, detail="Không trích xuất được khung hình gợi ý.")
+    return {"ok": True, "duration": round(duration, 2), "frames": frames}
+
+
+@app.post("/api/studio/thumbnail/clean-bg")
+def api_studio_thumbnail_clean_bg(payload: dict[str, Any], _: bool = Depends(require_token)):
+    """Clean text/watermarks/logos from a Thumbnail background image using MI-GAN, LaMa HD, or Cloud ProPainter."""
+    import base64
+    import io
+    import subprocess as _sp
+    import tempfile
+    import numpy as np
+    from PIL import Image
+    from services.thumbnail_generator import _find_ffmpeg
+
+    data_url = str(payload.get("image_data_url") or "").strip()
+    if not data_url.startswith("data:image/") or "," not in data_url:
+        raise HTTPException(status_code=400, detail="Thiếu ảnh nền hợp lệ để làm sạch.")
+    model = str(payload.get("model") or "migan").strip().lower()
+    if model not in {"migan", "lama", "propainter"}:
+        model = "migan"
+    raw_boxes = payload.get("boxes") if isinstance(payload.get("boxes"), list) else []
+    auto_detect = bool(payload.get("auto_detect", not raw_boxes))
+
+    try:
+        img_bytes = base64.b64decode(data_url.split(",", 1)[1])
+        with Image.open(io.BytesIO(img_bytes)) as pil_img:
+            rgb_img = pil_img.convert("RGB")
+            frame_rgb = np.array(rgb_img, dtype=np.uint8)
+    except Exception as err:
+        raise HTTPException(status_code=400, detail="Không đọc được ảnh nền.") from err
+
+    h, w = frame_rgb.shape[:2]
+    mask = np.zeros((h, w), dtype=np.uint8)
+    zone_rects: list[tuple[int, int, int, int]] = []
+
+    for b in raw_boxes:
+        if not isinstance(b, dict):
+            continue
+        try:
+            bx = float(b.get("x", 0))
+            by = float(b.get("y", 0))
+            bw = float(b.get("width", 0))
+            bh = float(b.get("height", 0))
+        except (TypeError, ValueError):
+            continue
+        if bw <= 0.005 or bh <= 0.005:
+            continue
+        x1 = max(0, min(w - 1, int(round(bx * w))))
+        y1 = max(0, min(h - 1, int(round(by * h))))
+        x2 = max(x1 + 2, min(w, int(round((bx + bw) * w))))
+        y2 = max(y1 + 2, min(h, int(round((by + bh) * h))))
+        mask[y1:y2, x1:x2] = 255
+        zone_rects.append((x1, y1, x2 - x1, y2 - y1))
+
+    if auto_detect and not zone_rects:
+        # Auto-mask standard burned-in subtitle bottom band + top-left / top-right watermark corners
+        auto_boxes = [
+            (0.06, 0.78, 0.88, 0.19),  # bottom subtitle band
+            (0.01, 0.01, 0.24, 0.13),  # top-left watermark/logo
+            (0.75, 0.01, 0.24, 0.13),  # top-right watermark/logo
+        ]
+        for bx, by, bw, bh in auto_boxes:
+            x1 = max(0, int(round(bx * w)))
+            y1 = max(0, int(round(by * h)))
+            x2 = min(w, int(round((bx + bw) * w)))
+            y2 = min(h, int(round((by + bh) * h)))
+            mask[y1:y2, x1:x2] = 255
+            zone_rects.append((x1, y1, x2 - x1, y2 - y1))
+
+    if not np.any(mask):
+        raise HTTPException(status_code=400, detail="Hãy khoanh ít nhất 1 vùng cần xóa hoặc bật Tự động xóa chữ/logo.")
+
+    used_model = model
+    note = ""
+    cleaned_rgb: np.ndarray | None = None
+
+    if model == "propainter":
+        try:
+            from services import cloud_inpainter
+
+            avail, _reason = cloud_inpainter.check_cloud_proxy_available(timeout=4.0)
+            if avail:
+                ffmpeg_bin = _find_ffmpeg()
+                if ffmpeg_bin:
+                    with tempfile.TemporaryDirectory(prefix="reup_thumb_pp_") as tmp_dir:
+                        tmp_p = Path(tmp_dir)
+                        src_img = tmp_p / "in.png"
+                        clip_mp4 = tmp_p / "clip.mp4"
+                        out_mp4 = tmp_p / "out.mp4"
+                        Image.fromarray(frame_rgb).save(src_img)
+                        creationflags = 0x08000000 if sys.platform == "win32" else 0
+                        # Create a tiny 5-frame clip for ProPainter temporal inpainting
+                        _sp.run(
+                            [
+                                ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-y",
+                                "-loop", "1", "-i", str(src_img), "-t", "0.25", "-r", "20",
+                                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip_mp4),
+                            ],
+                            check=True, capture_output=True, timeout=15, creationflags=creationflags,
+                        )
+                        pp_zones = [
+                            {"x": rx, "y": ry, "width": rw, "height": rh, "start": 0.0, "end": 0.3}
+                            for (rx, ry, rw, rh) in zone_rects
+                        ]
+                        ok_pp = cloud_inpainter.render_cloud_propainter_video(
+                            clip_mp4, out_mp4, pp_zones,
+                        )
+                        if ok_pp and out_mp4.is_file():
+                            grab = _sp.run(
+                                [
+                                    ffmpeg_bin, "-hide_banner", "-loglevel", "error",
+                                    "-i", str(out_mp4), "-frames:v", "1",
+                                    "-f", "image2pipe", "-vcodec", "png", "-",
+                                ],
+                                capture_output=True, timeout=12, creationflags=creationflags,
+                            )
+                            if grab.returncode == 0 and grab.stdout:
+                                with Image.open(io.BytesIO(grab.stdout)) as out_pil:
+                                    cleaned_rgb = np.array(out_pil.convert("RGB").resize((w, h)), dtype=np.uint8)
+                                used_model = "propainter"
+            if cleaned_rgb is None:
+                note = "Cloud ProPainter chưa khả dụng — tự chuyển sang LaMa HD cục bộ."
+                model = "lama"
+        except Exception:
+            note = "Cloud ProPainter tạm bận — tự chuyển sang LaMa HD cục bộ."
+            model = "lama"
+
+    if cleaned_rgb is None and model == "lama":
+        try:
+            from services import lama_inpainter
+
+            sess = lama_inpainter.load_lama_model()
+            cleaned_rgb = lama_inpainter.reconstruct_rgb_lama(sess, frame_rgb, mask)
+            used_model = "lama"
+        except Exception:
+            note = (note + " " if note else "") + "LaMa HD chưa tải — tự chuyển sang MI-GAN."
+            model = "migan"
+
+    if cleaned_rgb is None:
+        try:
+            from services import migan
+
+            sess = migan.load_inpainting_model()
+            cleaned_rgb = migan.reconstruct_rgb(sess, frame_rgb, mask)
+            used_model = "migan"
+        except Exception as err:
+            raise HTTPException(status_code=500, detail=f"Không thể chạy MI-GAN làm sạch nền: {err}") from err
+
+    out_buf = io.BytesIO()
+    Image.fromarray(cleaned_rgb).save(out_buf, format="JPEG", quality=93)
+    out_b64 = base64.b64encode(out_buf.getvalue()).decode("ascii")
+    return {
+        "ok": True,
+        "image_data_url": f"data:image/jpeg;base64,{out_b64}",
+        "used_model": used_model,
+        "note": note.strip(),
+    }
 
 
 @app.post("/api/studio/analyze-characters")

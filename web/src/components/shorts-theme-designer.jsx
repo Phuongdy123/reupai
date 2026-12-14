@@ -116,6 +116,7 @@ export function ShortsThemeDesigner({ value, onChange, client, connected }) {
   const [selectedSavedId, setSelectedSavedId] = useState("");
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
+  const [showSafeZone, setShowSafeZone] = useState(true);
   const [statusMsg, setStatusMsg] = useState("");
 
   useEffect(() => {
@@ -313,6 +314,7 @@ export function ShortsThemeDesigner({ value, onChange, client, connected }) {
           {/* LIVE 9:16 PHONE FRAME PREVIEW */}
           <div
             style={{
+              position: "relative",
               width: "196px",
               height: "348px",
               borderRadius: "14px",
@@ -392,10 +394,29 @@ export function ShortsThemeDesigner({ value, onChange, client, connected }) {
                 </span>
               )}
             </div>
+            {showSafeZone && (
+              <>
+                <div title="Vùng nút Like/Comment/Share TikTok & Shorts" style={{ position: "absolute", right: 4, top: "50%", width: 26, height: 118, borderRadius: 6, border: "1.5px dashed rgba(250,204,21,0.85)", background: "rgba(250,204,21,0.12)", pointerEvents: "none", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 7.5, color: "#fde047", fontWeight: 700, writingMode: "vertical-rl" }}>
+                  LIKE / SHARE
+                </div>
+                <div title="Vùng mô tả đáy TikTok & Shorts" style={{ position: "absolute", left: 4, right: 4, bottom: 4, height: 42, borderRadius: 6, border: "1.5px dashed rgba(250,204,21,0.85)", background: "rgba(250,204,21,0.12)", pointerEvents: "none", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 7.5, color: "#fde047", fontWeight: 700 }}>
+                  SAFE-ZONE MÔ TẢ
+                </div>
+              </>
+            )}
           </div>
 
           {/* RIGHT DESIGN CONTROLS */}
           <div style={{ display: "flex", flexDirection: "column", gap: "9px", fontSize: "12px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5, cursor: "pointer" }}>
+                <input type="checkbox" checked={showSafeZone} onChange={(e) => setShowSafeZone(e.target.checked)} />
+                <span>Khung an toàn TikTok / Shorts</span>
+              </label>
+              <a href="/studio/thumbnail" className="btn secondary" style={{ padding: "3px 9px", fontSize: 11, textDecoration: "none" }}>
+                ✨ Mở trong Thumbnail Studio 9:16
+              </a>
+            </div>
             {/* Built-in & Saved Templates */}
             <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
               <span className="muted" style={{ fontSize: "11.5px", fontWeight: 700 }}>Mẫu nhanh:</span>

@@ -1,9 +1,17 @@
 export const SHORTS_DEFAULTS = {
   top: "check", bottom: "stripe", topColor: "#751421", bottomColor: "#191a22",
   strength: 12, slot: 608, fit: false,
+  accentBorder: true, accentColor: "#ef4444", channelTag: "",
 };
 
-export const SHORTS_PATTERNS = { check: "Caro", stripe: "Sọc chéo", dots: "Chấm", plain: "Nhẵn" };
+export const SHORTS_PATTERNS = {
+  check: "Caro",
+  stripe: "Sọc chéo",
+  dots: "Chấm",
+  gradient: "Gradient",
+  glow: "Ánh sáng",
+  plain: "Nhẵn",
+};
 export const SHORTS_SLOTS = [[608, "16:9"], [1080, "1:1"], [1352, "4:5"]];
 
 export function normalizePanels(value = {}) {
@@ -16,6 +24,9 @@ export function normalizePanels(value = {}) {
   if (SHORTS_SLOTS.some(([h]) => value.slot === h)) cfg.slot = value.slot;
   cfg.fit = value.fit === true;
   if (Number.isFinite(value.strength)) cfg.strength = Math.min(35, Math.max(0, value.strength));
+  if (typeof value.accentBorder === "boolean") cfg.accentBorder = value.accentBorder;
+  if (/^#[0-9a-f]{6}$/i.test(value.accentColor)) cfg.accentColor = value.accentColor;
+  if (typeof value.channelTag === "string") cfg.channelTag = value.channelTag.slice(0, 48);
   return cfg;
 }
 
@@ -60,6 +71,22 @@ function drawBand(ctx, y, h, color, pattern, strength) {
         ctx.fill();
       }
     }
+  } else if (pattern === "gradient") {
+    ctx.globalAlpha = 1;
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, "rgba(255,255,255," + (strength / 140).toFixed(2) + ")");
+    g.addColorStop(0.55, "rgba(0,0,0,0)");
+    g.addColorStop(1, "rgba(0,0,0," + Math.min(0.75, 0.28 + strength / 80).toFixed(2) + ")");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 1080, h);
+  } else if (pattern === "glow") {
+    ctx.globalAlpha = 1;
+    const rg = ctx.createRadialGradient(540, h * 0.45, 24, 540, h * 0.45, Math.max(540, h));
+    rg.addColorStop(0, "rgba(255,255,255," + Math.min(0.42, (strength + 8) / 90).toFixed(2) + ")");
+    rg.addColorStop(0.65, "rgba(0,0,0,0)");
+    rg.addColorStop(1, "rgba(0,0,0,0.48)");
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, 1080, h);
   }
   ctx.restore();
 }
@@ -115,9 +142,9 @@ function drawLabel(ctx, text, bg, right) {
 }
 
 // The same artwork feeds the preview, image export and transparent FFmpeg overlay.
-export function drawShorts(canvas, design, image, { overlay = false, guide = false } = {}) {
+export function drawShorts(canvas, design, image, { overlay = false, guide = false, safeZone = false } = {}) {
   const ctx = canvas.getContext("2d");
-  const { panels: p, line1, line2, line1Color, line2Color, badge, badgeBg, episodeBadge, episodeBg, fontSize } = design;
+  const { panels: p, line1, line2, line1Color, line2Color, badge, badgeBg, episodeBadge, episodeBg, fontSize, logoImage, logoSize } = design;
   const h = (1920 - p.slot) / 2;
   ctx.save();
   ctx.clearRect(0, 0, 1080, 1920);
@@ -127,7 +154,34 @@ export function drawShorts(canvas, design, image, { overlay = false, guide = fal
   drawLabel(ctx, episodeBadge.toUpperCase(), episodeBg, true);
   const head = badge.trim() || episodeBadge.trim() ? 136 : 28;
   drawText(ctx, line1, line1Color, fontSize, (head + h - 16) / 2, h - head - 28);
-  drawText(ctx, line2, line2Color, Math.round(fontSize * 0.8), h + p.slot + h * 0.39, h * 0.65);
+  drawText(ctx, line2, line2Color, Math.round(fontSize * 0.8), h + p.slot + h * 0.36, h * 0.56);
+  if (p.channelTag && p.channelTag.trim()) {
+    ctx.save();
+    ctx.font = "700 34px 'Segoe UI',Arial,sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(255,255,255,0.78)";
+    ctx.fillText(p.channelTag.trim(), 540, h + p.slot + h * 0.78, 920);
+    ctx.restore();
+  }
+  if (p.accentBorder) {
+    ctx.save();
+    ctx.fillStyle = p.accentColor || "#ef4444";
+    ctx.shadowColor = p.accentColor || "#ef4444";
+    ctx.shadowBlur = 18;
+    ctx.fillRect(0, h - 6, 1080, 6);
+    ctx.fillRect(0, h + p.slot, 1080, 6);
+    ctx.restore();
+  }
+  if (logoImage) {
+    const lSize = Math.max(60, Math.min(200, Number(logoSize) || 110));
+    const ratio = logoImage.width / Math.max(1, logoImage.height);
+    const lw = ratio >= 1 ? lSize : lSize * ratio;
+    const lh = ratio >= 1 ? lSize / ratio : lSize;
+    ctx.save();
+    ctx.drawImage(logoImage, 1080 - lw - 44, h + p.slot + h - lh - 44, lw, lh);
+    ctx.restore();
+  }
   if (!overlay) {
     ctx.fillStyle = "#09090b";
     ctx.fillRect(0, h, 1080, p.slot);
@@ -145,6 +199,26 @@ export function drawShorts(canvas, design, image, { overlay = false, guide = fal
       ctx.textAlign = "center";
       ctx.font = "600 44px 'Segoe UI',sans-serif";
       ctx.fillText("Chọn video để xem trước", 540, 960);
+    }
+    if (guide && safeZone) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(250,204,21,0.75)";
+      ctx.fillStyle = "rgba(250,204,21,0.10)";
+      ctx.setLineDash([12, 8]);
+      ctx.lineWidth = 3;
+      // Right-side TikTok / Shorts action buttons column
+      ctx.fillRect(910, 960, 148, 660);
+      ctx.strokeRect(910, 960, 148, 660);
+      // Bottom caption / navigation bar zone
+      ctx.fillRect(24, 1650, 1032, 240);
+      ctx.strokeRect(24, 1650, 1032, 240);
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgba(250,204,21,0.92)";
+      ctx.font = "700 26px 'Segoe UI',sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("VÙNG NÚT LIKE / SHARE", 984, 942);
+      ctx.fillText("VÙNG MÔ TẢ TIKTOK / SHORTS (TRÁNH ĐẶT CHỮ CHÍNH)", 540, 1775);
+      ctx.restore();
     }
   }
   ctx.restore();

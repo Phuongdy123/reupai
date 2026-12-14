@@ -149,11 +149,29 @@ export function ThumbnailStudio() {
   const [vignette, setVignette] = useState(65);
   const [showSafeZone, setShowSafeZone] = useState(true);
   const [bgImage, setBgImage] = useState(null);
+  const [bgHistory, setBgHistory] = useState([]);
+  const [keyframes, setKeyframes] = useState([]);
+  const [keyframesBusy, setKeyframesBusy] = useState(false);
+  const [cleanModel, setCleanModel] = useState("migan");
+  const [cleanBusy, setCleanBusy] = useState(false);
+  const [eraseMode, setEraseMode] = useState(false);
+  const [eraseBoxes, setEraseBoxes] = useState([]);
+  const [dragBox, setDragBox] = useState(null);
+  const [bgBrightness, setBgBrightness] = useState(100);
+  const [bgContrast, setBgContrast] = useState(100);
+  const [bgSaturate, setBgSaturate] = useState(100);
+  const [textAlign, setTextAlign] = useState("left");
+  const [logoImage, setLogoImage] = useState(null);
+  const [logoCorner, setLogoCorner] = useState("tr");
+  const [logoSize, setLogoSize] = useState(110);
+  const [shortsSafeZone, setShortsSafeZone] = useState(true);
+  const [shortsStudioThemes, setShortsStudioThemes] = useState([]);
+  const [aiHooksBusy, setAiHooksBusy] = useState(false);
   const [topicPrompt, setTopicPrompt] = useState("");
   const [hooks, setHooks] = useState([]);
   const [fileName, setFileName] = useState("reupai-thumbnail");
   const layouts = shorts ? shortsLayouts : savedLayouts;
-  const design = { panels, line1, line2, line1Color, line2Color, badge, badgeBg, episodeBadge, episodeBg, fontSize };
+  const design = { panels, line1, line2, line1Color, line2Color, badge, badgeBg, episodeBadge, episodeBg, fontSize, logoImage, logoSize };
   const chosenOutput = outputVideos.find((o) => `${o.channel || "default"}::${o.video_id}::${o.mode}` === selectedOutputKey);
   const changeEpisode = (value) => { editedEpisode.current = true; setEpisodeBadge(value); };
 
@@ -179,6 +197,8 @@ export function ThumbnailStudio() {
     try {
       const localShorts = JSON.parse(localStorage.getItem(THUMB_LAYOUTS_KEY + ":shorts") || "[]");
       if (Array.isArray(localShorts)) setShortsLayouts(localShorts);
+      const ssThemes = JSON.parse(localStorage.getItem("reupai:shorts-themes-v1") || "[]");
+      if (Array.isArray(ssThemes)) setShortsStudioThemes(ssThemes);
       const rawLayouts = localStorage.getItem(THUMB_LAYOUTS_KEY);
       if (rawLayouts) {
         const list = JSON.parse(rawLayouts);
@@ -357,13 +377,13 @@ export function ThumbnailStudio() {
 
   const drawCanvas = (canvas, includeSafeZone) => {
     if (!canvas) return;
-    if (shorts) return drawShorts(canvas, design, bgImage, { guide: includeSafeZone });
+    if (shorts) return drawShorts(canvas, design, bgImage, { guide: includeSafeZone, safeZone: shortsSafeZone });
     const ctx = canvas.getContext("2d");
     const W = 1280;
     const H = 720;
     ctx.clearRect(0, 0, W, H);
 
-    // 1. Background gradient or uploaded photo
+    // 1. Background gradient or uploaded photo (with optional Photo Pop color grading)
     const grad = ctx.createLinearGradient(0, 0, W, H);
     grad.addColorStop(0, bgFrom);
     grad.addColorStop(1, bgTo);
@@ -383,7 +403,12 @@ export function ThumbnailStudio() {
         dh = W / imgRatio;
         dy = (H - dh) / 2;
       }
+      ctx.save();
+      if (bgBrightness !== 100 || bgContrast !== 100 || bgSaturate !== 100) {
+        ctx.filter = `brightness(${bgBrightness}%) contrast(${bgContrast}%) saturate(${bgSaturate}%)`;
+      }
       ctx.drawImage(bgImage, dx, dy, dw, dh);
+      ctx.restore();
     }
 
     // 2. Cinematic bottom vignette for crisp text readability
@@ -440,10 +465,26 @@ export function ThumbnailStudio() {
       ctx.restore();
     }
 
+    // 3c. Optional Channel Logo PNG
+    if (logoImage) {
+      const lSize = Math.max(48, Math.min(220, Number(logoSize) || 110));
+      const lRatio = logoImage.width / Math.max(1, logoImage.height);
+      const lw = lRatio >= 1 ? lSize : lSize * lRatio;
+      const lh = lRatio >= 1 ? lSize / lRatio : lSize;
+      const lx = (logoCorner === "tr" || logoCorner === "br") ? W - lw - 44 : 44;
+      const ly = (logoCorner === "br" || logoCorner === "bl") ? H - lh - (logoCorner === "br" ? 110 : 42) : (badge.trim() && logoCorner === "tl" ? 118 : (episodeBadge.trim() && logoCorner === "tr" ? 118 : 42));
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.65)";
+      ctx.shadowBlur = 12;
+      ctx.drawImage(logoImage, lx, ly, lw, lh);
+      ctx.restore();
+    }
+
     // 4. Main 2-line headline with bold outline + drop shadow
     const baseY = Math.round((textY / 100) * H);
+    const anchorX = textAlign === "center" ? W / 2 : (textAlign === "right" ? W - 48 : 48);
     ctx.save();
-    ctx.textAlign = "left";
+    ctx.textAlign = textAlign;
     ctx.textBaseline = "alphabetic";
     ctx.lineJoin = "round";
     ctx.shadowColor = "rgba(0,0,0,0.85)";
@@ -454,9 +495,9 @@ export function ThumbnailStudio() {
       ctx.font = `900 ${fontSize}px 'Segoe UI Black', 'Impact', Arial, sans-serif`;
       ctx.lineWidth = Math.max(8, Math.round(fontSize * 0.14));
       ctx.strokeStyle = "#000000";
-      ctx.strokeText(line1.trim(), 48, baseY, W - 120);
+      ctx.strokeText(line1.trim(), anchorX, baseY, W - 120);
       ctx.fillStyle = line1Color;
-      ctx.fillText(line1.trim(), 48, baseY, W - 120);
+      ctx.fillText(line1.trim(), anchorX, baseY, W - 120);
     }
     if (line2.trim()) {
       const subSize = Math.round(fontSize * 0.62);
@@ -464,11 +505,25 @@ export function ThumbnailStudio() {
       ctx.lineWidth = Math.max(6, Math.round(subSize * 0.14));
       ctx.strokeStyle = "#000000";
       const y2 = baseY + Math.round(subSize * 1.22);
-      ctx.strokeText(line2.trim(), 48, y2, W - 260);
+      ctx.strokeText(line2.trim(), anchorX, y2, W - 240);
       ctx.fillStyle = line2Color;
-      ctx.fillText(line2.trim(), 48, y2, W - 260);
+      ctx.fillText(line2.trim(), anchorX, y2, W - 240);
     }
     ctx.restore();
+
+    // 4b. Draw interactive AI-erase selection boxes (preview only, never exported)
+    if (includeSafeZone && (eraseBoxes.length > 0 || dragBox)) {
+      ctx.save();
+      ctx.strokeStyle = "#ef4444";
+      ctx.fillStyle = "rgba(239,68,68,0.22)";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 6]);
+      [...eraseBoxes, ...(dragBox ? [dragBox] : [])].forEach((b) => {
+        ctx.fillRect(b.x * W, b.y * H, b.width * W, b.height * H);
+        ctx.strokeRect(b.x * W, b.y * H, b.width * W, b.height * H);
+      });
+      ctx.restore();
+    }
 
     // 5. YouTube 12:34 safe-zone guide (only in preview, never exported)
     if (includeSafeZone) {
@@ -498,8 +553,175 @@ export function ThumbnailStudio() {
       sctx.clearRect(0, 0, small.width, small.height);
       sctx.drawImage(canvasRef.current, 0, 0, small.width, small.height);
     }
-  }, [shorts, showSafeZone, bgImage, panels, line1, line2, line1Color, line2Color, badge, badgeBg,
-      episodeBadge, episodeBg, fontSize, bgFrom, bgTo, textY, vignette]);
+  }, [shorts, showSafeZone, shortsSafeZone, bgImage, panels, line1, line2, line1Color, line2Color, badge, badgeBg,
+      episodeBadge, episodeBg, fontSize, bgFrom, bgTo, textY, vignette, bgBrightness, bgContrast, bgSaturate,
+      textAlign, logoImage, logoCorner, logoSize, eraseBoxes, dragBox]);
+
+  const fetchKeyframes = async () => {
+    if (!activeVideoMeta || activeVideoMeta.source === "local" || !client) return;
+    setKeyframesBusy(true);
+    try {
+      const qs = new URLSearchParams({
+        video_id: String(activeVideoMeta.video_id || ""),
+        channel: String(activeVideoMeta.channel || "default"),
+        mode: String(activeVideoMeta.mode || "voiceover"),
+        source: String(activeVideoMeta.source || "output"),
+      });
+      const res = await client.json(`/api/studio/thumbnail/keyframes?${qs.toString()}`, { timeoutMs: 30000 });
+      if (Array.isArray(res?.frames) && res.frames.length) {
+        setKeyframes(res.frames);
+        setStudioStatus(`Đã cắt ${res.frames.length} khung hình gợi ý — bấm vào ảnh bạn thích để làm nền!`);
+      }
+    } catch (err) {
+      setStudioStatus(`Không cắt được 4 khung hình: ${err?.message || "Thử lại sau."}`);
+    } finally {
+      setKeyframesBusy(false);
+    }
+  };
+
+  const handleCleanBackground = async ({ autoDetect = false } = {}) => {
+    if (!connected || !client) {
+      setStudioStatus("Hãy kết nối Local Engine để dùng AI làm sạch nền.");
+      return;
+    }
+    if (!bgImage) {
+      setStudioStatus("Hãy chọn video hoặc ảnh nền trước khi làm sạch.");
+      return;
+    }
+    if (!autoDetect && eraseBoxes.length === 0) {
+      setStudioStatus("Hãy bật 'Khoanh vùng xóa' và kéo chuột trên ảnh bìa, hoặc bấm 'Tự động xóa chữ/logo'.");
+      return;
+    }
+    setCleanBusy(true);
+    const labelMap = { migan: "MI-GAN", lama: "LaMa HD", propainter: "ProPainter Cloud" };
+    setStudioStatus(`Đang làm sạch chữ/logo trên ảnh nền bằng ${labelMap[cleanModel] || cleanModel}…`);
+    try {
+      const off = document.createElement("canvas");
+      off.width = 1280;
+      off.height = 720;
+      const octx = off.getContext("2d");
+      const imgRatio = bgImage.width / bgImage.height;
+      const canvasRatio = 1280 / 720;
+      let dw = 1280, dh = 720, dx = 0, dy = 0;
+      if (imgRatio > canvasRatio) { dh = 720; dw = 720 * imgRatio; dx = (1280 - dw) / 2; }
+      else { dw = 1280; dh = 1280 / imgRatio; dy = (720 - dh) / 2; }
+      octx.drawImage(bgImage, dx, dy, dw, dh);
+      const rawUrl = off.toDataURL("image/jpeg", 0.95);
+      const res = await client.json("/api/studio/thumbnail/clean-bg", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          image_data_url: rawUrl,
+          model: cleanModel,
+          boxes: autoDetect ? [] : eraseBoxes,
+          auto_detect: autoDetect,
+        }),
+        timeoutMs: 120000,
+      });
+      if (res?.image_data_url) {
+        const cleanedImg = new window.Image();
+        cleanedImg.src = res.image_data_url;
+        await cleanedImg.decode();
+        setBgHistory((prev) => [...prev.slice(-4), bgImage]);
+        setBgImage(cleanedImg);
+        setFramePreviewUrl(res.image_data_url);
+        setEraseBoxes([]);
+        setEraseMode(false);
+        setStudioStatus(`✓ Đã làm sạch nền bằng ${(labelMap[res.used_model] || res.used_model || cleanModel)}${res.note ? ` (${res.note})` : ""}!`);
+      }
+    } catch (err) {
+      setStudioStatus(`Lỗi làm sạch nền AI: ${err?.message || "Thử lại sau."}`);
+    } finally {
+      setCleanBusy(false);
+    }
+  };
+
+  const handleUploadLogo = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onload = () => setLogoImage(img);
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const fetchAiHookVariants = async () => {
+    const seed = (topicPrompt || resolvedSourceTitle || activeVideoMeta?.title || line1 || "").trim();
+    if (!seed) return;
+    if (!connected || !client) {
+      setHooks(generateHookSuggestions(seed));
+      return;
+    }
+    setAiHooksBusy(true);
+    try {
+      const res = await client.json("/api/studio/ctr-titles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          video_id: activeVideoMeta?.video_id || "",
+          source_title: seed,
+          title: seed,
+        }),
+        timeoutMs: 30000,
+      });
+      const titles = Array.isArray(res?.titles) ? res.titles : [];
+      const list = [];
+      if (res?.line1) list.push({ line1: trimAtWord(res.line1.toUpperCase(), 34), line2: trimAtWord(res.line2 || res.hook_3s || "", 46) });
+      titles.forEach((t, idx) => {
+        const l1 = trimAtWord(String(t).toUpperCase(), 34);
+        if (l1 && !list.some((x) => x.line1 === l1)) {
+          list.push({ line1: l1, line2: trimAtWord(idx === 0 ? (res.hook_3s || res.line2 || "xem ngay kẻo lỡ!") : (res.line2 || "cái kết cực bất ngờ!"), 46) });
+        }
+      });
+      setHooks(list.length ? list.slice(0, 3) : generateHookSuggestions(seed));
+    } catch {
+      setHooks(generateHookSuggestions(seed));
+    } finally {
+      setAiHooksBusy(false);
+    }
+  };
+
+  const canvasNormPoint = (e) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect || !rect.width || !rect.height) return null;
+    return {
+      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+    };
+  };
+
+  const onCanvasPointerDown = (e) => {
+    if (shorts || !eraseMode) return;
+    const pt = canvasNormPoint(e);
+    if (!pt) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setDragBox({ startX: pt.x, startY: pt.y, x: pt.x, y: pt.y, width: 0, height: 0 });
+  };
+
+  const onCanvasPointerMove = (e) => {
+    if (!dragBox) return;
+    const pt = canvasNormPoint(e);
+    if (!pt) return;
+    setDragBox({
+      startX: dragBox.startX,
+      startY: dragBox.startY,
+      x: Math.min(dragBox.startX, pt.x),
+      y: Math.min(dragBox.startY, pt.y),
+      width: Math.abs(pt.x - dragBox.startX),
+      height: Math.abs(pt.y - dragBox.startY),
+    });
+  };
+
+  const onCanvasPointerUp = () => {
+    if (!dragBox) return;
+    if (dragBox.width > 0.015 && dragBox.height > 0.015) {
+      setEraseBoxes((prev) => [...prev, { x: dragBox.x, y: dragBox.y, width: dragBox.width, height: dragBox.height }]);
+    }
+    setDragBox(null);
+  };
 
   const fetchServerFrame = async (meta, tSec = -1, { silent = false } = {}) => {
     if (!meta || !client) return false;
@@ -718,15 +940,87 @@ export function ThumbnailStudio() {
         </div>
 
         <div className={shorts ? "ts-portrait" : ""}>
-          <canvas ref={canvasRef} aria-label="Xem trước thiết kế" width={shorts ? 1080 : 1280} height={shorts ? 1920 : 720} className="ts-canvas" />
-          {shorts && <PanelDesigner panels={panels} onChange={setPanels} />}
+          <canvas
+            ref={canvasRef}
+            aria-label="Xem trước thiết kế"
+            width={shorts ? 1080 : 1280}
+            height={shorts ? 1920 : 720}
+            className="ts-canvas"
+            style={!shorts && eraseMode ? { cursor: "crosshair", touchAction: "none" } : undefined}
+            onPointerDown={onCanvasPointerDown}
+            onPointerMove={onCanvasPointerMove}
+            onPointerUp={onCanvasPointerUp}
+          />
+          {shorts && <PanelDesigner panels={panels} onChange={setPanels} showSafeZone={shortsSafeZone} onToggleSafeZone={setShortsSafeZone} />}
         </div>
-        {!shorts && <label className="ts-fit">
-          <input type="checkbox" checked={showSafeZone} onChange={(e) => setShowSafeZone(e.target.checked)} />
-          Khung thời lượng 12:34
-        </label>}
-        <ThumbnailDelivery client={client} connected={connected} shorts={shorts} source={activeVideoMeta}
-          target={chosenOutput} design={design} makeJpeg={makeJpeg} busy={frameBusy || ctrBusy} canRender={canRender} onRendered={setOutputVideos} />
+        {!shorts && <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+          <label className="ts-fit" style={{ margin: 0 }}>
+            <input type="checkbox" checked={showSafeZone} onChange={(e) => setShowSafeZone(e.target.checked)} />
+            Khung thời lượng 12:34
+          </label>
+          {bgImage && (
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+              <select
+                aria-label="Mô hình AI làm sạch nền"
+                value={cleanModel}
+                onChange={(e) => setCleanModel(e.target.value)}
+                style={{ minHeight: 30, padding: "0 8px", borderRadius: 7, border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: 11.5 }}
+              >
+                <option value="migan">MI-GAN (Nhanh)</option>
+                <option value="lama">LaMa HD (Mịn)</option>
+                <option value="propainter">ProPainter (Cloud Siêu sạch)</option>
+              </select>
+              <button
+                type="button"
+                className={eraseMode ? "btn primary" : "btn secondary"}
+                style={{ minHeight: 30, padding: "0 9px", fontSize: 11.5 }}
+                onClick={() => setEraseMode((v) => !v)}
+              >
+                {eraseMode ? `Đang khoanh (${eraseBoxes.length})` : "✏️ Khoanh vùng xóa"}
+              </button>
+              {eraseBoxes.length > 0 && (
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={cleanBusy || !connected}
+                  style={{ minHeight: 30, padding: "0 10px", fontSize: 11.5 }}
+                  onClick={() => handleCleanBackground({ autoDetect: false })}
+                >
+                  {cleanBusy ? "Đang xóa…" : `🧹 Xóa ${eraseBoxes.length} vùng`}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn secondary"
+                disabled={cleanBusy || !connected}
+                style={{ minHeight: 30, padding: "0 10px", fontSize: 11.5 }}
+                onClick={() => handleCleanBackground({ autoDetect: true })}
+              >
+                {cleanBusy ? "Đang xử lý…" : "✨ Tự xóa chữ/logo gốc"}
+              </button>
+              {eraseBoxes.length > 0 && (
+                <button type="button" className="btn" style={{ minHeight: 30, padding: "0 8px", fontSize: 11 }} onClick={() => setEraseBoxes([])}>Bỏ khoanh</button>
+              )}
+              {bgHistory.length > 0 && (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ minHeight: 30, padding: "0 8px", fontSize: 11 }}
+                  onClick={() => {
+                    const prev = bgHistory[bgHistory.length - 1];
+                    setBgHistory((h) => h.slice(0, -1));
+                    if (prev) setBgImage(prev);
+                    setStudioStatus("Đã hoàn tác ảnh nền trước đó.");
+                  }}
+                >
+                  ↩️ Hoàn tác
+                </button>
+              )}
+            </div>
+          )}
+        </div>}
+        <ThumbnailDelivery client={client} connected={connected} shorts={shorts} source={activeVideoMeta} duration={pickerDuration}
+          target={chosenOutput} design={design} makeJpeg={makeJpeg} busy={frameBusy || ctrBusy || cleanBusy} canRender={canRender} onRendered={setOutputVideos} />
 
         {/* Export bar */}
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
@@ -931,12 +1225,38 @@ export function ThumbnailStudio() {
                   type="button"
                   className="btn secondary"
                   style={{ minHeight: "32px", fontSize: "11.5px" }}
+                  disabled={keyframesBusy || !connected}
+                  onClick={fetchKeyframes}
+                >
+                  {keyframesBusy ? "Đang cắt…" : "🎞️ 4 khung hình"}
+                </button>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  style={{ minHeight: "32px", fontSize: "11.5px" }}
                   disabled={ctrBusy || !connected}
                   onClick={autoFillCtrForSelectedOutput}
                 >
                   {ctrBusy ? "Đang viết…" : "🔥 AI viết CTR theo tên gốc"}
                 </button>
               </div>
+
+              {keyframes.length > 0 && (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "5px", marginTop: "2px" }}>
+                  {keyframes.map((kf) => (
+                    <button
+                      key={kf.pct}
+                      type="button"
+                      title={`Chọn khung hình tại ${formatTimecode(kf.t)} (${kf.pct}%)`}
+                      onClick={() => { setPickerTime(kf.t); fetchServerFrame(activeVideoMeta, kf.t); }}
+                      style={{ padding: 0, border: "1px solid rgba(255,255,255,0.16)", borderRadius: "6px", overflow: "hidden", background: "#000", cursor: "pointer", position: "relative" }}
+                    >
+                      <img src={kf.image_data_url} alt={`${kf.pct}%`} style={{ width: "100%", display: "block", aspectRatio: "16/9", objectFit: "cover" }} />
+                      <span style={{ position: "absolute", right: 3, bottom: 2, fontSize: "9.5px", fontWeight: 700, padding: "1px 4px", borderRadius: 4, background: "rgba(0,0,0,0.75)", color: "#fff" }}>{kf.pct}%</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -1055,7 +1375,67 @@ export function ThumbnailStudio() {
           <input type="range" min="56" max="130" value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))} style={{ accentColor: "#ef4444" }} />
         </label>
 
-        {!shorts && <><label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "12px" }}>
+        {shorts && shortsStudioThemes.length > 0 && (
+          <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+            <span>🔄 Nạp mẫu từ Shorts Studio ({shortsStudioThemes.length})</span>
+            <select
+              value=""
+              onChange={(e) => {
+                const tpl = shortsStudioThemes.find((x) => x.id === e.target.value);
+                if (!tpl) return;
+                setPanels((prev) => normalizePanels({
+                  ...prev,
+                  topColor: tpl.top_bg_start || prev.topColor,
+                  bottomColor: tpl.bottom_bg_start || prev.bottomColor,
+                  accentColor: tpl.accent_color || prev.accentColor,
+                  channelTag: tpl.bottom_sub || prev.channelTag,
+                  top: "gradient",
+                  bottom: "glow",
+                }));
+                if (tpl.top_badge) setBadge(tpl.top_badge);
+                if (tpl.top_title) setLine1(tpl.top_title);
+                if (tpl.bottom_caption) setLine2(tpl.bottom_caption);
+                if (tpl.title_color) setLine1Color(tpl.title_color);
+                if (tpl.caption_color) setLine2Color(tpl.caption_color);
+                setStudioStatus(`Đã nạp mẫu “${tpl.name}” từ Shorts Studio!`);
+              }}
+              style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
+            >
+              <option value="">Chọn mẫu đã lưu từ Shorts Studio…</option>
+              {shortsStudioThemes.map((t) => <option key={t.id} value={t.id}>★ {t.name}</option>)}
+            </select>
+          </label>
+        )}
+
+        <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+          <span>🏷️ Logo kênh PNG (tùy chọn)</span>
+          <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+            <input type="file" accept="image/png,image/webp,image/*" onChange={handleUploadLogo} style={{ fontSize: "11.5px", flex: "1 1 140px" }} />
+            {!shorts && logoImage && (
+              <select value={logoCorner} onChange={(e) => setLogoCorner(e.target.value)} style={{ minHeight: 28, padding: "0 6px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.14)", background: "#0d0d10", color: "#f8fafc", fontSize: 11 }}>
+                <option value="tr">Góc trên phải</option>
+                <option value="tl">Góc trên trái</option>
+                <option value="bl">Góc dưới trái</option>
+                <option value="br">Góc dưới phải</option>
+              </select>
+            )}
+            {logoImage && <button type="button" className="btn" style={{ padding: "2px 8px", fontSize: "11px" }} onClick={() => setLogoImage(null)}>Xóa logo</button>}
+          </div>
+          {logoImage && (
+            <input type="range" min="56" max="200" value={logoSize} onChange={(e) => setLogoSize(Number(e.target.value))} style={{ accentColor: "#ef4444" }} />
+          )}
+        </label>
+
+        {!shorts && <><div style={{ display: "flex", gap: "6px", alignItems: "center", justifyContent: "space-between", fontSize: "12px" }}>
+          <span>Canh lề chữ:</span>
+          <div style={{ display: "flex", gap: "4px" }}>
+            {[["left", "Trái"], ["center", "Giữa"], ["right", "Phải"]].map(([al, lbl]) => (
+              <button key={al} type="button" style={pillBtn(textAlign === al)} onClick={() => setTextAlign(al)}>{lbl}</button>
+            ))}
+          </div>
+        </div>
+
+        <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "12px" }}>
           <span>Vị trí chữ dọc: <strong>{textY}%</strong></span>
           <input type="range" min="35" max="84" value={textY} onChange={(e) => setTextY(Number(e.target.value))} style={{ accentColor: "#ef4444" }} />
         </label>
@@ -1063,7 +1443,31 @@ export function ThumbnailStudio() {
         <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "12px" }}>
           <span>Độ tối nền chân ảnh (dễ đọc chữ): <strong>{vignette}%</strong></span>
           <input type="range" min="0" max="100" value={vignette} onChange={(e) => setVignette(Number(e.target.value))} style={{ accentColor: "#ef4444" }} />
-        </label></>}
+        </label>
+
+        {bgImage && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "8px 10px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.09)", background: "rgba(255,255,255,0.02)", fontSize: "11.5px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <strong>🎨 Chỉnh màu ảnh bìa (Photo Pop)</strong>
+              <div style={{ display: "flex", gap: 4 }}>
+                <button type="button" style={pillBtn(bgContrast === 115 && bgSaturate === 128)} onClick={() => { setBgBrightness(104); setBgContrast(115); setBgSaturate(128); }}>✨ Rực màu CTR</button>
+                <button type="button" style={pillBtn(false)} onClick={() => { setBgBrightness(100); setBgContrast(100); setBgSaturate(100); }}>Mặc định</button>
+              </div>
+            </div>
+            <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <span>Độ sáng: {bgBrightness}%</span>
+              <input type="range" min="60" max="150" value={bgBrightness} onChange={(e) => setBgBrightness(Number(e.target.value))} style={{ accentColor: "#ef4444" }} />
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <span>Tương phản: {bgContrast}%</span>
+              <input type="range" min="70" max="160" value={bgContrast} onChange={(e) => setBgContrast(Number(e.target.value))} style={{ accentColor: "#ef4444" }} />
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <span>Độ rực màu: {bgSaturate}%</span>
+              <input type="range" min="50" max="180" value={bgSaturate} onChange={(e) => setBgSaturate(Number(e.target.value))} style={{ accentColor: "#ef4444" }} />
+            </label>
+          </div>
+        )}</>}
 
         <div style={{ paddingTop: "10px", borderTop: "1px solid rgb(255 255 255 / 8%)", display: "flex", flexDirection: "column", gap: "8px" }}>
           <strong style={{ fontSize: "12.5px" }}>Gợi ý chữ Thumbnail nhanh</strong>
@@ -1074,8 +1478,8 @@ export function ThumbnailStudio() {
             placeholder="Nhập nội dung video (VD: Nữ tỷ phú giả nghèo về quê bị cả nhà khinh thường)…"
             style={{ width: "100%", padding: "8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 12%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px", resize: "vertical" }}
           />
-          <button type="button" className="btn" onClick={() => setHooks(generateHookSuggestions(topicPrompt))}>
-            Gợi ý 3 câu chữ bắt mắt
+          <button type="button" className="btn" disabled={aiHooksBusy} onClick={fetchAiHookVariants}>
+            {aiHooksBusy ? "AI đang gợi ý 3 phương án…" : "🤖 AI gợi ý 3 câu chữ CTR bắt mắt"}
           </button>
           {hooks.map((h, i) => (
             <button

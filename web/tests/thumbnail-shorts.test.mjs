@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { normalizePanels, SHORTS_DEFAULTS, thumbnailVideoOutput, wholeWords, imageForPublish } from "../src/lib/thumbnail-shorts.js";
 
 test("Shorts restores both backgrounds and the central video slot independently", () => {
-  const saved = { top: "plain", bottom: "dots", topColor: "#123456", bottomColor: "#CECECE", strength: 0, slot: 1352, fit: true };
+  const saved = { top: "gradient", bottom: "glow", topColor: "#123456", bottomColor: "#CECECE", strength: 0, slot: 1352, fit: true, accentBorder: false, accentColor: "#22c55e", channelTag: "@ReupAI" };
   assert.deepEqual(normalizePanels(saved), saved);
   assert.deepEqual(normalizePanels({ top: "constructor", bottom: "invalid", topColor: "red", slot: 1920, fit: "false" }), SHORTS_DEFAULTS);
   assert.equal(normalizePanels({ strength: 67 }).strength, 35);
