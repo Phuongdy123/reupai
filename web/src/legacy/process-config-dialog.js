@@ -715,6 +715,29 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     </div>
                 </label>
                 </div>
+                <div class="process-subsection-title">Tối ưu giọng AI &amp; Tự hạ nhỏ nhạc (Auto-Ducking)</div>
+                <div class="process-config-grid" id="processVoiceOptimizeSection">
+                    <label class="process-checkbox" style="grid-column:1 / -1;">
+                        <input id="processAudioDucking" type="checkbox" checked>
+                        <span><strong>Tự hạ nhỏ nhạc nền / tiếng gốc khi giọng AI đọc (Auto-Ducking)</strong> — nhạc tự ép nhỏ mượt khi AI cất giọng, tự tăng lại khi giọng nghỉ</span>
+                    </label>
+                    <label id="processDuckingLevelField">Mức hạ nhỏ nhạc (Auto-Ducking)
+                        <input id="processDuckingLevel" type="range" min="0.15" max="0.95" step="0.05" value="0.65">
+                        <output data-for="processDuckingLevel">65%</output>
+                    </label>
+                    <label>Tối ưu chất âm giọng AI (EQ &amp; nén phòng thu)
+                        <select id="processVoiceEnhance">
+                            <option value="none">Mặc định (giữ nguyên)</option>
+                            <option value="studio">Studio — Rõ nét, lọc ù trầm (khuyên dùng)</option>
+                            <option value="warm">Ấm áp — Kể chuyện / Review phim</option>
+                            <option value="crisp">Sắc nét — Tin tức / Shorts nhịp nhanh</option>
+                        </select>
+                    </label>
+                    <label class="process-checkbox" style="grid-column:1 / -1;">
+                        <input id="processVoiceLoudnorm" type="checkbox">
+                        <span><strong>Chuẩn hóa âm lượng chuẩn YouTube (-14 LUFS)</strong> — cân bằng độ lớn đồng đều, tránh clip lúc to lúc nhỏ</span>
+                    </label>
+                </div>
                 <div class="process-subsection-title">Nhạc nền</div>
                 <details class="process-config-advanced" id="processMusicSection" open>
                     <summary><strong>Nhạc nền đã có / thêm mới</strong><small>Link, tệp trên máy hoặc kho nhạc sạch bản quyền</small></summary>
@@ -984,10 +1007,11 @@ export function createProcessConfigDialog({ document, uiIcon }) {
     musicSlider?.addEventListener('input', () => syncMusicVolume(musicSlider));
     musicPercent?.addEventListener('input', () => syncMusicVolume(musicPercent));
 
-    ['processOriginalVolume', 'processVoiceVolume', 'processTtsSpeed'].forEach(id => {
+    ['processOriginalVolume', 'processVoiceVolume', 'processTtsSpeed', 'processDuckingLevel'].forEach(id => {
         const input = dialog.querySelector(`#${id}`);
         const output = dialog.querySelector(`output[data-for="${id}"]`);
         input?.addEventListener('input', () => {
+            if (!output) return;
             output.textContent = id === 'processTtsSpeed'
                 ? `${Number(input.value).toFixed(2)}x`
                 : `${Math.round(Number(input.value) * 100)}%`;

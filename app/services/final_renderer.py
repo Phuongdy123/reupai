@@ -326,6 +326,10 @@ SECONDARY_SUB_FONT_SIZE = None
 SECONDARY_SUBTITLES = []
 MUSIC_PATH = None
 MUSIC_VOLUME = 0.25
+AUDIO_DUCKING = False
+DUCKING_LEVEL = 0.65
+VOICE_ENHANCE = "none"
+VOICE_LOUDNORM = False
 ANTI_REUSE_ENABLED = False
 ANTI_REUSE_ZOOM = 1.04
 ANTI_REUSE_SPEED = 1.03
@@ -7496,6 +7500,10 @@ def _render_checkpoint_signature(region, mode: str, use_voice: bool, use_music: 
         "orig_vol": round(_original_volume_gain(ORIGINAL_VOLUME), 4),
         "voice_vol": float(VOICE_VOLUME),
         "music_vol": float(MUSIC_VOLUME),
+        "audio_ducking": bool(AUDIO_DUCKING),
+        "ducking_level": normalize_ducking_level(DUCKING_LEVEL),
+        "voice_enhance": normalize_voice_enhance(VOICE_ENHANCE),
+        "voice_loudnorm": bool(VOICE_LOUDNORM),
         "blur_intervals": BLUR_INTERVALS or [],
         "blur_mode": str(BLUR_MODE or "blur"),
         "secondary_sub_region": SECONDARY_SUB_REGION,
@@ -7543,6 +7551,63 @@ def _original_volume_gain(value) -> float:
     if v >= 1.0:
         return round(min(2.0, v), 4)
     return round(v * (0.45 + 0.55 * v), 4)
+
+
+VOICE_ENHANCE_PRESETS = {
+    "none": "",
+    "studio": (
+        "highpass=f=80,"
+        "equalizer=f=280:t=q:w=1.2:g=-2,"
+        "equalizer=f=3200:t=q:w=1.2:g=2.5,"
+        "highshelf=f=9500:g=1.5,"
+        "acompressor=threshold=-20dB:ratio=3:attack=10:release=120:makeup=1.5"
+    ),
+    "warm": (
+        "highpass=f=75,"
+        "equalizer=f=180:t=q:w=1.0:g=2.2,"
+        "equalizer=f=2800:t=q:w=1.3:g=1.5,"
+        "highshelf=f=7500:g=-1.5,"
+        "acompressor=threshold=-22dB:ratio=2.5:attack=15:release=150:makeup=1.3"
+    ),
+    "crisp": (
+        "highpass=f=100,"
+        "equalizer=f=300:t=q:w=1.2:g=-2.5,"
+        "equalizer=f=3800:t=q:w=1.1:g=3.5,"
+        "highshelf=f=9000:g=2.5,"
+        "acompressor=threshold=-18dB:ratio=3.5:attack=8:release=100:makeup=1.8"
+    ),
+}
+
+
+def normalize_ducking_level(value, default: float = 0.65) -> float:
+    """Clamp auto-ducking depth to [0.15, 0.95] (0.65 ≈ -8 to -10 dB bed reduction)."""
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    if math.isnan(parsed) or math.isinf(parsed):
+        return default
+    return round(min(0.95, max(0.15, parsed)), 2)
+
+
+def normalize_voice_enhance(value) -> str:
+    key = str(value or "none").strip().lower()
+    return key if key in VOICE_ENHANCE_PRESETS else "none"
+
+
+def _voice_enhance_filter_chain(preset) -> str:
+    return VOICE_ENHANCE_PRESETS[normalize_voice_enhance(preset)]
+
+
+def _sidechain_duck_filter(ducking_level: float) -> str:
+    """Build calibrated FFmpeg sidechaincompress filter for smooth broadcast auto-ducking."""
+    level = normalize_ducking_level(ducking_level)
+    ratio = round(min(20.0, 2.0 + level * 14.0), 2)
+    threshold = round(max(0.008, 0.035 - level * 0.025), 4)
+    return (
+        f"sidechaincompress=threshold={threshold:.4f}:ratio={ratio:.2f}:"
+        f"attack=25:release=320:makeup=1:knee=2.82843:detection=rms:level_sc=1"
+    )
 
 
 def _configure_render_audio_graph(
@@ -7600,18 +7665,66 @@ def _configure_render_audio_graph(
     orig_stream = f"{orig_audio_idx}:a" if orig_audio_idx is not None else "0:a"
     atempo = _anti_reuse_atempo_filter()
     atempo_suffix = f",{atempo}" if atempo else ""
+    voice_enhance_chain = _voice_enhance_filter_chain(VOICE_ENHANCE) if (use_voice and voice_idx is not None) else ""
+    loudnorm_prefix = "loudnorm=I=-14:TP=-1.5:LRA=11," if bool(VOICE_LOUDNORM) else ""
+
+    bed_specs: list[tuple[str, str, float]] = []
+    if effective_source_audio:
+        bed_specs.append(("original", orig_stream, orig_gain))
+    if use_music and music_idx is not None:
+        bed_specs.append(("music", f"{music_idx}:a", float(MUSIC_VOLUME)))
+
+    ducking_active = (
+        bool(AUDIO_DUCKING)
+        and use_voice
+        and voice_idx is not None
+        and float(VOICE_VOLUME) > 0.001
+        and len(bed_specs) > 0
+    )
 
     audio_streams: list[str] = []
     audio_prep: list[str] = []
-    if effective_source_audio:
-        audio_prep.append(f"[{orig_stream}]volume={orig_gain:.4f}[original]")
-        audio_streams.append("[original]")
-    if use_voice and voice_idx is not None:
-        audio_prep.append(f"[{voice_idx}:a]volume={float(VOICE_VOLUME):.4f}[voice]")
-        audio_streams.append("[voice]")
-    if use_music and music_idx is not None:
-        audio_prep.append(f"[{music_idx}:a]volume={float(MUSIC_VOLUME):.4f}[music]")
-        audio_streams.append("[music]")
+
+    if ducking_active:
+        voice_chain = f"volume={float(VOICE_VOLUME):.4f}"
+        if voice_enhance_chain:
+            voice_chain = f"{voice_chain},{voice_enhance_chain}"
+        sc_labels = [f"[voice_sc_{i}]" for i in range(len(bed_specs))]
+        audio_prep.append(
+            f"[{voice_idx}:a]{voice_chain},asplit={1 + len(bed_specs)}[voice_mix]{''.join(sc_labels)}"
+        )
+        duck_filter = _sidechain_duck_filter(DUCKING_LEVEL)
+        orig_label = None
+        music_label = None
+        for idx, (kind, stream_ref, gain) in enumerate(bed_specs):
+            raw_label = f"[{kind}_raw]"
+            pad_label = f"[voice_sc_{idx}_pad]"
+            ducked_label = f"[{kind}_ducked]"
+            audio_prep.append(f"[{stream_ref}]volume={gain:.4f}{raw_label}")
+            audio_prep.append(f"{sc_labels[idx]}apad{pad_label}")
+            audio_prep.append(f"{raw_label}{pad_label}{duck_filter}{ducked_label}")
+            if kind == "original":
+                orig_label = ducked_label
+            else:
+                music_label = ducked_label
+        if orig_label:
+            audio_streams.append(orig_label)
+        audio_streams.append("[voice_mix]")
+        if music_label:
+            audio_streams.append(music_label)
+    else:
+        if effective_source_audio:
+            audio_prep.append(f"[{orig_stream}]volume={orig_gain:.4f}[original]")
+            audio_streams.append("[original]")
+        if use_voice and voice_idx is not None:
+            voice_chain = f"volume={float(VOICE_VOLUME):.4f}"
+            if voice_enhance_chain:
+                voice_chain = f"{voice_chain},{voice_enhance_chain}"
+            audio_prep.append(f"[{voice_idx}:a]{voice_chain}[voice]")
+            audio_streams.append("[voice]")
+        if use_music and music_idx is not None:
+            audio_prep.append(f"[{music_idx}:a]volume={float(MUSIC_VOLUME):.4f}[music]")
+            audio_streams.append("[music]")
 
     if not use_voice and not use_music:
         command.extend(["-filter_threads", "0", "-filter_complex", video_filter, "-map", "[vout]"])
@@ -7634,18 +7747,23 @@ def _configure_render_audio_graph(
     if len(audio_streams) > 1:
         mix_part = (
             f"{''.join(audio_streams)}amix=inputs={len(audio_streams)}:duration=first:dropout_transition=0:normalize=0,"
-            f"alimiter=limit=0.97{atempo_suffix}[aout]"
+            f"{loudnorm_prefix}alimiter=limit=0.97{atempo_suffix}[aout]"
         )
         filter_complex = f"{video_filter};{';'.join(audio_prep)};{mix_part}"
         has_audio = True
     elif len(audio_streams) == 1:
-        only_in = f"{orig_stream}" if audio_streams[0] == "[original]" else (
-            f"{voice_idx}:a" if audio_streams[0] == "[voice]" else f"{music_idx}:a"
+        only_tag = audio_streams[0]
+        only_in = f"{orig_stream}" if only_tag == "[original]" else (
+            f"{voice_idx}:a" if only_tag == "[voice]" else f"{music_idx}:a"
         )
-        only_vol = orig_gain if audio_streams[0] == "[original]" else (
-            float(VOICE_VOLUME) if audio_streams[0] == "[voice]" else float(MUSIC_VOLUME)
+        only_vol = orig_gain if only_tag == "[original]" else (
+            float(VOICE_VOLUME) if only_tag == "[voice]" else float(MUSIC_VOLUME)
         )
-        filter_complex = f"{video_filter};[{only_in}]volume={only_vol:.4f},alimiter=limit=0.97{atempo_suffix}[aout]"
+        only_extra = f",{voice_enhance_chain}" if (only_tag == "[voice]" and voice_enhance_chain) else ""
+        filter_complex = (
+            f"{video_filter};[{only_in}]volume={only_vol:.4f}{only_extra},"
+            f"{loudnorm_prefix}alimiter=limit=0.97{atempo_suffix}[aout]"
+        )
         has_audio = True
     else:
         filter_complex = video_filter

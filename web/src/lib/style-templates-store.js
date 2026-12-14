@@ -15,6 +15,10 @@ export const DEFAULT_TEMPLATE_CONFIG = {
   tts_speed: 1.0,
   original_volume: 0.15,
   voice_volume: 1.0,
+  audio_ducking: true,
+  ducking_level: 0.65,
+  voice_enhance: "studio",
+  voice_loudnorm: false,
   translation_model: "gemini-3.6-flash",
   boost_gpu: true,
   logo_enabled: false,
@@ -80,6 +84,10 @@ export function normalizeTemplateConfig(raw = {}) {
     tts_speed: Number(clampNum(src.tts_speed, 0.5, 1.6, DEFAULT_TEMPLATE_CONFIG.tts_speed).toFixed(2)),
     original_volume: Number(clampNum(src.original_volume, 0, 1, DEFAULT_TEMPLATE_CONFIG.original_volume).toFixed(2)),
     voice_volume: Number(clampNum(src.voice_volume, 0, 2, DEFAULT_TEMPLATE_CONFIG.voice_volume).toFixed(2)),
+    audio_ducking: src.audio_ducking !== false,
+    ducking_level: Number(clampNum(src.ducking_level, 0.15, 0.95, DEFAULT_TEMPLATE_CONFIG.ducking_level).toFixed(2)),
+    voice_enhance: ["none", "studio", "warm", "crisp"].includes(src.voice_enhance) ? src.voice_enhance : DEFAULT_TEMPLATE_CONFIG.voice_enhance,
+    voice_loudnorm: Boolean(src.voice_loudnorm),
     translation_model: [
       "gemini-3.6-flash",
       "gemini-3.5-flash",
@@ -210,6 +218,10 @@ export function mergeAiSettingsIntoTemplateConfig(currentConfig, aiSettings = {}
   if (aiSettings.tts_speed !== undefined) next.tts_speed = Number(aiSettings.tts_speed);
   if (aiSettings.original_volume !== undefined) next.original_volume = Number(aiSettings.original_volume);
   if (aiSettings.voice_volume !== undefined) next.voice_volume = Number(aiSettings.voice_volume);
+  if (typeof aiSettings.audio_ducking === "boolean") next.audio_ducking = aiSettings.audio_ducking;
+  if (aiSettings.ducking_level !== undefined) next.ducking_level = Number(aiSettings.ducking_level);
+  if (aiSettings.voice_enhance) next.voice_enhance = aiSettings.voice_enhance;
+  if (typeof aiSettings.voice_loudnorm === "boolean") next.voice_loudnorm = aiSettings.voice_loudnorm;
   if (aiSettings.logo_region_pct) {
     const box = normalizePctBox(aiSettings.logo_region_pct, null);
     if (box) next.logo_region_pct = box;
@@ -250,6 +262,10 @@ export function buildTemplateProcessPayload(configInput, video = {}, options = {
     payload.voice = cfg.voice;
     payload.tts_speed = cfg.tts_speed;
     payload.voice_volume = cfg.voice_volume;
+    payload.audio_ducking = cfg.audio_ducking;
+    payload.ducking_level = cfg.ducking_level;
+    payload.voice_enhance = cfg.voice_enhance;
+    payload.voice_loudnorm = cfg.voice_loudnorm;
   }
 
   // Only attach target-video-verified blur_region when source_subtitle_mode !== 'none'

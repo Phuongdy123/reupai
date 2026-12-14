@@ -595,6 +595,10 @@ class ProcessRequest(BaseModel):
     music_data: Optional[str] = None
     music_filename: Optional[str] = None
     music_volume: float = 0.25
+    audio_ducking: bool = True
+    ducking_level: float = Field(default=0.65, ge=0.15, le=0.95)
+    voice_enhance: Literal["none", "studio", "warm", "crisp"] = "none"
+    voice_loudnorm: bool = False
     logo_path: Optional[str] = None
     aspect_ratio: Optional[str] = None
     logo_size: Optional[float] = None

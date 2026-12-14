@@ -2688,6 +2688,10 @@ def render_voiceover(
     music_path=None,
 
     music_volume=0.25,
+    audio_ducking=False,
+    ducking_level=0.65,
+    voice_enhance="none",
+    voice_loudnorm=False,
     auto_brand_blur=False,
     secondary_sub_region=None,
     secondary_sub_blur=True,
@@ -2776,6 +2780,10 @@ def render_voiceover(
     renderer.SECONDARY_SUBTITLES = secondary_subtitles or []
     renderer.MUSIC_PATH = music_path
     renderer.MUSIC_VOLUME = normalize_music_volume(music_volume)
+    renderer.AUDIO_DUCKING = bool(audio_ducking)
+    renderer.DUCKING_LEVEL = renderer.normalize_ducking_level(ducking_level)
+    renderer.VOICE_ENHANCE = renderer.normalize_voice_enhance(voice_enhance)
+    renderer.VOICE_LOUDNORM = bool(voice_loudnorm)
     renderer.AUTO_BRAND_BLUR_ENABLED = bool(auto_brand_blur)
     renderer.ANTI_REUSE_ENABLED = bool(anti_reuse)
     renderer.ANTI_REUSE_ZOOM = float(anti_reuse_zoom or 1.04)
@@ -2814,6 +2822,10 @@ def render_voiceover(
     finally:
         renderer.RENDER_PROGRESS_CALLBACK = None
         renderer.ORIGINAL_AUDIO_PATH = None
+        renderer.AUDIO_DUCKING = False
+        renderer.DUCKING_LEVEL = 0.65
+        renderer.VOICE_ENHANCE = "none"
+        renderer.VOICE_LOUDNORM = False
 
 
 
@@ -2974,6 +2986,10 @@ def render_subtitle_only(
     renderer.SECONDARY_SUBTITLES = secondary_subtitles or []
     renderer.MUSIC_PATH = music_path
     renderer.MUSIC_VOLUME = normalize_music_volume(music_volume)
+    renderer.AUDIO_DUCKING = False
+    renderer.DUCKING_LEVEL = 0.65
+    renderer.VOICE_ENHANCE = "none"
+    renderer.VOICE_LOUDNORM = False
     renderer.AUTO_BRAND_BLUR_ENABLED = bool(auto_brand_blur)
     renderer.ANTI_REUSE_ENABLED = bool(anti_reuse)
     renderer.ANTI_REUSE_ZOOM = float(anti_reuse_zoom or 1.04)
@@ -3206,7 +3222,22 @@ def rerender_existing_output(
             "force": True,
         }
         if mode == "voiceover" and not no_speech:
-            render_voiceover(source_video, voice_path, vietnamese_srt, region_path, ass_path, temporary_output, region, original_volume=effective_original_volume, voice_volume=voice_volume, **common)
+            render_voiceover(
+                source_video,
+                voice_path,
+                vietnamese_srt,
+                region_path,
+                ass_path,
+                temporary_output,
+                region,
+                original_volume=effective_original_volume,
+                voice_volume=voice_volume,
+                audio_ducking=bool(config.get("audio_ducking", False)),
+                ducking_level=config.get("ducking_level", 0.65),
+                voice_enhance=config.get("voice_enhance", "none"),
+                voice_loudnorm=bool(config.get("voice_loudnorm", False)),
+                **common,
+            )
         else:
             render_subtitle_only(source_video, vietnamese_srt, region_path, ass_path, temporary_output, region, original_volume=effective_original_volume, **common)
         if not file_ok(temporary_output):
@@ -4774,6 +4805,10 @@ def pipeline(
                 music_path=effective_music_path,
 
                 music_volume=effective_music_volume,
+                audio_ducking=bool(config.get("audio_ducking", False)),
+                ducking_level=config.get("ducking_level", 0.65),
+                voice_enhance=config.get("voice_enhance", "none"),
+                voice_loudnorm=bool(config.get("voice_loudnorm", False)),
                 auto_brand_blur=bool(config.get("auto_brand_blur", False)),
                 secondary_sub_region=config.get("secondary_sub_region"),
                 secondary_sub_blur=bool(config.get("secondary_sub_blur", True)),

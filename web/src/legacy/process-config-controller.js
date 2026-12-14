@@ -369,6 +369,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                     anti_reuse_mirror: !!dialog.querySelector('#processAntiReuseMirror')?.checked,
                     anti_reuse_color: !!dialog.querySelector('#processAntiReuseColor')?.checked,
                     vocal_separation: !!dialog.querySelector('#processVocalSeparation')?.checked,
+            audio_ducking: dialog.querySelector('#processAudioDucking')?.checked !== false,
+            voice_loudnorm: !!dialog.querySelector('#processVoiceLoudnorm')?.checked,
                     trim_silence: !!dialog.querySelector('#processTrimSilence')?.checked,
                     clean_video_mode: val('processCleanVideoMode', 'inpaint') || 'inpaint',
                     clean_video_scope: val('processCleanVideoScope', 'all') || 'all',
@@ -827,6 +829,18 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     set('processVoiceVolume', defaults.voice_volume ?? 1);
     set('processTtsSpeed', defaults.tts_speed ?? 1.00);
     set('processVoice', defaults.voice || 'Trúc Ly');
+    set('processDuckingLevel', defaults.ducking_level ?? 0.65);
+    set('processVoiceEnhance', defaults.voice_enhance || 'none');
+    const audioDuckingEl = dialog.querySelector('#processAudioDucking');
+    if (audioDuckingEl) audioDuckingEl.checked = defaults.audio_ducking !== false;
+    const voiceLoudnormEl = dialog.querySelector('#processVoiceLoudnorm');
+    if (voiceLoudnormEl) voiceLoudnormEl.checked = Boolean(defaults.voice_loudnorm);
+    const duckingLevelField = dialog.querySelector('#processDuckingLevelField');
+    const syncDuckingUi = () => {
+        if (duckingLevelField) duckingLevelField.style.opacity = audioDuckingEl?.checked ? '1' : '0.45';
+    };
+    audioDuckingEl?.addEventListener('change', syncDuckingUi);
+    syncDuckingUi();
     const targetLangSelect = dialog.querySelector('#processTargetLanguage');
     const summaryTargetLangSelect = dialog.querySelector('#processSummaryTargetLang');
     const voiceSelect = dialog.querySelector('#processVoice');
@@ -3147,6 +3161,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             'processPreviewSeconds', 'processFontSize', 'processSourceLanguage', 'processTargetLanguage', 'processTranslationModel', 'processTranslationTone', 'processTranscriptSource', 'processOutputFormat',
             'processOcrLanguage', 'processOcrFps', 'processOcrConfidence', 'processOcrParallelism', 'processOcrSimilarity', 'processSubtitleStyle', 'processSubtitleBoxColor', 'processSubtitleYPct', 'processOriginalVolume',
             'processVoiceVolume', 'processTtsSpeed', 'processVoice',
+            'processDuckingLevel', 'processVoiceEnhance',
             'processAspectRatio', 'processMusicUrl', 'processMusicVolume',
             'processBlurPreset', 'processLogoMode', 'processLogoShape', 'processLogoPath',
             'processLogoText', 'processLogoWidth', 'processLogoHeight', 'processLogoSize', 'processLogoX', 'processLogoY',
@@ -3168,6 +3183,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             anti_reuse_mirror: !!dialog.querySelector('#processAntiReuseMirror')?.checked,
             anti_reuse_color: !!dialog.querySelector('#processAntiReuseColor')?.checked,
             vocal_separation: !!dialog.querySelector('#processVocalSeparation')?.checked,
+            audio_ducking: dialog.querySelector('#processAudioDucking')?.checked !== false,
+            voice_loudnorm: !!dialog.querySelector('#processVoiceLoudnorm')?.checked,
             trim_silence: !!dialog.querySelector('#processTrimSilence')?.checked,
             multi_voice: !!dialog.querySelector('#processMultiVoice')?.checked,
             outro_cta_enabled: !!dialog.querySelector('#processOutroCtaEnabled')?.checked,
@@ -3452,6 +3469,16 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         if (cfg.tts_speed !== undefined) setAndNotify('processTtsSpeed', cfg.tts_speed);
         if (cfg.original_volume !== undefined) setAndNotify('processOriginalVolume', cfg.original_volume);
         if (cfg.voice_volume !== undefined) setAndNotify('processVoiceVolume', cfg.voice_volume);
+        if (cfg.audio_ducking !== undefined) {
+            const el = dialog.querySelector('#processAudioDucking');
+            if (el) { el.checked = Boolean(cfg.audio_ducking); el.dispatchEvent(new Event('change', { bubbles: true })); }
+        }
+        if (cfg.ducking_level !== undefined) setAndNotify('processDuckingLevel', cfg.ducking_level);
+        if (cfg.voice_enhance) setAndNotify('processVoiceEnhance', cfg.voice_enhance);
+        if (cfg.voice_loudnorm !== undefined) {
+            const el = dialog.querySelector('#processVoiceLoudnorm');
+            if (el) { el.checked = Boolean(cfg.voice_loudnorm); el.dispatchEvent(new Event('change', { bubbles: true })); }
+        }
         if (cfg.logo_enabled && cfg.logo_data) {
             dialog._logoData = cfg.logo_data;
             dialog._logoFilename = cfg.logo_filename || 'template_logo.png';
@@ -3919,6 +3946,10 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 voice_volume: 'Âm lượng Voice',
                 tts_speed: 'Tốc độ Voice',
                 voice: 'Giọng đọc',
+                audio_ducking: 'Tự hạ nhỏ nhạc (Auto-Ducking)',
+                ducking_level: 'Mức hạ nhạc nền',
+                voice_enhance: 'Tối ưu chất âm giọng AI',
+                voice_loudnorm: 'Chuẩn hóa âm lượng (-14 LUFS)',
                 auto_brand_blur: 'Làm mờ watermark',
                 blur_region_pct: 'Vùng mờ chữ/sub chính',
                 logo_region_pct: 'Vùng đặt Logo',
@@ -3967,12 +3998,22 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             voice_volume: 'processVoiceVolume',
             tts_speed: 'processTtsSpeed',
             voice: 'processVoice',
+            ducking_level: 'processDuckingLevel',
+            voice_enhance: 'processVoiceEnhance',
         };
         Object.entries(fields).forEach(([key, id]) => {
             if (aiSuggestion[key] === undefined) return;
             set(id, aiSuggestion[key]);
             dialog.querySelector(`#${id}`)?.dispatchEvent(new Event('change', { bubbles: true }));
         });
+        if (typeof aiSuggestion.audio_ducking === 'boolean') {
+            const el = dialog.querySelector('#processAudioDucking');
+            if (el) { el.checked = aiSuggestion.audio_ducking; el.dispatchEvent(new Event('change', { bubbles: true })); }
+        }
+        if (typeof aiSuggestion.voice_loudnorm === 'boolean') {
+            const el = dialog.querySelector('#processVoiceLoudnorm');
+            if (el) { el.checked = aiSuggestion.voice_loudnorm; el.dispatchEvent(new Event('change', { bubbles: true })); }
+        }
         if (aiSuggestion.subtitle_box_color) {
             set('processSubtitleStyle', 'box');
             set('processSubtitleBoxColor', aiSuggestion.subtitle_box_color);
@@ -4749,6 +4790,13 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 const selected = Number(value('processMusicVolume'));
                 return Number.isFinite(selected) ? Math.min(2, Math.max(0, selected)) : 0.25;
             })(),
+            audio_ducking: dialog.querySelector('#processAudioDucking')?.checked !== false,
+            ducking_level: (() => {
+                const d = Number(value('processDuckingLevel'));
+                return Number.isFinite(d) ? Math.min(0.95, Math.max(0.15, d)) : 0.65;
+            })(),
+            voice_enhance: value('processVoiceEnhance') || 'none',
+            voice_loudnorm: !!dialog.querySelector('#processVoiceLoudnorm')?.checked,
             auto_brand_blur: !!dialog.querySelector('#processAutoBrandBlur')?.checked,
             anti_reuse: !!dialog.querySelector('#processAntiReuse')?.checked,
             anti_reuse_zoom: 1.04,
@@ -4756,6 +4804,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             anti_reuse_mirror: !!dialog.querySelector('#processAntiReuseMirror')?.checked,
             anti_reuse_color: !!dialog.querySelector('#processAntiReuseColor')?.checked,
             vocal_separation: !!dialog.querySelector('#processVocalSeparation')?.checked,
+            audio_ducking: dialog.querySelector('#processAudioDucking')?.checked !== false,
+            voice_loudnorm: !!dialog.querySelector('#processVoiceLoudnorm')?.checked,
             trim_silence: !!dialog.querySelector('#processTrimSilence')?.checked,
             multi_voice: !!dialog.querySelector('#processMultiVoice')?.checked,
             secondary_voice: value('processSecondaryVoice') || 'Nam Minh',

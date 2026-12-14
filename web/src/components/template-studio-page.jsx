@@ -1442,6 +1442,50 @@ export function TemplateStudioPage() {
                         />
                       </div>
                     </div>
+
+                    <label className="tpl-toggle-row">
+                      <span>Tự hạ nhỏ nhạc khi giọng AI đọc (Auto-Ducking)</span>
+                      <input
+                        type="checkbox"
+                        checked={config.audio_ducking !== false}
+                        onChange={(e) => setConfig((p) => ({ ...p, audio_ducking: e.target.checked }))}
+                      />
+                    </label>
+
+                    <div className="tpl-field-grid">
+                      <div className="tpl-field" style={{ opacity: config.audio_ducking !== false ? 1 : 0.45 }}>
+                        <label>Mức hạ nhạc: {Math.round((config.ducking_level ?? 0.65) * 100)}%</label>
+                        <input
+                          type="range"
+                          min={0.15}
+                          max={0.95}
+                          step={0.05}
+                          value={config.ducking_level ?? 0.65}
+                          onChange={(e) => setConfig((p) => ({ ...p, ducking_level: Number(e.target.value) }))}
+                        />
+                      </div>
+                      <div className="tpl-field">
+                        <label>Tối ưu chất âm giọng AI</label>
+                        <select
+                          value={config.voice_enhance || "studio"}
+                          onChange={(e) => setConfig((p) => ({ ...p, voice_enhance: e.target.value }))}
+                        >
+                          <option value="none">Mặc định</option>
+                          <option value="studio">Studio (Rõ nét)</option>
+                          <option value="warm">Ấm áp (Kể chuyện)</option>
+                          <option value="crisp">Sắc nét (Shorts)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <label className="tpl-toggle-row">
+                      <span>Chuẩn hóa âm lượng YouTube (-14 LUFS)</span>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(config.voice_loudnorm)}
+                        onChange={(e) => setConfig((p) => ({ ...p, voice_loudnorm: e.target.checked }))}
+                      />
+                    </label>
                   </>
                 )}
 

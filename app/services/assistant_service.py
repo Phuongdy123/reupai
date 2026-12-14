@@ -118,12 +118,19 @@ def _safe_settings(raw: object, mode: str) -> dict[str, object]:
         "original_volume": (0, 1),
         "voice_volume": (0, 2),
         "tts_speed": (0.5, 1.6),
+        "ducking_level": (0.15, 0.95),
     }.items():
         number = _bounded_number(raw.get(key), minimum, maximum)
         if number is not None and (mode == "voiceover" or key == "original_volume"):
             settings[key] = number
     if mode == "voiceover" and raw.get("voice") in _VOICES:
         settings["voice"] = raw["voice"]
+    if mode == "voiceover" and isinstance(raw.get("audio_ducking"), bool):
+        settings["audio_ducking"] = raw["audio_ducking"]
+    if mode == "voiceover" and raw.get("voice_enhance") in {"none", "studio", "warm", "crisp"}:
+        settings["voice_enhance"] = raw["voice_enhance"]
+    if mode == "voiceover" and isinstance(raw.get("voice_loudnorm"), bool):
+        settings["voice_loudnorm"] = raw["voice_loudnorm"]
     if isinstance(raw.get("auto_brand_blur"), bool):
         settings["auto_brand_blur"] = raw["auto_brand_blur"]
     if raw.get("subtitle_style") in _SUBTITLE_STYLES:
@@ -193,7 +200,9 @@ def ask_assistant(*, message: str, kind: str = "question", mode: str = "subtitle
         "subtitle_box_color (mã màu hex #RRGGBB cho nền hộp/pill phụ đề khi subtitle_style=box, ví dụ #7c3aed cho nền tím), "
         "subtitle_y_pct (số 5-95: vị trí chiều dọc của phụ đề dịch chính tính theo % từ mép trên, ví dụ 82 nếu phụ đề ở dưới đáy), "
         "source_subtitle_mode (auto/none), original_volume (0-1), voice_volume (0-2), tts_speed (0.5-1.6), "
-        "voice (Trúc Ly/Hải Đăng), auto_brand_blur (boolean), "
+        "voice (Trúc Ly/Hải Đăng), audio_ducking (boolean - tự hạ nhỏ nhạc khi giọng AI đọc), "
+        "ducking_level (0.15-0.95 - mức hạ nhỏ nhạc), voice_enhance (none/studio/warm/crisp - tối ưu chất âm giọng AI), "
+        "voice_loudnorm (boolean - chuẩn hóa âm lượng -14 LUFS), auto_brand_blur (boolean), "
         "blur_region_pct ({x,y,width,height} theo phần trăm 0-100 của khung hình cho vùng phụ đề/chữ chính cần che), "
         "logo_region_pct ({x,y,width,height} theo phần trăm 0-100 cho vị trí đặt logo/nhãn kênh ở góc giống ảnh mẫu), "
         "custom_blur_region_pct ({x,y,width,height} theo phần trăm 0-100 chỉ dùng khi có thêm watermark lạ cần làm mờ riêng). "
