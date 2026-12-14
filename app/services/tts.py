@@ -70,6 +70,7 @@ TTS_PROVIDER = (
 )
 VOICE_PITCH_SEMITONES = 0.0
 TTS_PRONUNCIATION_DICT = ""
+CHARACTER_VOICE_MAP = None
 
 
 def normalize_voice_pitch(value, default: float = 0.0) -> float:
@@ -1280,6 +1281,7 @@ def fit_audio(
     output_file,
     target_duration_seconds,
     max_slot_seconds=None,
+    pitch_override=None,
 ):
     original_duration = get_audio_duration(input_file)
     speed_ratio = float(BASE_TTS_SPEED)
@@ -1292,7 +1294,9 @@ def fit_audio(
             needed = original_duration / float(max_slot_seconds)
             speed_ratio = min(1.45, max(speed_ratio, needed))
 
-    pitch_st = normalize_voice_pitch(VOICE_PITCH_SEMITONES)
+    pitch_st = normalize_voice_pitch(
+        VOICE_PITCH_SEMITONES if pitch_override is None else pitch_override
+    )
     has_pitch = abs(pitch_st) >= 0.1
     if abs(speed_ratio - 1.0) <= 0.005 and not has_pitch:
         fast_result = _fast_pcm_wav_to_44k_stereo(str(input_file), str(output_file))
@@ -1790,6 +1794,70 @@ def _assign_multi_voice_speakers(
     return assigned_fallback
 
 
+def _load_character_roster(job_dir: Path | None) -> dict | None:
+    if isinstance(CHARACTER_VOICE_MAP, dict) and CHARACTER_VOICE_MAP.get("characters"):
+        return CHARACTER_VOICE_MAP
+    if job_dir is not None:
+        p = job_dir / "characters.json"
+        if p.is_file():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("characters"):
+                    return data
+            except (OSError, ValueError, TypeError):
+                pass
+    return None
+
+
+def _assign_character_dubbing_plan(
+    subtitles: list[dict],
+    roster: dict,
+    default_voice: str,
+) -> list[tuple[str, str, float | None]]:
+    """Map each subtitle cue to (clean_text, normalized_voice, pitch_semitones) for N-character dubbing."""
+    chars = roster.get("characters") or []
+    by_id: dict[str, dict] = {}
+    by_name: dict[str, dict] = {}
+    by_gender: dict[str, list[dict]] = {"male": [], "female": []}
+    for ch in chars:
+        if not isinstance(ch, dict):
+            continue
+        cid = str(ch.get("id") or "").strip()
+        if cid:
+            by_id[cid] = ch
+        cname = str(ch.get("name") or "").strip().lower()
+        if cname:
+            by_name[cname] = ch
+        g = str(ch.get("gender") or "").strip().lower()
+        if g in by_gender:
+            by_gender[g].append(ch)
+
+    cue_map = roster.get("cue_map") if isinstance(roster.get("cue_map"), dict) else {}
+    # Also allow explicit speaker_names.json matching if cue_map is partial
+    plan: list[tuple[str, str, float | None]] = []
+    last_char = chars[0] if chars and isinstance(chars[0], dict) else None
+    for sub in subtitles:
+        sid = str(int(sub["id"]))
+        clean_txt = str(sub.get("text") or "").lstrip("-— ").strip() or str(sub.get("text") or "")
+        ch = by_id.get(str(cue_map.get(sid) or ""))
+        if ch is None:
+            sp_name = str(sub.get("speaker_name") or "").strip().lower()
+            if sp_name and sp_name in by_name:
+                ch = by_name[sp_name]
+        if ch is None:
+            ch = last_char
+        if ch is not None:
+            last_char = ch
+            raw_v = ch.get("voice") or ch.get("suggested_voice") or default_voice
+            v_norm = normalize_voice_name(raw_v) or default_voice
+            p_raw = ch.get("pitch_st") if ch.get("pitch_st") is not None else ch.get("suggested_pitch_st")
+            p_val = normalize_voice_pitch(p_raw) if p_raw is not None else None
+            plan.append((clean_txt, v_norm, p_val))
+        else:
+            plan.append((clean_txt, default_voice, None))
+    return plan
+
+
 def create_tts_clips(
     subtitles,
     reuse_fitted=False,
@@ -1810,16 +1878,25 @@ def create_tts_clips(
         _safe_voice_slug()
     )
 
-    # Optional 2-voice dialogue alternation when SECONDARY_VOICE is enabled
+    # Optional multi-character (N voices + pitch) or 2-voice dialogue alternation
+    job_dir = Path(TTS_FOLDER).resolve().parent
+    roster = _load_character_roster(job_dir)
     sec_voice = normalize_voice_name(SECONDARY_VOICE) if SECONDARY_VOICE else None
-    use_multi_voice = bool(sec_voice and sec_voice != VOICE and len(subtitles) > 1)
-    if use_multi_voice:
+    use_character_roster = bool(roster and len(roster.get("characters") or []) >= 1 and len(subtitles) > 0)
+    use_multi_voice = bool(not use_character_roster and sec_voice and sec_voice != VOICE and len(subtitles) > 1)
+    if use_character_roster:
+        voice_slug = f"{voice_slug}_cast{len(roster.get('characters') or [])}"
+    elif use_multi_voice:
         sec_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(sec_voice)).strip("_").lower() or "sec"
         voice_slug = f"{voice_slug}_mv_{sec_slug}"
 
     line_voices = []
-    if use_multi_voice:
-        job_dir = Path(TTS_FOLDER).resolve().parent
+    line_pitches: list[float | None] = []
+    if use_character_roster:
+        plan = _assign_character_dubbing_plan(subtitles, roster, VOICE)
+        line_voices = [(t, v) for (t, v, _p) in plan]
+        line_pitches = [p for (_t, _v, p) in plan]
+    elif use_multi_voice:
         roles = _load_speaker_roles(job_dir)
         audio_candidates = [
             job_dir / "source_16k.wav",
@@ -1833,8 +1910,10 @@ def create_tts_clips(
             speaker_roles=roles,
             source_audio_path=source_wav,
         )
+        line_pitches = [None] * len(subtitles)
     else:
         line_voices = [(subtitle["text"], VOICE) for subtitle in subtitles]
+        line_pitches = [None] * len(subtitles)
 
     # Run Edge-only secondary lines in parallel only when sec_voice is an Edge profile.
     if use_multi_voice and sec_voice in EDGE_VOICE_PROFILES:
@@ -2005,7 +2084,14 @@ def create_tts_clips(
             except (OSError, subprocess.CalledProcessError, ValueError):
                 fit_info = None
         if fit_info is None:
-            fit_info = fit_audio(raw_wav, fitted_wav, target_seconds, max_slot_seconds=max_slot_seconds)
+            cue_pitch = line_pitches[index - 1] if (index - 1) < len(line_pitches) else None
+            fit_info = fit_audio(
+                raw_wav,
+                fitted_wav,
+                target_seconds,
+                max_slot_seconds=max_slot_seconds,
+                pitch_override=cue_pitch,
+            )
 
         speed = fit_info["speed"]
         if should_log:

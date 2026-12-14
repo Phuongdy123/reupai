@@ -3607,6 +3607,55 @@ def render_thumbnail_shorts(
             "mode": "subtitle", "title": short_title, "mode_label": "Shorts 9:16", "asset_type": "video"}}
 
 
+@app.post("/api/studio/analyze-characters")
+def api_studio_analyze_characters(payload: dict[str, Any], _: bool = Depends(require_token)):
+    """Analyze a video directly (FFmpeg contact-sheet + Gemini Vision + YIN pitch) to extract character gender & names."""
+    from services.character_analyzer import analyze_video_characters
+    from services import tts as tts_mod
+
+    vid = validate_video_id(str(payload.get("video_id") or ""))
+    ch = validate_channel(str(payload.get("channel") or "default"))
+    mode = str(payload.get("mode") or "voiceover").strip() or "voiceover"
+    target = (
+        local_source_for_process(ch, vid)
+        or find_result_file(ch, vid, mode)
+        or find_result_file(ch, vid, "voiceover")
+        or find_result_file(ch, vid, "subtitle")
+    )
+    if not target or not Path(target).is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Hãy tải video về máy trước khi quét nhân vật trực tiếp từ video.",
+        )
+
+    real_title = _resolve_real_source_title(vid, str(payload.get("title") or ""))
+    # Optionally load existing cues/audio from job dir if video was already transcribed
+    job_dir = get_output_dir() / ch / vid
+    cues = None
+    source_wav = None
+    for srt_name in ("vietnamese.srt", "chinese.srt"):
+        cand_srt = job_dir / srt_name
+        if cand_srt.is_file():
+            try:
+                cues = tts_mod.read_srt(str(cand_srt))
+                if cues:
+                    break
+            except Exception:
+                pass
+    cand_wav = job_dir / "source_16k.wav"
+    if cand_wav.is_file():
+        source_wav = cand_wav
+
+    return analyze_video_characters(
+        Path(target),
+        cues=cues,
+        source_audio_path=source_wav,
+        video_title=real_title,
+        job_dir=job_dir if job_dir.is_dir() else None,
+        max_frames=int(payload.get("max_frames") or 9),
+    )
+
+
 @app.post("/api/studio/ctr-titles")
 def studio_generate_ctr_titles(payload: dict[str, Any], _: bool = Depends(require_token)):
     """Generate natural, source-grounded Vietnamese CTR thumbnail copy + titles + episode badge."""

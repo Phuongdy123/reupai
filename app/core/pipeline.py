@@ -2099,6 +2099,7 @@ def create_voice(
     secondary_voice=None,
     voice_pitch=0.0,
     pronunciation_dict=None,
+    character_voice_map=None,
 
     on_progress=None,
 
@@ -2196,6 +2197,7 @@ def create_voice(
     tts.BASE_TTS_SPEED = max(0.5, min(float(speed), 2.0)) if speed is not None else 1.0
     tts.VOICE_PITCH_SEMITONES = tts.normalize_voice_pitch(voice_pitch)
     tts.TTS_PRONUNCIATION_DICT = str(pronunciation_dict or "").strip()
+    tts.CHARACTER_VOICE_MAP = character_voice_map if isinstance(character_voice_map, dict) else None
 
     try:
         subtitles = tts.read_srt(rel(vietnamese_srt))
@@ -2226,6 +2228,7 @@ def create_voice(
         tts.BASE_TTS_SPEED = 1.0
         tts.VOICE_PITCH_SEMITONES = 0.0
         tts.TTS_PRONUNCIATION_DICT = ""
+        tts.CHARACTER_VOICE_MAP = None
 
 
 
@@ -3154,6 +3157,27 @@ def rerender_existing_output(
         # subtitle and keep every other pipeline stage untouched.
         if mode == "voiceover" and not no_speech and config.get("regenerate_voice"):
             write_progress(job_dir, stage="tts", percent=24, status="running", message="Đang tạo lại giọng Việt đã chọn.", mode=mode)
+            effective_char_map = config.get("character_voice_map") if isinstance(config.get("character_voice_map"), dict) else None
+            if (
+                bool(config.get("auto_character_vision"))
+                and mode == "voiceover"
+                and not effective_char_map
+                and source_video
+                and Path(source_video).is_file()
+            ):
+                try:
+                    from services.character_analyzer import analyze_video_characters
+                    cues_for_vision = tts_module.read_srt(rel(vietnamese_srt))
+                    src_wav_cand = job_dir / "source_16k.wav"
+                    effective_char_map = analyze_video_characters(
+                        Path(source_video),
+                        cues=cues_for_vision,
+                        source_audio_path=src_wav_cand if src_wav_cand.is_file() else None,
+                        video_title=str(config.get("title") or ""),
+                        job_dir=job_dir,
+                    )
+                except Exception as _vision_err:
+                    print(f"[CHARACTER_VISION] Fallback: {_vision_err}")
             voice_path = create_voice(
                 source_video,
                 vietnamese_srt,
@@ -4516,6 +4540,8 @@ def pipeline(
                 "secondary_voice": str(config.get("secondary_voice") or "") if config.get("multi_voice") else "",
                 "voice_pitch": float(config.get("voice_pitch") or 0.0),
                 "tts_pronunciation_dict": str(config.get("tts_pronunciation_dict") or "").strip(),
+                "auto_character_vision": bool(config.get("auto_character_vision", False)),
+                "character_voice_map": config.get("character_voice_map") or None,
             })
             tts_force = bool(
                 force
@@ -4564,6 +4590,27 @@ def pipeline(
                     message=f"{label}: {current}/{total} ({fraction:.0%}).",
                     mode=mode,
                 )
+            effective_char_map = config.get("character_voice_map") if isinstance(config.get("character_voice_map"), dict) else None
+            if (
+                bool(config.get("auto_character_vision"))
+                and mode == "voiceover"
+                and not effective_char_map
+                and source_video
+                and Path(source_video).is_file()
+            ):
+                try:
+                    from services.character_analyzer import analyze_video_characters
+                    cues_for_vision = tts_module.read_srt(rel(vietnamese_srt))
+                    src_wav_cand = job_dir / "source_16k.wav"
+                    effective_char_map = analyze_video_characters(
+                        Path(source_video),
+                        cues=cues_for_vision,
+                        source_audio_path=src_wav_cand if src_wav_cand.is_file() else None,
+                        video_title=str(config.get("title") or ""),
+                        job_dir=job_dir,
+                    )
+                except Exception as _vision_err:
+                    print(f"[CHARACTER_VISION] Fallback: {_vision_err}")
             voice_path = create_voice(
 
 
@@ -4604,6 +4651,7 @@ def pipeline(
                 ),
                 voice_pitch=config.get("voice_pitch", 0.0),
                 pronunciation_dict=config.get("tts_pronunciation_dict"),
+                character_voice_map=effective_char_map,
 
                 on_progress=on_voice_progress,
 

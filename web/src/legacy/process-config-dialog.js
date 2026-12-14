@@ -771,6 +771,18 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                         <textarea id="processTtsPronunciationDict" rows="2" placeholder="Mỗi dòng 1 cặp, VD:&#10;Bilibili = Bi li bi li&#10;Level = le vồ"></textarea>
                     </label>
                 </div>
+                <div class="process-subsection-title">Phân tích Video lấy Giới tính &amp; Tên Nhân vật (Đa nhân vật)</div>
+                <div class="process-config-grid" id="processCharacterVisionSection">
+                    <label class="process-checkbox" style="grid-column:1 / -1;">
+                        <input id="processAutoCharacterVision" type="checkbox">
+                        <span><strong>Tự động phân tích video bằng AI Vision</strong> — tự nhìn khung hình lấy tên + giới tính từng nhân vật và gán giọng riêng khi lồng tiếng</span>
+                    </label>
+                    <div style="grid-column:1 / -1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <button type="button" class="btn secondary" id="processAnalyzeCharactersBtn">🎭 Quét nhân vật từ Video ngay</button>
+                        <small id="processCharacterRosterStatus" style="color:#94a3b8;">Bấm quét để AI xem trực tiếp video, tách nhân vật + giới tính + gợi ý giọng riêng.</small>
+                    </div>
+                    <div id="processCharacterRosterList" style="grid-column:1 / -1;display:flex;flex-direction:column;gap:8px;" hidden></div>
+                </div>
                 <div class="process-subsection-title">Nhạc nền</div>
                 <details class="process-config-advanced" id="processMusicSection" open>
                     <summary><strong>Nhạc nền đã có / thêm mới</strong><small>Link, tệp trên máy hoặc kho nhạc sạch bản quyền</small></summary>

@@ -333,6 +333,7 @@ export function buildProcessPayloadFromSavedPreset(presetConfig, defaults = {}) 
         dubbing_length_sync: presetConfig.dubbing_length_sync !== undefined ? Boolean(presetConfig.dubbing_length_sync) : (base.dubbing_length_sync ?? true),
         voice_pitch: numOrNull('processVoicePitch') ?? base.voice_pitch ?? 0,
         tts_pronunciation_dict: str('processTtsPronunciationDict', base.tts_pronunciation_dict || '').trim() || null,
+        auto_character_vision: Boolean(presetConfig.auto_character_vision ?? base.auto_character_vision ?? false),
         auto_brand_blur: Boolean(presetConfig.auto_brand_blur),
         blur_mode: str('processEraseMode', 'blur') || 'blur',
         clean_video_ai: Boolean(presetConfig.clean_video_ai ?? base.clean_video_ai ?? false),

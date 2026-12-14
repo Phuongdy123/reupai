@@ -372,6 +372,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             audio_ducking: dialog.querySelector('#processAudioDucking')?.checked !== false,
             voice_loudnorm: !!dialog.querySelector('#processVoiceLoudnorm')?.checked,
             dubbing_length_sync: dialog.querySelector('#processDubbingLengthSync')?.checked !== false,
+            auto_character_vision: !!dialog.querySelector('#processAutoCharacterVision')?.checked,
             subtitle_keyword_highlight: !!dialog.querySelector('#processSubtitleKeywordHighlight')?.checked,
             bilingual_burn_in: !!dialog.querySelector('#processBilingualBurnIn')?.checked,
                     trim_silence: !!dialog.querySelector('#processTrimSilence')?.checked,
@@ -844,6 +845,121 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     if (kwHighlightEl) kwHighlightEl.checked = Boolean(defaults.subtitle_keyword_highlight);
     const bilingualBurnEl = dialog.querySelector('#processBilingualBurnIn');
     if (bilingualBurnEl) bilingualBurnEl.checked = Boolean(defaults.bilingual_burn_in);
+    const autoCharVisionEl = dialog.querySelector('#processAutoCharacterVision');
+    if (autoCharVisionEl) autoCharVisionEl.checked = Boolean(defaults.auto_character_vision);
+
+    // Direct Video Character & Gender Analyzer UI (Multi-Character Dubbing Foundation)
+    dialog._characterRoster = defaults.character_voice_map && typeof defaults.character_voice_map === 'object'
+        ? defaults.character_voice_map
+        : null;
+    const analyzeCharsBtn = dialog.querySelector('#processAnalyzeCharactersBtn');
+    const charRosterStatus = dialog.querySelector('#processCharacterRosterStatus');
+    const charRosterList = dialog.querySelector('#processCharacterRosterList');
+    const VOICE_CHOICES = [
+        'Hải Đăng',
+        'Trúc Ly',
+        'Nam Minh',
+        'Hoài My',
+        'Hải Đăng (Online)',
+        'Trúc Ly (Online)',
+    ];
+    const renderCharacterRoster = () => {
+        if (!charRosterList) return;
+        const roster = dialog._characterRoster;
+        const chars = Array.isArray(roster?.characters) ? roster.characters : [];
+        if (!chars.length) {
+            charRosterList.hidden = true;
+            charRosterList.innerHTML = '';
+            return;
+        }
+        charRosterList.hidden = false;
+        charRosterList.innerHTML = '';
+        chars.forEach((ch, idx) => {
+            const row = document.createElement('div');
+            row.style.cssText = 'display:grid;grid-template-columns:64px minmax(110px,1.2fr) 82px minmax(120px,1.2fr) 74px;gap:6px;align-items:center;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.03);';
+            const img = document.createElement('img');
+            img.src = ch.avatar_data_url || '';
+            img.alt = ch.name || `NV ${idx + 1}`;
+            img.style.cssText = 'width:64px;height:36px;object-fit:cover;border-radius:5px;background:#09090b;';
+            const nameInput = document.createElement('input');
+            nameInput.type = 'text';
+            nameInput.value = ch.name || '';
+            nameInput.title = ch.appearance || 'Tên nhân vật';
+            nameInput.placeholder = 'Tên nhân vật';
+            nameInput.style.cssText = 'min-height:30px;padding:0 6px;font-size:12px;';
+            nameInput.addEventListener('input', () => { ch.name = nameInput.value; });
+
+            const genderSelect = document.createElement('select');
+            genderSelect.style.cssText = 'min-height:30px;padding:0 4px;font-size:11.5px;';
+            genderSelect.innerHTML = '<option value="male">Nam</option><option value="female">Nữ</option>';
+            genderSelect.value = ch.gender === 'female' ? 'female' : 'male';
+            genderSelect.addEventListener('change', () => { ch.gender = genderSelect.value; });
+
+            const voiceSelectEl = document.createElement('select');
+            voiceSelectEl.style.cssText = 'min-height:30px;padding:0 4px;font-size:11.5px;';
+            const activeVoice = ch.voice || ch.suggested_voice || (ch.gender === 'female' ? 'Trúc Ly' : 'Hải Đăng');
+            const options = VOICE_CHOICES.includes(activeVoice) ? VOICE_CHOICES : [activeVoice, ...VOICE_CHOICES];
+            voiceSelectEl.innerHTML = options.map(v => `<option value="${v}">${v}</option>`).join('');
+            voiceSelectEl.value = activeVoice;
+            voiceSelectEl.addEventListener('change', () => { ch.voice = voiceSelectEl.value; });
+
+            const pitchInput = document.createElement('input');
+            pitchInput.type = 'number';
+            pitchInput.min = '-6';
+            pitchInput.max = '6';
+            pitchInput.step = '0.5';
+            pitchInput.title = 'Cao độ giọng (semitones)';
+            pitchInput.value = String(ch.pitch_st ?? ch.suggested_pitch_st ?? 0);
+            pitchInput.style.cssText = 'min-height:30px;padding:0 4px;font-size:11.5px;text-align:center;';
+            pitchInput.addEventListener('input', () => {
+                const n = Number(pitchInput.value);
+                ch.pitch_st = Number.isFinite(n) ? Math.max(-6, Math.min(6, n)) : 0;
+            });
+
+            row.append(img, nameInput, genderSelect, voiceSelectEl, pitchInput);
+            charRosterList.appendChild(row);
+        });
+    };
+    renderCharacterRoster();
+    if (analyzeCharsBtn) {
+        analyzeCharsBtn.onclick = async () => {
+            if (!video?.video_id) {
+                if (charRosterStatus) charRosterStatus.textContent = 'Hãy chọn 1 video cụ thể để quét nhân vật.';
+                return;
+            }
+            analyzeCharsBtn.disabled = true;
+            analyzeCharsBtn.textContent = 'Đang quét video bằng AI Vision…';
+            if (charRosterStatus) charRosterStatus.textContent = 'Đang cắt khung hình lưới & phân tích giới tính + tên nhân vật…';
+            try {
+                const res = await apiJson('/api/studio/analyze-characters', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        video_id: video.video_id,
+                        channel: video.channel || video.channel_key || 'default',
+                        mode: mode || 'voiceover',
+                        title: video.title || '',
+                        max_frames: 9,
+                    }),
+                });
+                if (res?.characters?.length) {
+                    dialog._characterRoster = res;
+                    if (autoCharVisionEl) autoCharVisionEl.checked = true;
+                    renderCharacterRoster();
+                    if (charRosterStatus) {
+                        charRosterStatus.textContent = `✓ Đã nhận diện ${res.characters.length} nhân vật${res.used_vision ? ' (AI Vision)' : ' (Audio Pitch)'} — có thể sửa tên, giới tính, giọng & Pitch bên dưới!`;
+                    }
+                } else if (charRosterStatus) {
+                    charRosterStatus.textContent = 'Không tìm thấy nhân vật rõ ràng trong video này.';
+                }
+            } catch (err) {
+                if (charRosterStatus) charRosterStatus.textContent = `Lỗi quét nhân vật: ${err?.message || 'Hãy tải video về máy trước.'}`;
+            } finally {
+                analyzeCharsBtn.disabled = false;
+                analyzeCharsBtn.textContent = '🎭 Quét nhân vật từ Video ngay';
+            }
+        };
+    }
     const audioDuckingEl = dialog.querySelector('#processAudioDucking');
     if (audioDuckingEl) audioDuckingEl.checked = defaults.audio_ducking !== false;
     const voiceLoudnormEl = dialog.querySelector('#processVoiceLoudnorm');
@@ -3200,6 +3316,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             audio_ducking: dialog.querySelector('#processAudioDucking')?.checked !== false,
             voice_loudnorm: !!dialog.querySelector('#processVoiceLoudnorm')?.checked,
             dubbing_length_sync: dialog.querySelector('#processDubbingLengthSync')?.checked !== false,
+            auto_character_vision: !!dialog.querySelector('#processAutoCharacterVision')?.checked,
             subtitle_keyword_highlight: !!dialog.querySelector('#processSubtitleKeywordHighlight')?.checked,
             bilingual_burn_in: !!dialog.querySelector('#processBilingualBurnIn')?.checked,
             trim_silence: !!dialog.querySelector('#processTrimSilence')?.checked,
@@ -4839,6 +4956,13 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 return Number.isFinite(p) ? Math.min(6, Math.max(-6, p)) : 0;
             })(),
             tts_pronunciation_dict: (value('processTtsPronunciationDict') || '').trim() || null,
+            auto_character_vision: !!dialog.querySelector('#processAutoCharacterVision')?.checked,
+            character_voice_map: dialog._characterRoster && Array.isArray(dialog._characterRoster.characters) && dialog._characterRoster.characters.length
+                ? {
+                    characters: dialog._characterRoster.characters.map(({ avatar_data_url, ...rest }) => rest),
+                    cue_map: dialog._characterRoster.cue_map || {},
+                }
+                : null,
             auto_brand_blur: !!dialog.querySelector('#processAutoBrandBlur')?.checked,
             anti_reuse: !!dialog.querySelector('#processAntiReuse')?.checked,
             anti_reuse_zoom: 1.04,
@@ -4849,6 +4973,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             audio_ducking: dialog.querySelector('#processAudioDucking')?.checked !== false,
             voice_loudnorm: !!dialog.querySelector('#processVoiceLoudnorm')?.checked,
             dubbing_length_sync: dialog.querySelector('#processDubbingLengthSync')?.checked !== false,
+            auto_character_vision: !!dialog.querySelector('#processAutoCharacterVision')?.checked,
             subtitle_keyword_highlight: !!dialog.querySelector('#processSubtitleKeywordHighlight')?.checked,
             bilingual_burn_in: !!dialog.querySelector('#processBilingualBurnIn')?.checked,
             trim_silence: !!dialog.querySelector('#processTrimSilence')?.checked,

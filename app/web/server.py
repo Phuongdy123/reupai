@@ -602,6 +602,8 @@ class ProcessRequest(BaseModel):
     dubbing_length_sync: bool = True
     voice_pitch: float = Field(default=0.0, ge=-6.0, le=6.0)
     tts_pronunciation_dict: Optional[str] = None
+    auto_character_vision: bool = False
+    character_voice_map: Optional[dict[str, Any]] = None
     subtitle_animation: Literal["none", "karaoke", "pop", "fade"] = "none"
     subtitle_highlight_color: Optional[str] = "#facc15"
     subtitle_keyword_highlight: bool = False
