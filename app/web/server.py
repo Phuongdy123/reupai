@@ -599,6 +599,13 @@ class ProcessRequest(BaseModel):
     ducking_level: float = Field(default=0.65, ge=0.15, le=0.95)
     voice_enhance: Literal["none", "studio", "warm", "crisp"] = "none"
     voice_loudnorm: bool = False
+    dubbing_length_sync: bool = True
+    voice_pitch: float = Field(default=0.0, ge=-6.0, le=6.0)
+    tts_pronunciation_dict: Optional[str] = None
+    subtitle_animation: Literal["none", "karaoke", "pop", "fade"] = "none"
+    subtitle_highlight_color: Optional[str] = "#facc15"
+    subtitle_keyword_highlight: bool = False
+    bilingual_burn_in: bool = False
     logo_path: Optional[str] = None
     aspect_ratio: Optional[str] = None
     logo_size: Optional[float] = None

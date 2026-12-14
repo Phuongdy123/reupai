@@ -76,6 +76,7 @@ SOURCE_LANGUAGE = "auto"
 TARGET_LANGUAGE = "vi"
 TRANSLATION_TONE = "faithful"
 GLOSSARY_TEXT = ""
+DUBBING_LENGTH_SYNC = False
 STORY_BRIEF = ""
 LAST_STORY_BRIEF = ""
 DETECTED_GENRE = ""
@@ -941,7 +942,7 @@ QUY TẮC BẮT BUỘC:
 13. Không đưa nhiều phương án.
 14. Giữ xưng hô nhân vật nhất quán xuyên suốt các lượt thoại (ví dụ tao–mày / ông–tôi giữa bạn cùng phòng, chú–con, anh–em) dựa vào ngữ cảnh trước đó; với mỗi câu, xác định giới tính người nói (`"speaker": "male"` hoặc `"female"`) theo ngữ cảnh hội thoại và gợi ý `pitch_hz` nếu có (giọng nam thường <170Hz, giọng nữ/trẻ em thường >190Hz).
 15. Với mỗi câu, xác định thêm trường `"speaker_name"` — tên/vai chủ ngữ người nói ngắn gọn bằng tiếng Việt (ví dụ: `"Tôi"`, `"Con trai"`, `"Bố"`, `"Mẹ"`, `"Thầy"`, `"Sư phụ"`, `"Long Tiểu Mãn"`, `"Bạn cùng phòng"`). Nếu là câu dẫn chuyện / thuyết minh (không phải lời nhân vật nói trực tiếp) thì để chuỗi rỗng `""`. KHÔNG chèn tiền tố `Tên: "..."` vào trong trường `"text"` (giữ `"text"` thuần lời thoại sạch cho phụ đề và giọng đọc TTS).
-{vi_extra_rules}{f"\nTỪ ĐIỂN THUẬT NGỮ / TÊN NHÂN VẬT BẮT BUỘC (dịch thống nhất 100% theo bảng):\n{GLOSSARY_TEXT.strip()}\n" if GLOSSARY_TEXT and str(GLOSSARY_TEXT).strip() else ""}
+{vi_extra_rules}{f"\nCHẾ ĐỘ KHỚP NHỊP LỒNG TIẾNG (BẮT BUỘC): Video đang ở chế độ lồng giọng AI — hãy dịch thật súc tích, gọn gàng, thuận miệng để vừa khớp thời lượng nói tự nhiên (~4 từ tiếng Việt/giây), tránh dài dòng lê thê làm giọng AI phải tua nhanh.\n" if DUBBING_LENGTH_SYNC else ""}{f"\nTỪ ĐIỂN THUẬT NGỮ / TÊN NHÂN VẬT BẮT BUỘC (dịch thống nhất 100% theo bảng):\n{GLOSSARY_TEXT.strip()}\n" if GLOSSARY_TEXT and str(GLOSSARY_TEXT).strip() else ""}
 NGỮ CẢNH CÁC CÂU TRƯỚC:
 {context}
 {next_block}

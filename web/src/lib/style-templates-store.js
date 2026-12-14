@@ -6,6 +6,10 @@ export const DEFAULT_TEMPLATE_CONFIG = {
   aspect_ratio: "youtube",
   subtitle_style: "box",
   subtitle_box_color: "#7c3aed",
+  subtitle_animation: "none",
+  subtitle_highlight_color: "#facc15",
+  subtitle_keyword_highlight: false,
+  bilingual_burn_in: false,
   subtitle_y_pct: 82,
   font_size: null,
   source_subtitle_mode: "auto",
@@ -19,6 +23,8 @@ export const DEFAULT_TEMPLATE_CONFIG = {
   ducking_level: 0.65,
   voice_enhance: "studio",
   voice_loudnorm: false,
+  dubbing_length_sync: true,
+  voice_pitch: 0,
   translation_model: "gemini-3.6-flash",
   boost_gpu: true,
   logo_enabled: false,
@@ -75,6 +81,10 @@ export function normalizeTemplateConfig(raw = {}) {
     aspect_ratio: aspect,
     subtitle_style: subStyle,
     subtitle_box_color: boxColor,
+    subtitle_animation: ["none", "karaoke", "pop", "fade"].includes(src.subtitle_animation) ? src.subtitle_animation : DEFAULT_TEMPLATE_CONFIG.subtitle_animation,
+    subtitle_highlight_color: /^#[0-9a-f]{6}$/i.test(String(src.subtitle_highlight_color || "").trim()) ? String(src.subtitle_highlight_color).trim().toLowerCase() : DEFAULT_TEMPLATE_CONFIG.subtitle_highlight_color,
+    subtitle_keyword_highlight: Boolean(src.subtitle_keyword_highlight),
+    bilingual_burn_in: Boolean(src.bilingual_burn_in),
     subtitle_y_pct: Number(clampNum(src.subtitle_y_pct, 8, 94, DEFAULT_TEMPLATE_CONFIG.subtitle_y_pct).toFixed(1)),
     font_size: fontSizeRaw,
     source_subtitle_mode: src.source_subtitle_mode === "none" ? "none" : "auto",
@@ -88,6 +98,8 @@ export function normalizeTemplateConfig(raw = {}) {
     ducking_level: Number(clampNum(src.ducking_level, 0.15, 0.95, DEFAULT_TEMPLATE_CONFIG.ducking_level).toFixed(2)),
     voice_enhance: ["none", "studio", "warm", "crisp"].includes(src.voice_enhance) ? src.voice_enhance : DEFAULT_TEMPLATE_CONFIG.voice_enhance,
     voice_loudnorm: Boolean(src.voice_loudnorm),
+    dubbing_length_sync: src.dubbing_length_sync !== false,
+    voice_pitch: Number(clampNum(src.voice_pitch, -6, 6, DEFAULT_TEMPLATE_CONFIG.voice_pitch).toFixed(1)),
     translation_model: [
       "gemini-3.6-flash",
       "gemini-3.5-flash",
@@ -242,6 +254,10 @@ export function buildTemplateProcessPayload(configInput, video = {}, options = {
     aspect_ratio: cfg.aspect_ratio || null,
     subtitle_style: cfg.subtitle_style,
     subtitle_box_color: cfg.subtitle_style === "box" ? cfg.subtitle_box_color : null,
+    subtitle_animation: cfg.subtitle_animation,
+    subtitle_highlight_color: cfg.subtitle_highlight_color,
+    subtitle_keyword_highlight: cfg.subtitle_keyword_highlight,
+    bilingual_burn_in: cfg.bilingual_burn_in,
     subtitle_y_pct: cfg.subtitle_y_pct,
     source_subtitle_mode: cfg.source_subtitle_mode,
     blur_mode: cfg.blur_mode,
@@ -266,6 +282,8 @@ export function buildTemplateProcessPayload(configInput, video = {}, options = {
     payload.ducking_level = cfg.ducking_level;
     payload.voice_enhance = cfg.voice_enhance;
     payload.voice_loudnorm = cfg.voice_loudnorm;
+    payload.dubbing_length_sync = cfg.dubbing_length_sync;
+    payload.voice_pitch = cfg.voice_pitch;
   }
 
   // Only attach target-video-verified blur_region when source_subtitle_mode !== 'none'

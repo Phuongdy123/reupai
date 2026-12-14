@@ -306,6 +306,11 @@ FONT_BOLD = True
 FONT_SIZE_OVERRIDE = None
 SUBTITLE_STYLE = "minimal"
 SUBTITLE_BOX_COLOR = None
+SUBTITLE_ANIMATION = "none"
+SUBTITLE_HIGHLIGHT_COLOR = "#facc15"
+SUBTITLE_KEYWORD_HIGHLIGHT = False
+BILINGUAL_BURN_IN = False
+BILINGUAL_SOURCE_SRT = None
 
 OUTPUT_ASPECT_RATIO = None
 SHORTS_THEME = None
@@ -5571,6 +5576,12 @@ def create_ass(region):
     }
     style_profile = style_profiles.get(SUBTITLE_STYLE, style_profiles["minimal"])
     primary_color, outline_color, back_color, border_style, style_outline, shadow, style_bold = style_profile
+    sub_anim = normalize_subtitle_animation(SUBTITLE_ANIMATION)
+    highlight_ass = _ass_color_from_hex(SUBTITLE_HIGHLIGHT_COLOR, "00") or "&H0015CCFA"
+    # For ASS karaoke (\kf), libass transitions from SecondaryColour -> PrimaryColour
+    default_primary = highlight_ass if sub_anim == "karaoke" else primary_color
+    default_secondary = primary_color if sub_anim == "karaoke" else "&H000000FF"
+    bilingual_font_size = max(16, int(round(font_size * 0.62)))
     use_rounded_pill = SUBTITLE_STYLE == "box"
     pill_fill_color = "&H26101010"
     if use_rounded_pill:
@@ -5634,7 +5645,7 @@ Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackC
 
 
 
-Style: Default,{FONT_NAME},{font_size},{primary_color},&H000000FF,{outline_color},{back_color},{style_bold},0,0,0,100,100,0,0,{border_style},{style_outline},{shadow},5,24,24,10,1
+Style: Default,{FONT_NAME},{font_size},{default_primary},{default_secondary},{outline_color},{back_color},{style_bold},0,0,0,100,100,0,0,{border_style},{style_outline},{shadow},5,24,24,10,1
 
 
 
@@ -5645,6 +5656,8 @@ Style: Brand,{FONT_NAME},{brand_font_size},&H00FFFFFF,&H000000FF,&H00202020,&H00
 Style: SecondarySub,{FONT_NAME},{sec_font_size},{sec_primary},&H000000FF,{sec_outline_col},{sec_back},{sec_bold},0,0,0,100,100,0,0,{sec_border_style},{sec_outline},{sec_shadow},5,16,16,10,1
 
 Style: PillBg,{FONT_NAME},{font_size},{pill_fill_color},&H000000FF,&H00000000,&H99000000,0,0,0,0,100,100,0,0,1,0,3,5,0,0,0,1
+
+Style: BilingualOrig,{FONT_NAME},{bilingual_font_size},&H00E2E8F0,&H000000FF,&H00101010,&H80000000,0,0,0,0,100,100,0,0,1,2,1,5,24,24,10,1
 
 
 
@@ -6008,24 +6021,69 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
         for page in pages:
             start = _format_ass_time(page["start"])
             end = _format_ass_time(page["end"])
+            page_dur = max(0.12, float(page["end"]) - float(page["start"]))
             escaped_lines = [escape_ass_text(line) for line in page["lines"]]
-            text = r"\N".join(escaped_lines)
+            if sub_anim == "karaoke":
+                text = _build_karaoke_ass_lines(escaped_lines, page_dur)
+            elif bool(SUBTITLE_KEYWORD_HIGHLIGHT):
+                text = r"\N".join(
+                    _highlight_ass_keywords(line, highlight_ass, primary_color)
+                    for line in escaped_lines
+                )
+            else:
+                text = r"\N".join(escaped_lines)
+            anim_tags = ""
+            if sub_anim == "pop":
+                anim_tags = r"\fscx86\fscy86\t(0,110,\fscx104\fscy104)\t(110,180,\fscx100\fscy100)"
+            elif sub_anim == "fade":
+                anim_tags = r"\fad(120,100)"
             if use_rounded_pill:
                 pill_w, pill_h, pill_r = _measure_pill_box_px(page["lines"], font_size, width)
                 pill_path = _ass_rounded_rect_path(pill_w, pill_h, pill_r)
                 events.append(
                     f"Dialogue: 0,{start},{end},PillBg,,0,0,0,,"
-                    f"{{\\an5\\pos({sub_x},{sub_y})\\p1}}{pill_path}{{\\p0}}"
+                    f"{{\\an5\\pos({sub_x},{sub_y}){anim_tags}\\p1}}{pill_path}{{\\p0}}"
                 )
             # \an5 = center, \q2 = explicit balanced wrapping at fixed \fs{font_size}.
             override = (
                 r"{\an5"
                 f"\\pos({sub_x},{sub_y})"
                 f"\\fs{font_size}"
+                f"{anim_tags}"
                 r"\q2}"
             )
             layer = 1 if use_rounded_pill else 0
             events.append(f"Dialogue: {layer},{start},{end},Default,,0,0,0,,{override}{text}")
+
+    if bool(BILINGUAL_BURN_IN) and BILINGUAL_SOURCE_SRT and Path(str(BILINGUAL_SOURCE_SRT)).is_file():
+        try:
+            orig_cues = read_srt(str(BILINGUAL_SOURCE_SRT))
+        except Exception:
+            orig_cues = []
+        if orig_cues:
+            biling_offset = max(int(round(font_size * 1.15)), 34)
+            biling_y = (
+                sub_y - biling_offset
+                if sub_y + biling_offset > height - 24
+                else sub_y + biling_offset
+            )
+            biling_y = int(clamp(biling_y, 24, max(24, height - 24)))
+            for o_idx, o_item in enumerate(orig_cues):
+                o_start = srt_time_to_seconds(o_item["start"])
+                o_end = srt_time_to_seconds(o_item["end"])
+                if o_idx + 1 < len(orig_cues):
+                    next_o = srt_time_to_seconds(orig_cues[o_idx + 1]["start"])
+                    if next_o > o_start:
+                        o_end = min(o_end, max(o_start + 0.08, next_o - 0.02))
+                o_txt = str(o_item.get("text") or "").replace("\n", " ").strip()
+                if not o_txt or o_end <= o_start:
+                    continue
+                if len(o_txt) > 64:
+                    o_txt = o_txt[:63].rstrip() + "…"
+                events.append(
+                    f"Dialogue: 2,{_format_ass_time(o_start)},{_format_ass_time(o_end)},BilingualOrig,,0,0,0,,"
+                    f"{{\\an5\\pos({sub_x},{biling_y})\\fs{bilingual_font_size}\\q2}}{escape_ass_text(o_txt)}"
+                )
 
     if SECONDARY_SUBTITLES:
         sec_reg = SECONDARY_SUB_REGION if isinstance(SECONDARY_SUB_REGION, dict) else {}
@@ -7492,6 +7550,10 @@ def _render_checkpoint_signature(region, mode: str, use_voice: bool, use_music: 
         "music": _file_sig(MUSIC_PATH) if use_music else "",
         "ass": ass_digest,
         "subtitle_style": SUBTITLE_STYLE,
+        "subtitle_animation": normalize_subtitle_animation(SUBTITLE_ANIMATION),
+        "subtitle_highlight_color": str(SUBTITLE_HIGHLIGHT_COLOR or "#facc15"),
+        "subtitle_keyword_highlight": bool(SUBTITLE_KEYWORD_HIGHLIGHT),
+        "bilingual_burn_in": bool(BILINGUAL_BURN_IN),
         "subtitle_box_color": SUBTITLE_BOX_COLOR,
         "mode": mode,
         "region": normalize_region(region),
@@ -7577,6 +7639,58 @@ VOICE_ENHANCE_PRESETS = {
         "acompressor=threshold=-18dB:ratio=3.5:attack=8:release=100:makeup=1.8"
     ),
 }
+
+
+def normalize_subtitle_animation(value) -> str:
+    key = str(value or "none").strip().lower()
+    return key if key in {"none", "karaoke", "pop", "fade"} else "none"
+
+
+def _build_karaoke_ass_lines(escaped_lines: list[str], duration_seconds: float) -> str:
+    """Distribute ASS \\kf karaoke centiseconds smoothly across Vietnamese words."""
+    total_cs = max(20, int(round(max(0.2, duration_seconds) * 100)))
+    line_tokens = [line.split(" ") for line in escaped_lines]
+    flat_weights: list[int] = []
+    for tokens in line_tokens:
+        for tok in tokens:
+            if tok:
+                flat_weights.append(max(2, len(tok) + (2 if tok.endswith((",", ".", "!", "?", "…")) else 0)))
+    weight_sum = sum(flat_weights) or 1
+    out_lines: list[str] = []
+    idx = 0
+    remaining_cs = total_cs
+    total_words = len(flat_weights)
+    for tokens in line_tokens:
+        parts: list[str] = []
+        for t_i, tok in enumerate(tokens):
+            if not tok:
+                continue
+            if idx == total_words - 1:
+                cs = max(5, remaining_cs)
+            else:
+                cs = max(5, int(round(total_cs * (flat_weights[idx] / weight_sum))))
+                remaining_cs = max(5, remaining_cs - cs)
+            idx += 1
+            suffix = " " if t_i < len(tokens) - 1 else ""
+            parts.append(f"{{\\kf{cs}}}{tok}{suffix}")
+        out_lines.append("".join(parts))
+    return r"\N".join(out_lines)
+
+
+_KEYWORD_HIGHLIGHT_RE = re.compile(
+    r"(\b\d+(?:[.,]\d+)?(?:\s*(?:%|tỷ|triệu|nghìn|vạn|năm|giờ|phút|giây|tập))?\b"
+    r"|\b(?:bí mật|sự thật|không ngờ|chấn động|tuyệt đối|phản bội|thiên tài|tổng tài|chủ tịch|cái kết|sốc|nguy hiểm)\b)",
+    flags=re.IGNORECASE,
+)
+
+
+def _highlight_ass_keywords(escaped_line: str, highlight_ass: str, base_ass: str) -> str:
+    if not escaped_line:
+        return escaped_line
+    return _KEYWORD_HIGHLIGHT_RE.sub(
+        lambda m: f"{{\\c{highlight_ass}\\b1}}{m.group(0)}{{\\c{base_ass}\\b0}}",
+        escaped_line,
+    )
 
 
 def normalize_ducking_level(value, default: float = 0.65) -> float:

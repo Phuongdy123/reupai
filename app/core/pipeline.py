@@ -1840,6 +1840,7 @@ def translate_srt(
     translation_tone="faithful",
     glossary=None,
     auto_glossary=False,
+    dubbing_length_sync=False,
     video_title="",
     on_progress=None,
 
@@ -1932,6 +1933,7 @@ def translate_srt(
     translator.SOURCE_LANGUAGE = source_language
     translator.TARGET_LANGUAGE = target_language
     translator.TRANSLATION_TONE = str(translation_tone or "faithful").strip().lower() or "faithful"
+    translator.DUBBING_LENGTH_SYNC = bool(dubbing_length_sync)
     translator.VIDEO_TITLE = str(video_title or "").strip()
     translator.PROGRESS_CALLBACK = on_progress
     if isinstance(glossary, list):
@@ -2095,6 +2097,8 @@ def create_voice(
 
     speed=None,
     secondary_voice=None,
+    voice_pitch=0.0,
+    pronunciation_dict=None,
 
     on_progress=None,
 
@@ -2190,6 +2194,8 @@ def create_voice(
         tts.set_voice(voice_name)
     tts.SECONDARY_VOICE = secondary_voice if secondary_voice else None
     tts.BASE_TTS_SPEED = max(0.5, min(float(speed), 2.0)) if speed is not None else 1.0
+    tts.VOICE_PITCH_SEMITONES = tts.normalize_voice_pitch(voice_pitch)
+    tts.TTS_PRONUNCIATION_DICT = str(pronunciation_dict or "").strip()
 
     try:
         subtitles = tts.read_srt(rel(vietnamese_srt))
@@ -2218,6 +2224,8 @@ def create_voice(
     finally:
         tts.SECONDARY_VOICE = None
         tts.BASE_TTS_SPEED = 1.0
+        tts.VOICE_PITCH_SEMITONES = 0.0
+        tts.TTS_PRONUNCIATION_DICT = ""
 
 
 
@@ -2666,6 +2674,11 @@ def render_voiceover(
     font_size=None,
     subtitle_style="minimal",
     subtitle_box_color=None,
+    subtitle_animation="none",
+    subtitle_highlight_color="#facc15",
+    subtitle_keyword_highlight=False,
+    bilingual_burn_in=False,
+    bilingual_source_srt=None,
 
     aspect_ratio=None,
     shorts_theme=None,
@@ -2761,6 +2774,11 @@ def render_voiceover(
     renderer.FONT_SIZE_OVERRIDE = font_size
     renderer.SUBTITLE_STYLE = subtitle_style
     renderer.SUBTITLE_BOX_COLOR = subtitle_box_color
+    renderer.SUBTITLE_ANIMATION = renderer.normalize_subtitle_animation(subtitle_animation)
+    renderer.SUBTITLE_HIGHLIGHT_COLOR = str(subtitle_highlight_color or "#facc15")
+    renderer.SUBTITLE_KEYWORD_HIGHLIGHT = bool(subtitle_keyword_highlight)
+    renderer.BILINGUAL_BURN_IN = bool(bilingual_burn_in)
+    renderer.BILINGUAL_SOURCE_SRT = rel(bilingual_source_srt) if bilingual_source_srt else None
     renderer.OUTPUT_ASPECT_RATIO = aspect_ratio
     renderer.SHORTS_THEME = shorts_theme if isinstance(shorts_theme, dict) and shorts_theme.get("enabled") else None
     renderer.LOGO_SIZE_OVERRIDE = logo_size
@@ -2826,6 +2844,11 @@ def render_voiceover(
         renderer.DUCKING_LEVEL = 0.65
         renderer.VOICE_ENHANCE = "none"
         renderer.VOICE_LOUDNORM = False
+        renderer.SUBTITLE_ANIMATION = "none"
+        renderer.SUBTITLE_HIGHLIGHT_COLOR = "#facc15"
+        renderer.SUBTITLE_KEYWORD_HIGHLIGHT = False
+        renderer.BILINGUAL_BURN_IN = False
+        renderer.BILINGUAL_SOURCE_SRT = None
 
 
 
@@ -2882,6 +2905,11 @@ def render_subtitle_only(
     font_size=None,
     subtitle_style="minimal",
     subtitle_box_color=None,
+    subtitle_animation="none",
+    subtitle_highlight_color="#facc15",
+    subtitle_keyword_highlight=False,
+    bilingual_burn_in=False,
+    bilingual_source_srt=None,
 
     aspect_ratio=None,
     shorts_theme=None,
@@ -2967,6 +2995,11 @@ def render_subtitle_only(
     renderer.FONT_SIZE_OVERRIDE = font_size
     renderer.SUBTITLE_STYLE = subtitle_style
     renderer.SUBTITLE_BOX_COLOR = subtitle_box_color
+    renderer.SUBTITLE_ANIMATION = renderer.normalize_subtitle_animation(subtitle_animation)
+    renderer.SUBTITLE_HIGHLIGHT_COLOR = str(subtitle_highlight_color or "#facc15")
+    renderer.SUBTITLE_KEYWORD_HIGHLIGHT = bool(subtitle_keyword_highlight)
+    renderer.BILINGUAL_BURN_IN = bool(bilingual_burn_in)
+    renderer.BILINGUAL_SOURCE_SRT = rel(bilingual_source_srt) if bilingual_source_srt else None
     renderer.OUTPUT_ASPECT_RATIO = aspect_ratio
     renderer.SHORTS_THEME = shorts_theme if isinstance(shorts_theme, dict) and shorts_theme.get("enabled") else None
     renderer.LOGO_SIZE_OVERRIDE = logo_size
@@ -3188,6 +3221,11 @@ def rerender_existing_output(
             "font_size": config.get("subtitle_font_size"),
             "subtitle_style": config.get("subtitle_style", "minimal"),
             "subtitle_box_color": config.get("subtitle_box_color"),
+            "subtitle_animation": config.get("subtitle_animation", "none"),
+            "subtitle_highlight_color": config.get("subtitle_highlight_color", "#facc15"),
+            "subtitle_keyword_highlight": bool(config.get("subtitle_keyword_highlight", False)),
+            "bilingual_burn_in": bool(config.get("bilingual_burn_in", False)),
+            "bilingual_source_srt": chinese_srt if (bool(config.get("bilingual_burn_in", False)) and file_ok(chinese_srt)) else None,
             "aspect_ratio": config.get("aspect_ratio"),
             "shorts_theme": config.get("shorts_theme"),
             "logo_size": config.get("logo_size"),
@@ -4369,6 +4407,7 @@ def pipeline(
             translation_tone=config.get("translation_tone", "faithful"),
             glossary=config.get("glossary"),
             auto_glossary=bool(config.get("auto_glossary", True)),
+            dubbing_length_sync=bool(config.get("dubbing_length_sync", mode == "voiceover")) and mode == "voiceover",
             video_title=str(config.get("title") or ""),
             on_progress=lambda done, total: write_progress(
                 job_dir,
@@ -4475,6 +4514,8 @@ def pipeline(
                 "speed": float(config.get("tts_speed") or 1.00),
                 "multi_voice": bool(config.get("multi_voice", False)),
                 "secondary_voice": str(config.get("secondary_voice") or "") if config.get("multi_voice") else "",
+                "voice_pitch": float(config.get("voice_pitch") or 0.0),
+                "tts_pronunciation_dict": str(config.get("tts_pronunciation_dict") or "").strip(),
             })
             tts_force = bool(
                 force
@@ -4561,6 +4602,8 @@ def pipeline(
                     if config.get("multi_voice")
                     else None
                 ),
+                voice_pitch=config.get("voice_pitch", 0.0),
+                pronunciation_dict=config.get("tts_pronunciation_dict"),
 
                 on_progress=on_voice_progress,
 
@@ -4782,6 +4825,11 @@ def pipeline(
                 font_size=config.get("subtitle_font_size"),
                 subtitle_style=config.get("subtitle_style", "minimal"),
                 subtitle_box_color=config.get("subtitle_box_color"),
+                subtitle_animation=config.get("subtitle_animation", "none"),
+                subtitle_highlight_color=config.get("subtitle_highlight_color", "#facc15"),
+                subtitle_keyword_highlight=bool(config.get("subtitle_keyword_highlight", False)),
+                bilingual_burn_in=bool(config.get("bilingual_burn_in", False)),
+                bilingual_source_srt=chinese_srt if (bool(config.get("bilingual_burn_in", False)) and file_ok(chinese_srt)) else None,
 
                 aspect_ratio=config.get("aspect_ratio"),
                 shorts_theme=config.get("shorts_theme"),
@@ -4853,6 +4901,11 @@ def pipeline(
                 font_size=config.get("subtitle_font_size"),
                 subtitle_style=config.get("subtitle_style", "minimal"),
                 subtitle_box_color=config.get("subtitle_box_color"),
+                subtitle_animation=config.get("subtitle_animation", "none"),
+                subtitle_highlight_color=config.get("subtitle_highlight_color", "#facc15"),
+                subtitle_keyword_highlight=bool(config.get("subtitle_keyword_highlight", False)),
+                bilingual_burn_in=bool(config.get("bilingual_burn_in", False)),
+                bilingual_source_srt=chinese_srt if (bool(config.get("bilingual_burn_in", False)) and file_ok(chinese_srt)) else None,
 
                 aspect_ratio=config.get("aspect_ratio"),
                 shorts_theme=config.get("shorts_theme"),

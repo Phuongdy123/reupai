@@ -1287,6 +1287,48 @@ export function TemplateStudioPage() {
                     onChange={(e) => setConfig((p) => ({ ...p, subtitle_y_pct: Number(e.target.value) }))}
                   />
                 </div>
+
+                <div className="tpl-field-grid">
+                  <div className="tpl-field">
+                    <label>Hiệu ứng chữ Vietsub</label>
+                    <select
+                      value={config.subtitle_animation || "none"}
+                      onChange={(e) => setConfig((p) => ({ ...p, subtitle_animation: e.target.value }))}
+                    >
+                      <option value="none">Tĩnh (Mặc định)</option>
+                      <option value="karaoke">Karaoke tô từng chữ (CapCut)</option>
+                      <option value="pop">Nảy chữ nhẹ (Pop)</option>
+                      <option value="fade">Hiện / ẩn mượt (Fade)</option>
+                    </select>
+                  </div>
+                  <div className="tpl-field">
+                    <label>Màu tô Karaoke / Từ khóa</label>
+                    <input
+                      type="color"
+                      value={config.subtitle_highlight_color || "#facc15"}
+                      onChange={(e) => setConfig((p) => ({ ...p, subtitle_highlight_color: e.target.value }))}
+                      style={{ width: "100%", height: 34, padding: 2, borderRadius: 8, cursor: "pointer" }}
+                    />
+                  </div>
+                </div>
+
+                <label className="tpl-toggle-row">
+                  <span>Tự tô sáng từ khóa &amp; con số</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(config.subtitle_keyword_highlight)}
+                    onChange={(e) => setConfig((p) => ({ ...p, subtitle_keyword_highlight: e.target.checked }))}
+                  />
+                </label>
+
+                <label className="tpl-toggle-row">
+                  <span>Hiện phụ đề Song ngữ trực tiếp trên video</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(config.bilingual_burn_in)}
+                    onChange={(e) => setConfig((p) => ({ ...p, bilingual_burn_in: e.target.checked }))}
+                  />
+                </label>
               </>
             )}
 
@@ -1484,6 +1526,27 @@ export function TemplateStudioPage() {
                         type="checkbox"
                         checked={Boolean(config.voice_loudnorm)}
                         onChange={(e) => setConfig((p) => ({ ...p, voice_loudnorm: e.target.checked }))}
+                      />
+                    </label>
+
+                    <div className="tpl-field">
+                      <label>Cao độ giọng AI (Pitch): {Number(config.voice_pitch || 0) > 0 ? `+${config.voice_pitch}` : (config.voice_pitch || 0)} st</label>
+                      <input
+                        type="range"
+                        min={-6}
+                        max={6}
+                        step={0.5}
+                        value={config.voice_pitch ?? 0}
+                        onChange={(e) => setConfig((p) => ({ ...p, voice_pitch: Number(e.target.value) }))}
+                      />
+                    </div>
+
+                    <label className="tpl-toggle-row">
+                      <span>Dịch khớp nhịp nói (tránh tua nhanh)</span>
+                      <input
+                        type="checkbox"
+                        checked={config.dubbing_length_sync !== false}
+                        onChange={(e) => setConfig((p) => ({ ...p, dubbing_length_sync: e.target.checked }))}
                       />
                     </label>
                   </>

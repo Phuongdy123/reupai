@@ -371,6 +371,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                     vocal_separation: !!dialog.querySelector('#processVocalSeparation')?.checked,
             audio_ducking: dialog.querySelector('#processAudioDucking')?.checked !== false,
             voice_loudnorm: !!dialog.querySelector('#processVoiceLoudnorm')?.checked,
+            dubbing_length_sync: dialog.querySelector('#processDubbingLengthSync')?.checked !== false,
+            subtitle_keyword_highlight: !!dialog.querySelector('#processSubtitleKeywordHighlight')?.checked,
+            bilingual_burn_in: !!dialog.querySelector('#processBilingualBurnIn')?.checked,
                     trim_silence: !!dialog.querySelector('#processTrimSilence')?.checked,
                     clean_video_mode: val('processCleanVideoMode', 'inpaint') || 'inpaint',
                     clean_video_scope: val('processCleanVideoScope', 'all') || 'all',
@@ -831,6 +834,16 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     set('processVoice', defaults.voice || 'Trúc Ly');
     set('processDuckingLevel', defaults.ducking_level ?? 0.65);
     set('processVoiceEnhance', defaults.voice_enhance || 'none');
+    set('processVoicePitch', defaults.voice_pitch ?? 0);
+    set('processTtsPronunciationDict', defaults.tts_pronunciation_dict || '');
+    set('processSubtitleAnimation', defaults.subtitle_animation || 'none');
+    set('processSubtitleHighlightColor', defaults.subtitle_highlight_color || '#facc15');
+    const dubbingSyncEl = dialog.querySelector('#processDubbingLengthSync');
+    if (dubbingSyncEl) dubbingSyncEl.checked = defaults.dubbing_length_sync !== false;
+    const kwHighlightEl = dialog.querySelector('#processSubtitleKeywordHighlight');
+    if (kwHighlightEl) kwHighlightEl.checked = Boolean(defaults.subtitle_keyword_highlight);
+    const bilingualBurnEl = dialog.querySelector('#processBilingualBurnIn');
+    if (bilingualBurnEl) bilingualBurnEl.checked = Boolean(defaults.bilingual_burn_in);
     const audioDuckingEl = dialog.querySelector('#processAudioDucking');
     if (audioDuckingEl) audioDuckingEl.checked = defaults.audio_ducking !== false;
     const voiceLoudnormEl = dialog.querySelector('#processVoiceLoudnorm');
@@ -3161,7 +3174,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             'processPreviewSeconds', 'processFontSize', 'processSourceLanguage', 'processTargetLanguage', 'processTranslationModel', 'processTranslationTone', 'processTranscriptSource', 'processOutputFormat',
             'processOcrLanguage', 'processOcrFps', 'processOcrConfidence', 'processOcrParallelism', 'processOcrSimilarity', 'processSubtitleStyle', 'processSubtitleBoxColor', 'processSubtitleYPct', 'processOriginalVolume',
             'processVoiceVolume', 'processTtsSpeed', 'processVoice',
-            'processDuckingLevel', 'processVoiceEnhance',
+            'processDuckingLevel', 'processVoiceEnhance', 'processVoicePitch', 'processTtsPronunciationDict',
+            'processSubtitleAnimation', 'processSubtitleHighlightColor',
             'processAspectRatio', 'processMusicUrl', 'processMusicVolume',
             'processBlurPreset', 'processLogoMode', 'processLogoShape', 'processLogoPath',
             'processLogoText', 'processLogoWidth', 'processLogoHeight', 'processLogoSize', 'processLogoX', 'processLogoY',
@@ -3185,6 +3199,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             vocal_separation: !!dialog.querySelector('#processVocalSeparation')?.checked,
             audio_ducking: dialog.querySelector('#processAudioDucking')?.checked !== false,
             voice_loudnorm: !!dialog.querySelector('#processVoiceLoudnorm')?.checked,
+            dubbing_length_sync: dialog.querySelector('#processDubbingLengthSync')?.checked !== false,
+            subtitle_keyword_highlight: !!dialog.querySelector('#processSubtitleKeywordHighlight')?.checked,
+            bilingual_burn_in: !!dialog.querySelector('#processBilingualBurnIn')?.checked,
             trim_silence: !!dialog.querySelector('#processTrimSilence')?.checked,
             multi_voice: !!dialog.querySelector('#processMultiVoice')?.checked,
             outro_cta_enabled: !!dialog.querySelector('#processOutroCtaEnabled')?.checked,
@@ -3478,6 +3495,21 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         if (cfg.voice_loudnorm !== undefined) {
             const el = dialog.querySelector('#processVoiceLoudnorm');
             if (el) { el.checked = Boolean(cfg.voice_loudnorm); el.dispatchEvent(new Event('change', { bubbles: true })); }
+        }
+        if (cfg.voice_pitch !== undefined) setAndNotify('processVoicePitch', cfg.voice_pitch);
+        if (cfg.dubbing_length_sync !== undefined) {
+            const el = dialog.querySelector('#processDubbingLengthSync');
+            if (el) { el.checked = Boolean(cfg.dubbing_length_sync); el.dispatchEvent(new Event('change', { bubbles: true })); }
+        }
+        if (cfg.subtitle_animation) setAndNotify('processSubtitleAnimation', cfg.subtitle_animation);
+        if (cfg.subtitle_highlight_color) setAndNotify('processSubtitleHighlightColor', cfg.subtitle_highlight_color);
+        if (cfg.subtitle_keyword_highlight !== undefined) {
+            const el = dialog.querySelector('#processSubtitleKeywordHighlight');
+            if (el) { el.checked = Boolean(cfg.subtitle_keyword_highlight); el.dispatchEvent(new Event('change', { bubbles: true })); }
+        }
+        if (cfg.bilingual_burn_in !== undefined) {
+            const el = dialog.querySelector('#processBilingualBurnIn');
+            if (el) { el.checked = Boolean(cfg.bilingual_burn_in); el.dispatchEvent(new Event('change', { bubbles: true })); }
         }
         if (cfg.logo_enabled && cfg.logo_data) {
             dialog._logoData = cfg.logo_data;
@@ -4772,6 +4804,10 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             ocr_similarity_threshold: Number(value('processOcrSimilarity') || 0.82),
             subtitle_style: value('processSubtitleStyle') || 'minimal',
             subtitle_box_color: (value('processSubtitleBoxColor') || '').trim() || null,
+            subtitle_animation: value('processSubtitleAnimation') || 'none',
+            subtitle_highlight_color: (value('processSubtitleHighlightColor') || '#facc15').trim() || '#facc15',
+            subtitle_keyword_highlight: !!dialog.querySelector('#processSubtitleKeywordHighlight')?.checked,
+            bilingual_burn_in: !!dialog.querySelector('#processBilingualBurnIn')?.checked,
             subtitle_y_pct: value('processSubtitleYPct') !== '' ? Number(value('processSubtitleYPct')) : null,
             original_volume: (() => {
                 const rawOrig = value('processOriginalVolume');
@@ -4797,6 +4833,12 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             })(),
             voice_enhance: value('processVoiceEnhance') || 'none',
             voice_loudnorm: !!dialog.querySelector('#processVoiceLoudnorm')?.checked,
+            dubbing_length_sync: dialog.querySelector('#processDubbingLengthSync')?.checked !== false,
+            voice_pitch: (() => {
+                const p = Number(value('processVoicePitch'));
+                return Number.isFinite(p) ? Math.min(6, Math.max(-6, p)) : 0;
+            })(),
+            tts_pronunciation_dict: (value('processTtsPronunciationDict') || '').trim() || null,
             auto_brand_blur: !!dialog.querySelector('#processAutoBrandBlur')?.checked,
             anti_reuse: !!dialog.querySelector('#processAntiReuse')?.checked,
             anti_reuse_zoom: 1.04,
@@ -4806,6 +4848,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             vocal_separation: !!dialog.querySelector('#processVocalSeparation')?.checked,
             audio_ducking: dialog.querySelector('#processAudioDucking')?.checked !== false,
             voice_loudnorm: !!dialog.querySelector('#processVoiceLoudnorm')?.checked,
+            dubbing_length_sync: dialog.querySelector('#processDubbingLengthSync')?.checked !== false,
+            subtitle_keyword_highlight: !!dialog.querySelector('#processSubtitleKeywordHighlight')?.checked,
+            bilingual_burn_in: !!dialog.querySelector('#processBilingualBurnIn')?.checked,
             trim_silence: !!dialog.querySelector('#processTrimSilence')?.checked,
             multi_voice: !!dialog.querySelector('#processMultiVoice')?.checked,
             secondary_voice: value('processSecondaryVoice') || 'Nam Minh',

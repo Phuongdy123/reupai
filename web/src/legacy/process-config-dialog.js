@@ -610,6 +610,28 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                 </div>
 
                 </div>
+                <div class="process-subsection-title">Hiệu ứng Vietsub kiểu CapCut &amp; Song ngữ</div>
+                <div class="process-config-grid">
+                    <label>Hiệu ứng chữ Vietsub
+                        <select id="processSubtitleAnimation">
+                            <option value="none">Tĩnh (Mặc định)</option>
+                            <option value="karaoke">Karaoke tô màu từng chữ (CapCut)</option>
+                            <option value="pop">Nảy chữ nhẹ (Pop · TikTok/Shorts)</option>
+                            <option value="fade">Hiện / ẩn mượt (Fade · Điện ảnh)</option>
+                        </select>
+                    </label>
+                    <label>Màu chữ tô Karaoke / Từ khóa
+                        <input id="processSubtitleHighlightColor" type="color" value="#facc15" style="height:36px;cursor:pointer;">
+                    </label>
+                    <label class="process-checkbox" style="grid-column:1 / -1;">
+                        <input id="processSubtitleKeywordHighlight" type="checkbox">
+                        <span><strong>Tự tô sáng từ khóa &amp; con số</strong> (tự động làm nổi bật số liệu, tên cao trào kiểu Review Phim)</span>
+                    </label>
+                    <label class="process-checkbox" style="grid-column:1 / -1;">
+                        <input id="processBilingualBurnIn" type="checkbox">
+                        <span><strong>Hiện phụ đề Song ngữ trực tiếp trên video</strong> (Việt to trên + chữ gốc cỡ nhỏ kèm theo)</span>
+                    </label>
+                </div>
             </section>
             <section class="process-settings-card process-inspector-panel process-ocr-settings-panel" id="processInspectorOcr" data-inspector-panel="ocr" role="tabpanel" aria-labelledby="processInspectorTabOcr" tabindex="0" hidden>
                 <div class="process-section-heading"><span class="process-panel-icon" aria-hidden="true">${uiIcon('captions', 18)}</span><strong>SRT</strong><small>Đọc chữ, dịch và xuất phụ đề</small></div>
@@ -736,6 +758,17 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     <label class="process-checkbox" style="grid-column:1 / -1;">
                         <input id="processVoiceLoudnorm" type="checkbox">
                         <span><strong>Chuẩn hóa âm lượng chuẩn YouTube (-14 LUFS)</strong> — cân bằng độ lớn đồng đều, tránh clip lúc to lúc nhỏ</span>
+                    </label>
+                    <label>Cao độ giọng AI (Pitch: trầm ↔ cao)
+                        <input id="processVoicePitch" type="range" min="-6" max="6" step="0.5" value="0">
+                        <output data-for="processVoicePitch">0 st</output>
+                    </label>
+                    <label class="process-checkbox" style="align-self:center;">
+                        <input id="processDubbingLengthSync" type="checkbox" checked>
+                        <span><strong>Dịch khớp nhịp nói</strong> (tự cô đọng câu dài để giọng AI không bị tua nhanh)</span>
+                    </label>
+                    <label style="grid-column:1 / -1;">Từ điển sửa phát âm riêng cho Giọng AI (không đổi chữ Vietsub)
+                        <textarea id="processTtsPronunciationDict" rows="2" placeholder="Mỗi dòng 1 cặp, VD:&#10;Bilibili = Bi li bi li&#10;Level = le vồ"></textarea>
                     </label>
                 </div>
                 <div class="process-subsection-title">Nhạc nền</div>
@@ -1007,14 +1040,19 @@ export function createProcessConfigDialog({ document, uiIcon }) {
     musicSlider?.addEventListener('input', () => syncMusicVolume(musicSlider));
     musicPercent?.addEventListener('input', () => syncMusicVolume(musicPercent));
 
-    ['processOriginalVolume', 'processVoiceVolume', 'processTtsSpeed', 'processDuckingLevel'].forEach(id => {
+    ['processOriginalVolume', 'processVoiceVolume', 'processTtsSpeed', 'processDuckingLevel', 'processVoicePitch'].forEach(id => {
         const input = dialog.querySelector(`#${id}`);
         const output = dialog.querySelector(`output[data-for="${id}"]`);
         input?.addEventListener('input', () => {
             if (!output) return;
-            output.textContent = id === 'processTtsSpeed'
-                ? `${Number(input.value).toFixed(2)}x`
-                : `${Math.round(Number(input.value) * 100)}%`;
+            if (id === 'processTtsSpeed') {
+                output.textContent = `${Number(input.value).toFixed(2)}x`;
+            } else if (id === 'processVoicePitch') {
+                const n = Number(input.value);
+                output.textContent = `${n > 0 ? '+' : ''}${n} st`;
+            } else {
+                output.textContent = `${Math.round(Number(input.value) * 100)}%`;
+            }
         });
     });
     const ocrRangeFormats = {

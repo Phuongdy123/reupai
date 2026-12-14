@@ -68,6 +68,51 @@ TTS_PROVIDER = (
     .strip()
     .lower()
 )
+VOICE_PITCH_SEMITONES = 0.0
+TTS_PRONUNCIATION_DICT = ""
+
+
+def normalize_voice_pitch(value, default: float = 0.0) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    if parsed != parsed or parsed in (float("inf"), float("-inf")):
+        return default
+    return round(max(-6.0, min(6.0, parsed)), 1)
+
+
+def parse_pronunciation_dict(raw: str | None) -> list[tuple[str, str]]:
+    entries: list[tuple[str, str]] = []
+    for line in str(raw or "").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        sep = "=>" if "=>" in s else ("=" if "=" in s else (":" if ":" in s else ""))
+        if not sep:
+            continue
+        src, dst = s.split(sep, 1)
+        src, dst = src.strip(), dst.strip()
+        if src and dst:
+            entries.append((src, dst))
+    return entries
+
+
+def prepare_tts_spoken_text(text: str, pronunciation_dict: str | None = None) -> str:
+    """Normalize Vietnamese spoken symbols/abbreviations and apply custom TTS pronunciation rules."""
+    spoken = str(text or "").strip()
+    if not spoken:
+        return spoken
+    raw_dict = TTS_PRONUNCIATION_DICT if pronunciation_dict is None else pronunciation_dict
+    for src, dst in parse_pronunciation_dict(raw_dict):
+        pattern = re.compile(rf"(?<!\w){re.escape(src)}(?!\w)", flags=re.IGNORECASE)
+        spoken = pattern.sub(dst, spoken)
+    # Natural Vietnamese spoken expansions (audio-only, never touches subtitle text)
+    spoken = re.sub(r"(\d+(?:[.,]\d+)?)\s*%", r"\1 phần trăm", spoken)
+    spoken = re.sub(r"\b(\d{1,4})\s*[-–~]\s*(\d{1,4})\b", r"\1 đến \2", spoken)
+    spoken = re.sub(r"\bTP\.?\s*HCM\b", "thành phố Hồ Chí Minh", spoken, flags=re.IGNORECASE)
+    spoken = re.sub(r"\bCEO\b", "xi i ô", spoken)
+    return spoken
 
 VIENEU_BACKEND = (
     os.getenv(
@@ -984,6 +1029,7 @@ def generate_tts(
     engine=None,
     voice_override=None,
 ):
+    text = prepare_tts_spoken_text(text)
     active_voice = resolve_auto_voice(voice_override) if voice_override else resolve_auto_voice(VOICE)
     provider = "edge" if active_voice in EDGE_VOICE_PROFILES else TTS_PROVIDER
     profile = EDGE_VOICE_PROFILES.get(active_voice)
@@ -1246,7 +1292,9 @@ def fit_audio(
             needed = original_duration / float(max_slot_seconds)
             speed_ratio = min(1.45, max(speed_ratio, needed))
 
-    if abs(speed_ratio - 1.0) <= 0.005:
+    pitch_st = normalize_voice_pitch(VOICE_PITCH_SEMITONES)
+    has_pitch = abs(pitch_st) >= 0.1
+    if abs(speed_ratio - 1.0) <= 0.005 and not has_pitch:
         fast_result = _fast_pcm_wav_to_44k_stereo(str(input_file), str(output_file))
         if fast_result is not None:
             orig_d, final_duration = fast_result
@@ -1261,11 +1309,15 @@ def fit_audio(
                 "overflow_seconds": overflow_seconds,
             }
 
-    atempo_filter = (
-        build_atempo_filter(
-            speed_ratio
+    if has_pitch:
+        pitch_factor = 2.0 ** (pitch_st / 12.0)
+        tempo_comp = max(0.5, min(2.0, speed_ratio / pitch_factor))
+        atempo_filter = (
+            f"aresample=44100,asetrate={int(round(44100 * pitch_factor))},"
+            f"aresample=44100,{build_atempo_filter(tempo_comp)}"
         )
-    )
+    else:
+        atempo_filter = build_atempo_filter(speed_ratio)
 
     partial_output = str(output_file) + ".partial.wav"
     command = [
