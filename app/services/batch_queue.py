@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import sys
 import threading
 import time
 import uuid
@@ -47,6 +48,37 @@ def _trigger_windows_sleep() -> None:
         ctypes.windll.powrprof.SetSuspendState(False, True, False)
     except Exception:
         pass
+
+
+def _should_release_vram_after_inpaint(vram_total_mb: int | None = None) -> bool:
+    for mod_name in ("services.gpu_boost", "app.services.gpu_boost"):
+        try:
+            mod = __import__(mod_name, fromlist=["should_release_vram_after_inpaint"])
+            fn = getattr(mod, "should_release_vram_after_inpaint", None)
+            if callable(fn):
+                return bool(fn(vram_total_mb))
+        except Exception:
+            continue
+    if vram_total_mb is not None and 0 < vram_total_mb <= 4608:
+        return True
+    return os.getenv("REUP_RELEASE_INPAINT_VRAM", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _release_resident_gpu_models() -> None:
+    for mod_name, fn_name in (
+        ("services.lama_inpainter", "release_lama_model"),
+        ("services.migan", "release_inpainting_model"),
+        ("services.subtitle_ocr", "release_ocr_models"),
+    ):
+        mod = sys.modules.get(mod_name) or sys.modules.get(f"app.{mod_name}")
+        if mod is None:
+            continue
+        fn = getattr(mod, fn_name, None)
+        if callable(fn):
+            try:
+                fn()
+            except Exception:
+                pass
 
 
 class QueueItemCancelled(Exception):
@@ -536,6 +568,40 @@ class DesktopBatchQueue:
                         cfg = dict(nxt.get("config") or {})
                         cfg["gpu_boost_level"] = effective
                         cfg["boost_gpu"] = effective > 0
+
+                        gpu_info = hw.get("gpu") if isinstance(hw.get("gpu"), dict) else {}
+                        vram_total_mb: int | None = None
+                        vram_percent: int | None = None
+                        temperature_c: int | None = None
+                        try:
+                            raw_total = gpu_info.get("vram_total_mb")
+                            if raw_total is not None and int(raw_total) > 0:
+                                vram_total_mb = int(raw_total)
+                        except (TypeError, ValueError):
+                            vram_total_mb = None
+                        try:
+                            raw_vram_pct = gpu_info.get("vram_percent")
+                            if raw_vram_pct is not None and (gpu_info.get("available") or vram_total_mb is not None):
+                                vram_percent = max(0, min(100, int(raw_vram_pct)))
+                        except (TypeError, ValueError):
+                            vram_percent = None
+                        try:
+                            raw_temp = gpu_info.get("temperature_c")
+                            if raw_temp is not None and (gpu_info.get("available") or vram_total_mb is not None):
+                                temperature_c = int(raw_temp)
+                        except (TypeError, ValueError):
+                            temperature_c = None
+
+                        for cfg_key, metric_val in (
+                            ("_gpu_vram_total_mb", vram_total_mb),
+                            ("_gpu_vram_percent", vram_percent),
+                            ("_gpu_temperature_c", temperature_c),
+                        ):
+                            if metric_val is not None:
+                                cfg[cfg_key] = metric_val
+                            else:
+                                cfg.pop(cfg_key, None)
+
                         prefs = load_desktop_prefs()
                         if prefs.get("offline_mode"):
                             cfg["offline_mode"] = True
@@ -550,12 +616,45 @@ class DesktopBatchQueue:
                     self._sync_sleep_guard()
                     failed_err = ""
                     was_cancelled = False
+                    _scoped_env_keys = (
+                        "REUP_BOOST_GPU_LEVEL",
+                        "REUP_BOOST_GPU",
+                        "REUP_GPU_VRAM_TOTAL_MB",
+                        "REUP_GPU_VRAM_PERCENT",
+                        "REUP_GPU_TEMP_C",
+                    )
+                    _saved_env = {k: os.environ.get(k) for k in _scoped_env_keys}
                     try:
+                        os.environ["REUP_BOOST_GPU_LEVEL"] = str(effective)
+                        if effective > 0:
+                            os.environ["REUP_BOOST_GPU"] = "1"
+                        else:
+                            os.environ.pop("REUP_BOOST_GPU", None)
+                        if vram_total_mb is not None:
+                            os.environ["REUP_GPU_VRAM_TOTAL_MB"] = str(vram_total_mb)
+                        else:
+                            os.environ.pop("REUP_GPU_VRAM_TOTAL_MB", None)
+                        if vram_percent is not None:
+                            os.environ["REUP_GPU_VRAM_PERCENT"] = str(vram_percent)
+                        else:
+                            os.environ.pop("REUP_GPU_VRAM_PERCENT", None)
+                        if temperature_c is not None:
+                            os.environ["REUP_GPU_TEMP_C"] = str(temperature_c)
+                        else:
+                            os.environ.pop("REUP_GPU_TEMP_C", None)
                         runner(item_copy)
                     except QueueItemCancelled:
                         was_cancelled = True
                     except Exception as exc:
                         failed_err = str(exc)[:300]
+                    finally:
+                        for k, old_val in _saved_env.items():
+                            if old_val is None:
+                                os.environ.pop(k, None)
+                            else:
+                                os.environ[k] = old_val
+                        if _should_release_vram_after_inpaint(vram_total_mb):
+                            _release_resident_gpu_models()
 
                     should_sleep_after = False
                     batch_finished = False

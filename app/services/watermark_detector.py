@@ -144,41 +144,126 @@ def _corner_text_boxes(frame):
     return boxes
 
 
+def _boxes_from_det_result(result, scale: float, y_offset: float = 0.0) -> list[dict]:
+    from services.subtitle_detector import parse_result
+
+    boxes = []
+    polygons, scores = parse_result(result)
+    for index, polygon in enumerate(polygons):
+        if index < len(scores) and float(scores[index]) < .52:
+            continue
+        points = np.asarray(polygon, dtype=np.float32).reshape(-1, 2) / scale
+        left, top = points.min(axis=0)
+        right, bottom = points.max(axis=0)
+        boxes.append({
+            'x1': float(left),
+            'y1': float(top) + y_offset,
+            'x2': float(right),
+            'y2': float(bottom) + y_offset,
+        })
+    return boxes
+
+
 @lru_cache(maxsize=8)
 def _detect_cached(video_path, _size, _mtime):
+    from services.subtitle_detector import get_detector, resize_for_ocr
+
     cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
         raise RuntimeError('Cannot open video for watermark detection.')
     try:
-        fps = cap.get(cv2.CAP_PROP_FPS)
-        frames = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0)
+        frames = float(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         duration = frames / fps if fps > 0 else 0
         if duration <= 0:
             raise RuntimeError('Cannot read video duration for watermark detection.')
-        observations = []
+
+        supports_grab = callable(getattr(cap, 'grab', None)) and callable(getattr(cap, 'retrieve', None))
+        use_grab = supports_grab and fps > 0
+        max_grab_step = int(fps * 2.5) if use_grab else 0
+        current_frame = -1
+        prev_frame = None
+
+        sampled_items = []
         width = height = 0
-        for index, fraction in enumerate((.04, .20, .36, .52, .68, .84)):
-            cap.set(cv2.CAP_PROP_POS_MSEC, fraction * duration * 1000)
-            ok, frame = cap.read()
-            if not ok:
+        sample_times = sorted((idx, float(fraction) * duration) for idx, fraction in enumerate((.04, .20, .36, .52, .68, .84)))
+        for index, ts in sample_times:
+            if use_grab:
+                target_frame = max(0, int(round(ts * fps)))
+                step_frames = target_frame - current_frame
+                if current_frame >= 0 and 0 <= step_frames <= max_grab_step:
+                    if step_frames == 0 and prev_frame is not None:
+                        ok, frame = True, prev_frame
+                    else:
+                        ok = True
+                        for _ in range(max(0, step_frames - 1)):
+                            if not cap.grab():
+                                ok = False
+                                break
+                        if ok and cap.grab():
+                            ok, frame = cap.retrieve()
+                        else:
+                            ok, frame = False, None
+                else:
+                    cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
+                    ok, frame = cap.read()
+                current_frame = target_frame if ok else -1
+            else:
+                cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
+                ok, frame = cap.read()
+            if not ok or frame is None:
                 continue
+            prev_frame = frame
             height, width = frame.shape[:2]
             top = frame[:max(1, round(height * .24)), :]
-            boxes = _corner_text_boxes(top)
             bottom_offset = max(0, round(height * .85))
             bottom = frame[bottom_offset:, :]
-            for bot_box in _corner_text_boxes(bottom):
-                boxes.append({
-                    'x1': bot_box['x1'],
-                    'y1': bot_box['y1'] + bottom_offset,
-                    'x2': bot_box['x2'],
-                    'y2': bot_box['y2'] + bottom_offset,
-                })
+            top_resized, top_scale = resize_for_ocr(top, 1280)
+            bot_resized, bot_scale = resize_for_ocr(bottom, 1280)
+            sampled_items.append((index, top, top_resized, top_scale, bottom, bot_resized, bot_scale, bottom_offset))
+
+        if not sampled_items:
+            raise RuntimeError('Cannot sample frames for watermark detection.')
+
+        detector = get_detector()
+        top_results = None
+        bot_results = None
+        if len(sampled_items) > 1:
+            try:
+                if len({item[2].shape for item in sampled_items}) == 1:
+                    candidate = list(detector.predict([item[2] for item in sampled_items]))
+                    if len(candidate) == len(sampled_items):
+                        top_results = candidate
+            except Exception:
+                top_results = None
+            try:
+                if len({item[5].shape for item in sampled_items}) == 1:
+                    candidate = list(detector.predict([item[5] for item in sampled_items]))
+                    if len(candidate) == len(sampled_items):
+                        bot_results = candidate
+            except Exception:
+                bot_results = None
+
+        observations = []
+        for idx, (sample_idx, top, _top_r, top_scale, bottom, _bot_r, bot_scale, bottom_offset) in enumerate(sampled_items):
+            if top_results is not None:
+                boxes = _boxes_from_det_result(top_results[idx], top_scale, 0.0)
+            else:
+                boxes = _corner_text_boxes(top)
+            if bot_results is not None:
+                boxes.extend(_boxes_from_det_result(bot_results[idx], bot_scale, float(bottom_offset)))
+            else:
+                for bot_box in _corner_text_boxes(bottom):
+                    boxes.append({
+                        'x1': bot_box['x1'],
+                        'y1': bot_box['y1'] + bottom_offset,
+                        'x2': bot_box['x2'],
+                        'y2': bot_box['y2'] + bottom_offset,
+                    })
             # Subtitle line merging intentionally drops text at the extreme edge;
             # watermark detection must keep those small edge boxes instead.
-            observations.append((index, boxes))
-        if not observations:
-            raise RuntimeError('Cannot sample frames for watermark detection.')
+            observations.append((sample_idx, boxes))
+
         return {'video': {'width': width, 'height': height},
                 'boxes': persistent_corner_regions(observations, len(observations), width, height),
                 'method': 'persistent_corner_text_v1', 'samples': len(observations)}

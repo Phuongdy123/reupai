@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 from bisect import bisect_right
+from functools import lru_cache
 import queue
 import struct
 import subprocess
@@ -175,29 +176,44 @@ def refine_stroke_aware_mask(
     return cv2.bitwise_and(refined, rect_mask)
 
 
+@lru_cache(maxsize=32)
+def _cached_meshgrid(h: int, w: int) -> tuple[np.ndarray, np.ndarray]:
+    grid_x, grid_y = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
+    grid_x.setflags(write=False)
+    grid_y.setflags(write=False)
+    return grid_x, grid_y
+
+
 def _align_donor_dis(
     frame_roi: np.ndarray,
     donor_roi: np.ndarray,
     mask_roi: np.ndarray,
     covered_roi: np.ndarray,
+    *,
+    known: np.ndarray | None = None,
+    diff_raw: np.ndarray | None = None,
+    mean_diff: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Align a donor ROI to the current ROI using ultrafast DIS optical flow on gentle camera motion."""
     h, w = frame_roi.shape[:2]
     if h < 24 or w < 24:
         return donor_roi, covered_roi
-    known = (mask_roi == 0) & (covered_roi == 0)
+    if known is None:
+        known = (mask_roi == 0) & (covered_roi == 0)
     if not np.any(known):
         return donor_roi, covered_roi
 
-    diff_raw = cv2.absdiff(frame_roi, donor_roi).max(axis=2)
-    mean_diff = float(diff_raw[known].mean())
+    if diff_raw is None:
+        diff_raw = cv2.absdiff(frame_roi, donor_roi).max(axis=2)
+    if mean_diff is None:
+        mean_diff = float(diff_raw[known].mean())
     if mean_diff <= 4.0 or mean_diff >= 42.0:
         return donor_roi, covered_roi
 
     cur_gray = cv2.cvtColor(frame_roi, cv2.COLOR_RGB2GRAY) if frame_roi.ndim == 3 else frame_roi
     donor_gray = cv2.cvtColor(donor_roi, cv2.COLOR_RGB2GRAY) if donor_roi.ndim == 3 else donor_roi
     flow = _get_dis_flow().calc(cur_gray, donor_gray, None)
-    grid_x, grid_y = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
+    grid_x, grid_y = _cached_meshgrid(h, w)
     map_x = grid_x + flow[:, :, 0]
     map_y = grid_y + flow[:, :, 1]
 
@@ -227,13 +243,29 @@ def _recover_visible_background_with_unfilled(
     thickness = int(np.ceil(max_radius * 2.0))
     k = max(19, min(161, int(thickness * 1.8) | 1))
     conflict_k = max(13, min(161, (thickness + 7) | 1))
+    h, w = frame.shape[:2]
+    flow_budget = 4
     for donor, covered in reversed(donors):
         if not missing.any():
             break
-        if use_optical_flow:
-            donor, covered = _align_donor_dis(frame, donor, mask, covered)
         known = (mask == 0) & (covered == 0)
+        if not np.any(known):
+            continue
         difference = cv2.absdiff(frame, donor).max(axis=2)
+        mean_diff = float(difference[known].mean())
+        if mean_diff >= 42.0:
+            continue
+        if use_optical_flow and flow_budget > 0 and mean_diff > 4.0 and h >= 24 and w >= 24:
+            flow_budget -= 1
+            aligned_donor, aligned_covered = _align_donor_dis(
+                frame, donor, mask, covered, known=known, diff_raw=difference, mean_diff=mean_diff,
+            )
+            if aligned_donor is not donor:
+                donor, covered = aligned_donor, aligned_covered
+                known = (mask == 0) & (covered == 0)
+                if not np.any(known):
+                    continue
+                difference = cv2.absdiff(frame, donor).max(axis=2)
         agreement = known & (difference <= 9)
         mismatch = known & (difference > 20)
         # A cut, moving subject or shifted edge rejects the nearby donor pixels in O(1) per pixel.
@@ -333,9 +365,33 @@ def collect_bidirectional_donors(
         return []
     donors: list[tuple[float, np.ndarray, np.ndarray]] = []
     try:
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+        if not np.isfinite(fps) or fps <= 1.0 or fps > 120.0:
+            fps = 30.0
+        current_pos_ms = -1.0
+        can_grab = callable(getattr(cap, "grab", None)) and callable(getattr(cap, "retrieve", None))
         for ts in chosen_ts:
-            cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
-            ok, bgr = cap.read()
+            target_ms = ts * 1000.0
+            ok = False
+            bgr = None
+            if can_grab and current_pos_ms >= 0.0 and 0.0 <= (target_ms - current_pos_ms) <= 2500.0:
+                delta_frames = max(1, int(round((target_ms - current_pos_ms) * fps / 1000.0)))
+                grabbed = True
+                for _ in range(delta_frames):
+                    if not cap.grab():
+                        grabbed = False
+                        break
+                if grabbed:
+                    ok, bgr = cap.retrieve()
+                    if ok and bgr is not None:
+                        pos_after = float(cap.get(cv2.CAP_PROP_POS_MSEC) or 0.0)
+                        current_pos_ms = pos_after if pos_after > current_pos_ms else target_ms
+            if not ok or bgr is None:
+                cap.set(cv2.CAP_PROP_POS_MSEC, target_ms)
+                ok, bgr = cap.read()
+                if ok and bgr is not None:
+                    pos_after = float(cap.get(cv2.CAP_PROP_POS_MSEC) or 0.0)
+                    current_pos_ms = pos_after if pos_after > 0.0 else target_ms
             if not ok or bgr is None:
                 continue
             if bgr.shape[1] != width or bgr.shape[0] != height:
@@ -392,6 +448,9 @@ class _VideoInpaintFrames:
         self.donors: list[tuple[np.ndarray, np.ndarray]] = []
         self.preloaded_donors: list[tuple[float, np.ndarray, np.ndarray]] = []
         self._cluster_cache: dict[tuple[int, int, int, int], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        self._preweighted_cache: tuple[int, int, int, int, int, int, np.ndarray] | None = None
+        self._yuv_roi_cache = None
+        self.last_static_fast_reuse = False
         self.mask_is_full_rect = False
         self.last_donor = -2.0
         # Only visit the few visible regions per frame, even on a feature-length scan.
@@ -442,7 +501,10 @@ class _VideoInpaintFrames:
         self.roi_cols = self.cols - self.rx1
         self.total_missing = int(self.rows.size)
         distance = cv2.distanceTransform(self.roi_mask, cv2.DIST_L2, 3)
-        self.alpha = np.minimum(distance[self.roi_rows, self.roi_cols] / 2.2, 1.0)[:, None]
+        self.alpha = np.minimum(distance[self.roi_rows, self.roi_cols] / 2.2, 1.0).astype(np.float32)[:, None]
+        self.inv_alpha = (1.0 - self.alpha).astype(np.float32)
+        self._preweighted_cache = None
+        self._yuv_roi_cache = None
         rect_mask = getattr(self, "rect_mask", None)
         self.mask_is_full_rect = bool(rect_mask is not None and np.array_equal(self.mask, rect_mask))
         return True
@@ -451,16 +513,27 @@ class _VideoInpaintFrames:
         """Run neural inpainting while reusing cached predictions for unchanged distant clusters."""
         from services.migan import _split_mask_clusters, reconstruct_rgb
 
-        def _run_model(target_mask: np.ndarray) -> np.ndarray:
+        def _run_model(
+            target_mask: np.ndarray,
+            target_clusters: list[tuple[int, int, int, int]] | None = None,
+        ) -> np.ndarray:
             if self.model_name == "lama":
                 from services.lama_inpainter import reconstruct_rgb_lama
 
-                return reconstruct_rgb_lama(self.session, frame, target_mask)
-            return reconstruct_rgb(self.session, frame, target_mask)
+                try:
+                    return reconstruct_rgb_lama(self.session, frame, target_mask, clusters=target_clusters)
+                except TypeError:
+                    return reconstruct_rgb_lama(self.session, frame, target_mask)
+            try:
+                return reconstruct_rgb(self.session, frame, target_mask, clusters=target_clusters)
+            except TypeError:
+                return reconstruct_rgb(self.session, frame, target_mask)
 
         clusters = _split_mask_clusters(mask)
+        if not clusters:
+            return frame.copy()
         if len(clusters) < 2:
-            return _run_model(mask)
+            return _run_model(mask, clusters)
 
         result = frame.copy()
         remaining = np.zeros_like(mask)
@@ -489,7 +562,7 @@ class _VideoInpaintFrames:
                 missed.append(box)
 
         if missed and np.any(remaining):
-            fresh_pred = _run_model(remaining)
+            fresh_pred = _run_model(remaining, missed)
             rem_missing = remaining > 0
             result[rem_missing] = fresh_pred[rem_missing]
             if len(self._cluster_cache) > 16:
@@ -513,25 +586,30 @@ class _VideoInpaintFrames:
 
     def record_clean_donor(self, frame: np.ndarray, timestamp: float) -> None:
         self.active = ()
+        self._yuv_roi_cache = None
+        self.last_static_fast_reuse = False
         self.donors = self.donors[-2:] + [(frame.copy(), np.zeros(frame.shape[:2], np.uint8))]
         self.last_donor = timestamp
 
     def process(self, frame: np.ndarray, timestamp: float) -> np.ndarray:
-        from services.migan import reconstruct_rgb
-
+        self.last_static_fast_reuse = False
         active = self.groups[bisect_right(self.times, timestamp)]
         if not active:
             self.active = ()
+            self._yuv_roi_cache = None
             if timestamp - self.last_donor >= 0.75:
                 self.donors = self.donors[-2:] + [(frame.copy(), np.zeros(frame.shape[:2], np.uint8))]
                 self.last_donor = timestamp
             return frame
 
+        mask_computed_for_frame = False
         if active != self.active:
             previous_reference = self.reference
             previous_mask = getattr(self, "mask", None)
             previous_bounds = getattr(self, "roi_bounds", None)
             self.active = active
+            self._preweighted_cache = None
+            self._yuv_roi_cache = None
             self.rect_mask = np.zeros((self.height, self.width), np.uint8)
             for index in active:
                 z = self.zones[index]
@@ -558,6 +636,7 @@ class _VideoInpaintFrames:
                 if self.stroke_aware
                 else self.rect_mask
             )
+            mask_computed_for_frame = True
             if not self._apply_effective_mask(effective_mask):
                 return frame
 
@@ -649,7 +728,9 @@ class _VideoInpaintFrames:
         cur_roi_gray = None if static_frame_fast_reuse else cv2.cvtColor(roi_frame, cv2.COLOR_RGB2GRAY)
 
         if self.reference is None:
-            if self.stroke_aware:
+            self._preweighted_cache = None
+            self._yuv_roi_cache = None
+            if self.stroke_aware and (cached_fresh_mask is not None or not mask_computed_for_frame):
                 effective_mask = (
                     cached_fresh_mask
                     if cached_fresh_mask is not None
@@ -663,6 +744,8 @@ class _VideoInpaintFrames:
                 for d, c in selected_donors
             ]
             roi_prediction = None
+            donor_candidate = None
+            donor_filled = None
             if roi_donors:
                 candidate = roi_frame.copy()
                 candidate, unfilled = _recover_visible_background_with_unfilled(
@@ -677,20 +760,17 @@ class _VideoInpaintFrames:
                     if unfilled_count > 0:
                         candidate = cv2.inpaint(candidate, unfilled.astype(np.uint8) * 255, 3, cv2.INPAINT_TELEA)
                     roi_prediction = candidate
+                else:
+                    donor_candidate = candidate
+                    donor_filled = (self.roi_mask != 0) & (~unfilled)
 
             if roi_prediction is None:
                 full_pred = self._reconstruct_neural(frame, self.mask)
                 roi_prediction = full_pred[self.ry1:self.ry2, self.rx1:self.rx2].copy()
                 if self.stroke_aware and type(self.session).__module__.startswith("onnxruntime"):
                     roi_prediction = _sharpen_neural_roi(roi_prediction, self.roi_mask)
-                if roi_donors:
-                    roi_prediction, _ = _recover_visible_background_with_unfilled(
-                        roi_frame,
-                        self.roi_mask,
-                        roi_prediction,
-                        roi_donors,
-                        use_optical_flow=self.use_optical_flow,
-                    )
+                if donor_filled is not None and donor_candidate is not None and np.any(donor_filled):
+                    roi_prediction[donor_filled] = donor_candidate[donor_filled]
 
             ref_roi_gray = cur_roi_gray
             self.reference = (small, ref_roi_gray, roi_prediction, timestamp, self.mask.copy(), self.roi_bounds)
@@ -702,7 +782,8 @@ class _VideoInpaintFrames:
             self.last_donor = timestamp
 
         _, ref_roi_gray, roi_prediction, _, *_ = self.reference
-        if not static_frame_fast_reuse and cur_roi_gray is not None and motion > 3.4 and ref_roi_gray.shape[0] >= 16 and ref_roi_gray.shape[1] >= 16:
+        warped_fill = None
+        if not static_frame_fast_reuse and cur_roi_gray is not None and ref_roi_gray is not None and motion > 3.4 and ref_roi_gray.shape[0] >= 16 and ref_roi_gray.shape[1] >= 16:
             # Fast sub-millisecond translational alignment on visible ROI context instead of full-HD Farneback
             vis = self.roi_mask == 0
             if np.any(vis):
@@ -722,18 +803,25 @@ class _VideoInpaintFrames:
                         flags=cv2.INTER_LINEAR,
                         borderMode=cv2.BORDER_REFLECT_101,
                     )
-                    fill = warped[self.roi_rows, self.roi_cols]
-                else:
-                    fill = roi_prediction[self.roi_rows, self.roi_cols]
-            else:
-                fill = roi_prediction[self.roi_rows, self.roi_cols]
+                    warped_fill = warped[self.roi_rows, self.roi_cols]
+
+        if warped_fill is not None:
+            weighted_fill = self.alpha * warped_fill.astype(np.float32)
+            self.last_static_fast_reuse = False
         else:
-            fill = roi_prediction[self.roi_rows, self.roi_cols]
+            cache_key = (id(roi_prediction), int(self.roi_rows.size), self.ry1, self.ry2, self.rx1, self.rx2)
+            if self._preweighted_cache is not None and self._preweighted_cache[:6] == cache_key:
+                weighted_fill = self._preweighted_cache[6]
+            else:
+                weighted_fill = self.alpha * roi_prediction[self.roi_rows, self.roi_cols].astype(np.float32)
+                self._preweighted_cache = (*cache_key, weighted_fill)
+            self.last_static_fast_reuse = bool(static_frame_fast_reuse)
 
         result = frame.copy()
-        original = roi_frame[self.roi_rows, self.roi_cols]
-        result[self.rows, self.cols] = np.rint(
-            original + self.alpha * (fill.astype(np.float32) - original),
+        result_roi = result[self.ry1:self.ry2, self.rx1:self.rx2]
+        original = roi_frame[self.roi_rows, self.roi_cols].astype(np.float32)
+        result_roi[self.roi_rows, self.roi_cols] = np.rint(
+            self.inv_alpha * original + weighted_fill,
         ).astype(np.uint8)
         return result
 
@@ -989,13 +1077,21 @@ def _concat_inpaint_segments(segment_paths: list[Path], source_video: Path, outp
 def _process_inpaint_decoded_frame(decoded, timestamp: float, rotation: int, engine, static_kernels, av_mod):
     """Apply neural/donor reconstruction + static delogo to a single decoded PyAV frame."""
     is_active = engine.is_active_at(timestamp)
-    if not is_active and not engine.needs_donor_at(timestamp):
+    needs_donor = engine.needs_donor_at(timestamp)
+    if not is_active and not needs_donor:
         if static_kernels and rotation == 0 and decoded.format.name == "yuv420p":
             yuv = decoded.to_ndarray(format="yuv420p")
+            if not yuv.flags.writeable:
+                yuv = yuv.copy()
             _apply_delogo_yuv420p(yuv, decoded.height, decoded.width, static_kernels)
             frame = av_mod.VideoFrame.from_ndarray(yuv, format="yuv420p")
             frame.pts, frame.time_base = decoded.pts, decoded.time_base
             frame.duration = decoded.duration
+            try:
+                frame.colorspace = decoded.colorspace
+                frame.color_range = decoded.color_range
+            except Exception:
+                pass
             return frame
         if static_kernels:
             pixels = decoded.to_ndarray(format="rgb24")
@@ -1016,6 +1112,20 @@ def _process_inpaint_decoded_frame(decoded, timestamp: float, rotation: int, eng
             _apply_delogo_rgb(visual_frame, static_kernels)
         engine.record_clean_donor(visual_frame, timestamp)
         if static_kernels:
+            if rotation == 0 and decoded.format.name == "yuv420p":
+                yuv = decoded.to_ndarray(format="yuv420p")
+                if not yuv.flags.writeable:
+                    yuv = yuv.copy()
+                _apply_delogo_yuv420p(yuv, decoded.height, decoded.width, static_kernels)
+                frame = av_mod.VideoFrame.from_ndarray(yuv, format="yuv420p")
+                frame.pts, frame.time_base = decoded.pts, decoded.time_base
+                frame.duration = decoded.duration
+                try:
+                    frame.colorspace = decoded.colorspace
+                    frame.color_range = decoded.color_range
+                except Exception:
+                    pass
+                return frame
             native = np.rot90(visual_frame, -rotation) if rotation else visual_frame
             frame = av_mod.VideoFrame.from_ndarray(np.ascontiguousarray(native), format="rgb24")
             frame.pts, frame.time_base = decoded.pts, decoded.time_base
@@ -1023,7 +1133,86 @@ def _process_inpaint_decoded_frame(decoded, timestamp: float, rotation: int, eng
             return frame
         return decoded
 
+    active_before = getattr(engine, "active", None)
     repaired = engine.process(visual_frame, timestamp)
+    if repaired is visual_frame and not static_kernels:
+        return decoded
+
+    if (
+        rotation == 0
+        and decoded.format.name == "yuv420p"
+        and (decoded.width % 2 == 0)
+        and (decoded.height % 2 == 0)
+    ):
+        try:
+            yuv = decoded.to_ndarray(format="yuv420p")
+            if not yuv.flags.writeable:
+                yuv = yuv.copy()
+            rows = getattr(engine, "rows", None)
+            cols = getattr(engine, "cols", None)
+            mask = getattr(engine, "mask", None)
+            if repaired is not visual_frame and rows is not None and cols is not None and mask is not None and rows.size > 0:
+                ey1 = max(0, int(rows.min()) & ~1)
+                ey2 = min(decoded.height, (int(rows.max()) + 2) & ~1)
+                ex1 = max(0, int(cols.min()) & ~1)
+                ex2 = min(decoded.width, (int(cols.max()) + 2) & ~1)
+                if ey2 > ey1 and ex2 > ex1:
+                    rh = ey2 - ey1
+                    rw = ex2 - ex1
+                    ref_obj = getattr(engine, "reference", None)
+                    cache_key = (
+                        id(ref_obj) if ref_obj is not None else 0,
+                        ey1,
+                        ey2,
+                        ex1,
+                        ex2,
+                        decoded.colorspace,
+                        decoded.color_range,
+                    )
+                    can_reuse_static_yuv = (
+                        is_active
+                        and (not needs_donor)
+                        and (active_before == getattr(engine, "active", None))
+                        and bool(getattr(engine, "last_static_fast_reuse", False))
+                        and ref_obj is not None
+                    )
+                    yuv_cache = getattr(engine, "_yuv_roi_cache", None)
+                    if can_reuse_static_yuv and yuv_cache is not None and yuv_cache[0] == cache_key:
+                        _, roi_yuv, sub_mask, uv_mask = yuv_cache
+                    else:
+                        roi_rgb = np.ascontiguousarray(repaired[ey1:ey2, ex1:ex2])
+                        roi_vf = av_mod.VideoFrame.from_ndarray(roi_rgb, format="rgb24").reformat(
+                            format="yuv420p",
+                            dst_colorspace=decoded.colorspace,
+                            dst_color_range=decoded.color_range,
+                        )
+                        roi_yuv = roi_vf.to_ndarray(format="yuv420p")
+                        sub_mask = mask[ey1:ey2, ex1:ex2] > 0
+                        uv_mask = sub_mask.reshape(rh // 2, 2, rw // 2, 2).any(axis=(1, 3))
+                        if ref_obj is not None and hasattr(engine, "_yuv_roi_cache"):
+                            engine._yuv_roi_cache = (cache_key, roi_yuv, sub_mask, uv_mask)
+
+                    y_plane = yuv[:decoded.height, :decoded.width]
+                    uv_planes = yuv[decoded.height:, :decoded.width].reshape(2, decoded.height // 2, decoded.width // 2)
+                    roi_y = roi_yuv[:rh, :rw]
+                    roi_uv = roi_yuv[rh:, :rw].reshape(2, rh // 2, rw // 2)
+                    y_plane[ey1:ey2, ex1:ex2][sub_mask] = roi_y[sub_mask]
+                    uv_planes[0, ey1 // 2:ey2 // 2, ex1 // 2:ex2 // 2][uv_mask] = roi_uv[0][uv_mask]
+                    uv_planes[1, ey1 // 2:ey2 // 2, ex1 // 2:ex2 // 2][uv_mask] = roi_uv[1][uv_mask]
+            if static_kernels:
+                _apply_delogo_yuv420p(yuv, decoded.height, decoded.width, static_kernels)
+            frame = av_mod.VideoFrame.from_ndarray(yuv, format="yuv420p")
+            frame.pts, frame.time_base = decoded.pts, decoded.time_base
+            frame.duration = decoded.duration
+            try:
+                frame.colorspace = decoded.colorspace
+                frame.color_range = decoded.color_range
+            except Exception:
+                pass
+            return frame
+        except Exception:
+            pass
+
     if static_kernels:
         if repaired is visual_frame:
             repaired = visual_frame.copy()
@@ -1035,6 +1224,95 @@ def _process_inpaint_decoded_frame(decoded, timestamp: float, rotation: int, eng
         frame.duration = decoded.duration
         return frame
     return decoded
+
+
+class _AsyncMuxWorker:
+    """Single-threaded bounded PyAV encode/mux worker preserving A/V interleaving."""
+
+    def __init__(self, destination, output_stream, *, maxsize: int = 4):
+        self._destination = destination
+        self._output = output_stream
+        self._queue: queue.Queue = queue.Queue(maxsize=max(1, int(maxsize)))
+        self._error: BaseException | None = None
+        self._closed = False
+        self._thread = threading.Thread(
+            target=self._run, name="reupai-video-mux", daemon=True,
+        )
+        self._thread.start()
+
+    def _run(self) -> None:
+        try:
+            while True:
+                item = self._queue.get()
+                try:
+                    if item is None:
+                        self._destination.mux(self._output.encode(None))
+                        break
+                    kind, payload = item
+                    if kind == "frame":
+                        self._destination.mux(self._output.encode(payload))
+                    elif kind == "audio":
+                        self._destination.mux(payload)
+                finally:
+                    self._queue.task_done()
+        except BaseException as err:
+            self._error = err
+            while True:
+                try:
+                    leftover = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                else:
+                    self._queue.task_done()
+                    if leftover is None:
+                        break
+
+    def _raise_if_error(self) -> None:
+        if self._error is not None:
+            raise self._error
+
+    def _put(self, item) -> None:
+        while True:
+            self._raise_if_error()
+            if not self._thread.is_alive():
+                raise RuntimeError("PyAV mux worker stopped unexpectedly")
+            try:
+                self._queue.put(item, timeout=0.1)
+                return
+            except queue.Full:
+                continue
+
+    def submit_frame(self, frame) -> None:
+        self._put(("frame", frame))
+
+    def submit_audio(self, packet_or_list) -> None:
+        if not packet_or_list:
+            return
+        self._put(("audio", packet_or_list))
+
+    def finish(self, *, flush: bool = True) -> None:
+        if self._closed:
+            self._raise_if_error()
+            return
+        self._closed = True
+        if flush and self._error is None and self._thread.is_alive():
+            try:
+                self._put(None)
+            except BaseException:
+                pass
+        elif self._thread.is_alive():
+            while self._thread.is_alive():
+                try:
+                    self._queue.put(None, timeout=0.05)
+                    break
+                except queue.Full:
+                    try:
+                        self._queue.get_nowait()
+                        self._queue.task_done()
+                    except queue.Empty:
+                        pass
+        self._thread.join(timeout=30.0)
+        self._raise_if_error()
 
 
 def render_ai_inpaint_video(
@@ -1109,6 +1387,21 @@ def render_ai_inpaint_video(
         output.codec_context.max_b_frames = 0
         if video.sample_aspect_ratio:
             output.codec_context.sample_aspect_ratio = video.sample_aspect_ratio
+        src_cc = getattr(video, "codec_context", None)
+        dst_cc = getattr(output, "codec_context", None)
+        if src_cc is not None and dst_cc is not None:
+            for attr, unspecified in (
+                ("colorspace", (0, 2)),
+                ("color_primaries", (0, 2)),
+                ("color_trc", (0, 2)),
+                ("color_range", (0,)),
+            ):
+                try:
+                    val = getattr(src_cc, attr, None)
+                    if val is not None and int(val) not in unspecified:
+                        setattr(dst_cc, attr, val)
+                except Exception:
+                    pass
         nvenc_preset = "p3" if clamped_boost < 25 else "p1"
         x264_preset = "faster" if clamped_boost < 25 else ("superfast" if clamped_boost >= 80 else "veryfast")
         output.options = (
@@ -1144,6 +1437,7 @@ def render_ai_inpaint_video(
 
             seg_dest = None
             seg_out = None
+            seg_worker: _AsyncMuxWorker | None = None
             seg_tmp: Path | None = None
             seg_final: Path | None = None
             seg_start_frame = 0
@@ -1153,25 +1447,31 @@ def render_ai_inpaint_video(
             last_ts = resume_ts
 
             def _open_segment(start_frame: int, start_ts: float, first_pts: int | None) -> None:
-                nonlocal seg_dest, seg_out, seg_tmp, seg_final, seg_start_frame, seg_start_ts, seg_first_pts, seg_local_idx
+                nonlocal seg_dest, seg_out, seg_worker, seg_tmp, seg_final, seg_start_frame, seg_start_ts, seg_first_pts, seg_local_idx
                 seg_final = ckpt_dir / f"seg_{seg_idx:04d}.mp4"
                 seg_tmp = ckpt_dir / f"seg_{seg_idx:04d}.tmp.mp4"
                 seg_tmp.unlink(missing_ok=True)
                 seg_dest = av.open(str(seg_tmp), mode="w", options={"movflags": "+faststart"})
                 seg_out = _configure_video_stream(seg_dest, video, codec, rate, display_matrix_vals)
+                seg_worker = _AsyncMuxWorker(seg_dest, seg_out, maxsize=4)
                 seg_start_frame = start_frame
                 seg_start_ts = start_ts
                 seg_first_pts = first_pts
                 seg_local_idx = 0
 
             def _close_segment(end_frame: int, end_ts: float) -> None:
-                nonlocal seg_dest, seg_out, seg_tmp, seg_final, seg_idx
+                nonlocal seg_dest, seg_out, seg_worker, seg_tmp, seg_final, seg_idx
                 if seg_dest is None or seg_out is None or seg_tmp is None or seg_final is None:
                     return
                 try:
-                    seg_dest.mux(seg_out.encode(None))
+                    if seg_worker is not None:
+                        seg_worker.finish(flush=True)
+                    else:
+                        seg_dest.mux(seg_out.encode(None))
                 finally:
+                    seg_worker = None
                     seg_dest.close()
+                    seg_dest = None
                 os.replace(seg_tmp, seg_final)
                 completed_segments.append({
                     "index": seg_idx,
@@ -1183,7 +1483,6 @@ def render_ai_inpaint_video(
                 })
                 _save_inpaint_checkpoint(ckpt_dir, signature, codec, completed_segments, duration)
                 seg_idx += 1
-                seg_dest = None
                 seg_out = None
                 seg_tmp = None
                 seg_final = None
@@ -1210,19 +1509,12 @@ def render_ai_inpaint_video(
                             _open_segment(frame_count, timestamp, decoded.pts)
 
                         frame = _process_inpaint_decoded_frame(decoded, timestamp, rotation, engine, static_kernels, av)
-                        if frame is decoded:
-                            # Copy PTS safely without mutating shared decoded metadata unexpectedly
-                            if seg_first_pts is not None and decoded.pts is not None:
-                                frame.pts = max(0, int(decoded.pts - seg_first_pts))
-                            else:
-                                frame.pts = seg_local_idx
+                        if seg_first_pts is not None and decoded.pts is not None:
+                            frame.pts = max(0, int(decoded.pts - seg_first_pts))
                         else:
-                            if seg_first_pts is not None and decoded.pts is not None:
-                                frame.pts = max(0, int(decoded.pts - seg_first_pts))
-                            else:
-                                frame.pts = seg_local_idx
+                            frame.pts = seg_local_idx
                         frame.time_base = video.time_base
-                        seg_dest.mux(seg_out.encode(frame))
+                        seg_worker.submit_frame(frame)
                         frame_count += 1
                         seg_local_idx += 1
                         last_ts = timestamp
@@ -1238,20 +1530,26 @@ def render_ai_inpaint_video(
 
                         if (timestamp - seg_start_ts) >= seg_len:
                             _close_segment(frame_count, timestamp)
+                if seg_dest is not None:
+                    _close_segment(frame_count, last_ts)
             except BaseException:
+                if seg_worker is not None:
+                    try:
+                        seg_worker.finish(flush=False)
+                    except Exception:
+                        pass
+                    seg_worker = None
                 if seg_dest is not None:
                     try:
                         seg_dest.close()
                     except Exception:
                         pass
+                    seg_dest = None
                 if seg_tmp is not None:
                     seg_tmp.unlink(missing_ok=True)
                 raise
             finally:
                 packets.close()
-
-            if seg_dest is not None:
-                _close_segment(frame_count, last_ts)
 
         if frame_count == 0 or not completed_segments:
             raise RuntimeError("Không đọc được khung hình để tái tạo nền.")
@@ -1268,45 +1566,54 @@ def render_ai_inpaint_video(
             rate = video.average_rate or video.guessed_rate or 30
             output = _configure_video_stream(destination, video, codec, rate, None)
             audio = {s.index: destination.add_stream_from_template(s) for s in source.streams.audio}
+            mux_worker = _AsyncMuxWorker(destination, output, maxsize=4)
             pending_audio = []
             presentation_start = 0.0
             rotation = 0
             frame_count = 0
             report_at = 0.0
             packets = _iter_prefetched_packets(source, video, source.streams.audio)
+            completed = False
             try:
-              for packet in packets:
-                if packet.stream.type == "audio":
-                    if packet.dts is not None:
-                        packet.stream = audio[packet.stream.index]
-                        if frame_count:
-                            destination.mux(packet)
-                        else:
-                            pending_audio.append(packet)
-                    continue
-                for decoded in packet.decode():
-                    if frame_count == 0:
-                        presentation_start = decoded.time or 0.0
-                        rotation = round(decoded.rotation / 90) % 4
-                        matrix = next((side for side in decoded.side_data if side.type.name == "DISPLAYMATRIX"), None)
-                        if matrix is not None:
-                            output.set_display_matrix(struct.unpack("=9i", bytes(matrix)))
-                        destination.mux(pending_audio)
-                        pending_audio.clear()
-                    timestamp = max(0.0, (decoded.time - presentation_start) if decoded.time is not None else frame_count / float(rate))
-                    frame = _process_inpaint_decoded_frame(decoded, timestamp, rotation, engine, static_kernels, av)
-                    destination.mux(output.encode(frame))
-                    frame_count += 1
-                    now = time.monotonic()
-                    if on_progress and now >= report_at:
-                        progress = min(98, 66 + int(32 * timestamp / max(0.1, duration)))
-                        on_progress(progress, f"Đang tái tạo nền bằng {model_label} · {timestamp:.0f}/{duration:.0f} giây")
-                        report_at = now + 1.5
+                for packet in packets:
+                    if packet.stream.type == "audio":
+                        if packet.dts is not None:
+                            packet.stream = audio[packet.stream.index]
+                            if frame_count:
+                                mux_worker.submit_audio(packet)
+                            else:
+                                pending_audio.append(packet)
+                        continue
+                    for decoded in packet.decode():
+                        if frame_count == 0:
+                            presentation_start = decoded.time or 0.0
+                            rotation = round(decoded.rotation / 90) % 4
+                            matrix = next((side for side in decoded.side_data if side.type.name == "DISPLAYMATRIX"), None)
+                            if matrix is not None:
+                                output.set_display_matrix(struct.unpack("=9i", bytes(matrix)))
+                            if pending_audio:
+                                mux_worker.submit_audio(list(pending_audio))
+                                pending_audio.clear()
+                        timestamp = max(0.0, (decoded.time - presentation_start) if decoded.time is not None else frame_count / float(rate))
+                        frame = _process_inpaint_decoded_frame(decoded, timestamp, rotation, engine, static_kernels, av)
+                        mux_worker.submit_frame(frame)
+                        frame_count += 1
+                        now = time.monotonic()
+                        if on_progress and now >= report_at:
+                            progress = min(98, 66 + int(32 * timestamp / max(0.1, duration)))
+                            on_progress(progress, f"Đang tái tạo nền bằng {model_label} · {timestamp:.0f}/{duration:.0f} giây")
+                            report_at = now + 1.5
+                if frame_count == 0:
+                    raise RuntimeError("Không đọc được khung hình để tái tạo nền.")
+                mux_worker.finish(flush=True)
+                completed = True
             finally:
                 packets.close()
-            if frame_count == 0:
-                raise RuntimeError("Không đọc được khung hình để tái tạo nền.")
-            destination.mux(output.encode(None))
+                if not completed:
+                    try:
+                        mux_worker.finish(flush=False)
+                    except Exception:
+                        pass
 
     use_segmented = bool(checkpoint_dir is not None and duration > max(5.0, float(checkpoint_segment_seconds or 15.0)) * 1.2)
     runner = render_segmented if use_segmented else render

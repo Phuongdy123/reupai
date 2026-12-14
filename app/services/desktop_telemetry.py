@@ -257,18 +257,12 @@ def _query_readiness() -> dict[str, Any]:
     amf_ok = False
     if ffmpeg_ok:
         try:
-            proc = subprocess.run(
-                ["ffmpeg", "-hide_banner", "-encoders"],
-                capture_output=True,
-                text=True,
-                timeout=2.5,
-                check=False,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            enc_out = proc.stdout or ""
-            nvenc_ok = "h264_nvenc" in enc_out
-            qsv_ok = "h264_qsv" in enc_out
-            amf_ok = "h264_amf" in enc_out
+            from services.gpu_boost import available_h264_encoders
+
+            encoders = available_h264_encoders()
+            nvenc_ok = bool(encoders.get("h264_nvenc"))
+            qsv_ok = bool(encoders.get("h264_qsv"))
+            amf_ok = bool(encoders.get("h264_amf"))
         except Exception:
             nvenc_ok = False
             qsv_ok = False
@@ -284,6 +278,14 @@ def _query_readiness() -> dict[str, Any]:
         dml_ort = "DmlExecutionProvider" in providers
     except Exception:
         pass
+
+    ct2_cuda = False
+    try:
+        import ctranslate2
+
+        ct2_cuda = int(ctranslate2.get_cuda_device_count() or 0) > 0
+    except Exception:
+        ct2_cuda = False
 
     models_dir = get_models_dir()
     lama_ready = any(
@@ -310,6 +312,7 @@ def _query_readiness() -> dict[str, Any]:
         "amf": amf_ok,
         "cuda_ort": cuda_ort,
         "directml_ort": dml_ort,
+        "ct2_cuda": ct2_cuda,
         "lama_model": lama_ready,
         "migan_model": migan_ready,
     }
@@ -412,7 +415,11 @@ def get_hardware_snapshot(*, force: bool = False) -> dict[str, Any]:
         active_encoder = "h264_amf"
     elif readiness.get("qsv") and (gpu.get("vendor") == "intel" or cpu.get("vendor") == "intel" or any(g["vendor"] == "intel" for g in all_gpus)):
         active_encoder = "h264_qsv"
-    readiness = {**readiness, "active_encoder": active_encoder}
+    readiness = {
+        **readiness,
+        "active_encoder": active_encoder,
+        "active_encoder_verified": bool(readiness.get("ffmpeg")),
+    }
     root = get_runtime_root()
     try:
         disk_usage = shutil.disk_usage(root if root.exists() else Path.cwd())

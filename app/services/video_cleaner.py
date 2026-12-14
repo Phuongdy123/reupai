@@ -5,8 +5,10 @@ import hashlib
 import json
 import math
 import os
+import queue
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Callable
@@ -467,125 +469,176 @@ def _scan_neural_zones(
     scale = min(1.0, 320.0 / max(width, height))
     size = (max(1, round(width * scale)), max(1, round(height * scale)))
     neighborhood = np.ones((5, 5), np.uint8)
-    first_read = True
 
-    while True:
-        if not first_read and step_frames > 1:
-            grabbed_ok = True
-            for _ in range(step_frames - 1):
-                if not cap.grab():
-                    grabbed_ok = False
+    frame_queue: queue.Queue = queue.Queue(maxsize=4)
+    stop_event = threading.Event()
+    worker_errors: list[BaseException] = []
+
+    def _decode_worker() -> None:
+        local_first_read = True
+        local_first_pts = first_pts
+        local_frame_number = frame_number
+        try:
+            while not stop_event.is_set():
+                if not local_first_read and step_frames > 1:
+                    grabbed_ok = True
+                    for _ in range(step_frames - 1):
+                        if stop_event.is_set() or not cap.grab():
+                            grabbed_ok = False
+                            break
+                        local_frame_number += 1
+                    if not grabbed_ok:
+                        break
+                local_first_read = False
+
+                ok, frame = cap.read()
+                if not ok or frame is None:
                     break
-                frame_number += 1
-            if not grabbed_ok:
-                break
-        first_read = False
-
-        ok, frame = cap.read()
-        if not ok or frame is None:
-            break
-        pts = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
-        if first_pts is None:
-            first_pts = pts
-        ts = pts - first_pts if pts > first_pts else frame_number / max(1.0, float(fps))
-        frame_number += 1
-        if resume_ts > 0.0 and ts <= resume_ts + 0.02:
-            continue
-
-        small = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
-        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-        dark = cv2.erode(gray, neighborhood)
-        strokes = ((gray >= 150) & (dark < 76) & (cv2.subtract(gray, dark) > 88)).astype(np.uint8) * 255
-
-        if signature is not None and (ts - last_scan) < max_idle_gap:
-            change = cv2.absdiff(signature, strokes)
-            # Check if strokes inside active boxes changed (text disappeared or switched line)
-            prev_changed = False
-            for z in previous:
-                sx1 = max(0, int(z["x"] * scale))
-                sy1 = max(0, int(z["y"] * scale))
-                sx2 = min(size[0], max(sx1 + 1, int(math.ceil((z["x"] + z["width"]) * scale))))
-                sy2 = min(size[1], max(sy1 + 1, int(math.ceil((z["y"] + z["height"]) * scale))))
-                if float(change[sy1:sy2, sx1:sx2].mean()) > 6.0:
-                    prev_changed = True
-                    break
-            # Measure newly appearing horizontal text-row strokes (or disappearing strokes while a zone is active)
-            relevant = change if previous else cv2.subtract(strokes, signature)
-            band_score = float(cv2.boxFilter(relevant, -1, (22, 8) if previous else (28, 6)).max())
-            if (ts - last_scan) < min_ocr_gap:
-                if not prev_changed and band_score < (60.0 if previous else 92.0):
+                pts = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+                if local_first_pts is None:
+                    local_first_pts = pts
+                ts = (
+                    pts - local_first_pts
+                    if pts > local_first_pts
+                    else local_frame_number / max(1.0, float(fps))
+                )
+                local_frame_number += 1
+                if resume_ts > 0.0 and ts <= resume_ts + 0.02:
                     continue
-            elif not prev_changed and band_score < (52.0 if previous else 76.0):
-                continue
 
-        last_scan, signature = ts, strokes
-        boxes = _detect_frame_text_boxes(frame, width, height)
-        detections += len(boxes)
-        current = []
-        area = 0
-        for box in sorted(boxes, key=lambda b: b["score"], reverse=True):
-            if scope == "subtitles" and _is_corner_badge(box, width, height):
-                continue
-            if area + _box_area(box) > width * height * 0.22:
-                continue
-            area += _box_area(box)
-            x, y = box["x1"], box["y1"]
-            w, h = box["x2"] - x, box["y2"] - y
-            # Match active zone with OCR jitter tolerance, or reopen a zone that blinked < 0.45s ago.
-            reuse = next(
-                (
-                    z for z in previous
-                    if max(abs(z["x"] - x), abs(z["y"] - y), abs(z["width"] - w), abs(z["height"] - h)) <= jitter_tol
-                ),
-                None,
-            )
-            if reuse is not None:
-                nx1 = min(reuse["x"], x)
-                ny1 = min(reuse["y"], y)
-                nx2 = max(reuse["x"] + reuse["width"], x + w)
-                ny2 = max(reuse["y"] + reuse["height"], y + h)
-                reuse["x"], reuse["y"] = nx1, ny1
-                reuse["width"], reuse["height"] = nx2 - nx1, ny2 - ny1
-            else:
-                reopen = next(
+                small = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+                gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+                item = (frame, ts, local_first_pts, local_frame_number, gray)
+                while not stop_event.is_set():
+                    try:
+                        frame_queue.put(item, timeout=0.1)
+                        break
+                    except queue.Full:
+                        continue
+        except BaseException as exc:
+            worker_errors.append(exc)
+        finally:
+            while not stop_event.is_set():
+                try:
+                    frame_queue.put(None, timeout=0.1)
+                    break
+                except queue.Full:
+                    try:
+                        frame_queue.get_nowait()
+                    except queue.Empty:
+                        break
+
+    worker = threading.Thread(target=_decode_worker, daemon=True, name="cleaner-decode")
+    worker.start()
+    try:
+        while True:
+            item = frame_queue.get()
+            if item is None:
+                break
+            frame, ts, first_pts, frame_number, gray = item
+
+            dark = cv2.erode(gray, neighborhood)
+            strokes = ((gray >= 150) & (dark < 76) & (cv2.subtract(gray, dark) > 88)).astype(np.uint8) * 255
+
+            if signature is not None and (ts - last_scan) < max_idle_gap:
+                change = cv2.absdiff(signature, strokes)
+                # Check if strokes inside active boxes changed (text disappeared or switched line)
+                prev_changed = False
+                for z in previous:
+                    sx1 = max(0, int(z["x"] * scale))
+                    sy1 = max(0, int(z["y"] * scale))
+                    sx2 = min(size[0], max(sx1 + 1, int(math.ceil((z["x"] + z["width"]) * scale))))
+                    sy2 = min(size[1], max(sy1 + 1, int(math.ceil((z["y"] + z["height"]) * scale))))
+                    if float(change[sy1:sy2, sx1:sx2].mean()) > 6.0:
+                        prev_changed = True
+                        break
+                # Measure newly appearing horizontal text-row strokes (or disappearing strokes while a zone is active)
+                relevant = change if previous else cv2.subtract(strokes, signature)
+                band_score = float(cv2.boxFilter(relevant, -1, (22, 8) if previous else (28, 6)).max())
+                if (ts - last_scan) < min_ocr_gap:
+                    if not prev_changed and band_score < (60.0 if previous else 92.0):
+                        continue
+                elif not prev_changed and band_score < (52.0 if previous else 76.0):
+                    continue
+
+            last_scan, signature = ts, strokes
+            boxes = _detect_frame_text_boxes(frame, width, height)
+            detections += len(boxes)
+            current = []
+            area = 0
+            for box in sorted(boxes, key=lambda b: b["score"], reverse=True):
+                if scope == "subtitles" and _is_corner_badge(box, width, height):
+                    continue
+                if area + _box_area(box) > width * height * 0.22:
+                    continue
+                area += _box_area(box)
+                x, y = box["x1"], box["y1"]
+                w, h = box["x2"] - x, box["y2"] - y
+                # Match active zone with OCR jitter tolerance, or reopen a zone that blinked < 0.45s ago.
+                reuse = next(
                     (
-                        z for z in reversed(zones)
-                        if z not in previous
-                        and z["intervals"]
-                        and 0.0 <= (ts - z["intervals"][-1][1]) <= 0.45
-                        and max(abs(z["x"] - x), abs(z["y"] - y), abs(z["width"] - w), abs(z["height"] - h)) <= jitter_tol
+                        z for z in previous
+                        if max(abs(z["x"] - x), abs(z["y"] - y), abs(z["width"] - w), abs(z["height"] - h)) <= jitter_tol
                     ),
                     None,
                 )
-                if reopen is not None:
-                    reopen["intervals"][-1][1] = duration
-                    reuse = reopen
+                if reuse is not None:
+                    nx1 = min(reuse["x"], x)
+                    ny1 = min(reuse["y"], y)
+                    nx2 = max(reuse["x"] + reuse["width"], x + w)
+                    ny2 = max(reuse["y"] + reuse["height"], y + h)
+                    reuse["x"], reuse["y"] = nx1, ny1
+                    reuse["width"], reuse["height"] = nx2 - nx1, ny2 - ny1
                 else:
-                    start_ts = max(0.0, ts - lead_in) if ts > 0.0 else 0.0
-                    reuse = dict(x=x, y=y, width=w, height=h, static=False, intervals=[[start_ts, duration]])
-                    zones.append(reuse)
-            if reuse not in current:
-                current.append(reuse)
-        for z in previous:
-            if z not in current:
-                z["intervals"][-1][1] = ts
-        previous = current
-        if ckpt_dir is not None and scan_sig and (ts - last_ckpt_ts) >= 15.0:
-            last_ckpt_ts = ts
-            _save_scan_progress_checkpoint(
-                ckpt_dir,
-                signature=scan_sig,
-                last_ts=ts,
-                first_pts=first_pts,
-                frame_number=frame_number,
-                detections=detections,
-                zones=zones,
-                previous=previous,
-            )
-        percent = min(60, 8 + int(52 * ts / max(0.1, duration)))
-        if on_progress and percent != report:
-            on_progress(percent, f"Đang quét nhanh vùng chữ · {ts:.0f}/{duration:.0f} giây")
-            report = percent
+                    reopen = next(
+                        (
+                            z for z in reversed(zones)
+                            if z not in previous
+                            and z["intervals"]
+                            and 0.0 <= (ts - z["intervals"][-1][1]) <= 0.45
+                            and max(abs(z["x"] - x), abs(z["y"] - y), abs(z["width"] - w), abs(z["height"] - h)) <= jitter_tol
+                        ),
+                        None,
+                    )
+                    if reopen is not None:
+                        reopen["intervals"][-1][1] = duration
+                        reuse = reopen
+                    else:
+                        start_ts = max(0.0, ts - lead_in) if ts > 0.0 else 0.0
+                        reuse = dict(x=x, y=y, width=w, height=h, static=False, intervals=[[start_ts, duration]])
+                        zones.append(reuse)
+                if reuse not in current:
+                    current.append(reuse)
+            for z in previous:
+                if z not in current:
+                    z["intervals"][-1][1] = ts
+            previous = current
+            if ckpt_dir is not None and scan_sig and (ts - last_ckpt_ts) >= 15.0:
+                last_ckpt_ts = ts
+                _save_scan_progress_checkpoint(
+                    ckpt_dir,
+                    signature=scan_sig,
+                    last_ts=ts,
+                    first_pts=first_pts,
+                    frame_number=frame_number,
+                    detections=detections,
+                    zones=zones,
+                    previous=previous,
+                )
+            percent = min(60, 8 + int(52 * ts / max(0.1, duration)))
+            if on_progress and percent != report:
+                on_progress(percent, f"Đang quét nhanh vùng chữ · {ts:.0f}/{duration:.0f} giây")
+                report = percent
+        if worker_errors:
+            raise worker_errors[0]
+    finally:
+        stop_event.set()
+        while True:
+            try:
+                frame_queue.get_nowait()
+            except queue.Empty:
+                break
+        worker.join(timeout=5.0)
     return zones, detections
 
 
@@ -675,12 +728,40 @@ def clean_video_all_text_ai(
                     cap, width, height, duration, fps, clean_scope, eff_fps, on_progress,
                     ckpt_dir=ckpt_dir, scan_sig=scan_sig,
                 )
-            for idx in range(total_samples if neural_zones is None else 0):
+            classic_count = total_samples if neural_zones is None else 0
+            supports_grab = callable(getattr(cap, "grab", None)) and callable(getattr(cap, "retrieve", None))
+            use_grab = supports_grab and fps > 0.0
+            max_grab_step = int(fps * 2.5) if use_grab else 0
+            current_video_frame = -1
+            prev_classic_frame = None
+            for idx in range(classic_count):
                 ts = min(duration - 0.05, max(0.0, (idx + 0.5) * step_sec))
-                cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
-                ok, frame = cap.read()
+                if use_grab:
+                    target_frame = max(0, int(round(ts * fps)))
+                    step_frames = target_frame - current_video_frame
+                    if current_video_frame >= 0 and 0 <= step_frames <= max_grab_step:
+                        if step_frames == 0 and prev_classic_frame is not None:
+                            ok, frame = True, prev_classic_frame
+                        else:
+                            ok = True
+                            for _ in range(max(0, step_frames - 1)):
+                                if not cap.grab():
+                                    ok = False
+                                    break
+                            if ok and cap.grab():
+                                ok, frame = cap.retrieve()
+                            else:
+                                ok, frame = False, None
+                    else:
+                        cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
+                        ok, frame = cap.read()
+                    current_video_frame = target_frame if ok else -1
+                else:
+                    cap.set(cv2.CAP_PROP_POS_MSEC, ts * 1000.0)
+                    ok, frame = cap.read()
                 if not ok or frame is None:
                     continue
+                prev_classic_frame = frame
                 boxes = _detect_frame_text_boxes(frame, width, height)
                 if clean_scope == "subtitles":
                     boxes = [b for b in boxes if not _is_corner_badge(b, width, height)]
@@ -817,9 +898,13 @@ def clean_video_all_text_ai(
     cleaned_tmp = job_dir / ".source_cleaned.tmp.mp4"
     cleaned_tmp.unlink(missing_ok=True)
     try:
-        use_nvenc = bool(fr.ffmpeg_has_nvenc())
+        selected_encoder = fr.select_best_h264_encoder()
     except Exception:
-        use_nvenc = False
+        try:
+            selected_encoder = "h264_nvenc" if fr.ffmpeg_has_nvenc() else "libx264"
+        except Exception:
+            selected_encoder = "libx264"
+    use_nvenc = selected_encoder == "h264_nvenc"
 
     try:
         if erase_mode == "inpaint":
@@ -884,13 +969,43 @@ def clean_video_all_text_ai(
                     on_progress=on_progress,
                 )
         else:
-            _render_classic_cleanup(scan_source, cleaned_tmp, zones, erase_mode, width, height, use_nvenc)
+            _render_classic_cleanup(
+                scan_source,
+                cleaned_tmp,
+                zones,
+                erase_mode,
+                width,
+                height,
+                use_nvenc,
+                boost_level=boost_level,
+                encoder=selected_encoder,
+            )
         if not cleaned_tmp.is_file() or cleaned_tmp.stat().st_size < 1024:
             raise RuntimeError("AI Video Cleaner không tạo được tệp video đã làm sạch.")
         os.replace(cleaned_tmp, video_path)
         _clear_clean_checkpoint(job_dir)
     finally:
         cleaned_tmp.unlink(missing_ok=True)
+        if erase_mode == "inpaint" and selected_model != "cloud_propainter":
+            try:
+                from services import gpu_boost
+
+                should_release = bool(gpu_boost.should_release_vram_after_inpaint())
+            except Exception:
+                should_release = os.getenv("REUP_RELEASE_INPAINT_VRAM", "").strip() == "1"
+            if should_release:
+                try:
+                    from services.lama_inpainter import release_lama_model
+
+                    release_lama_model()
+                except Exception:
+                    pass
+                try:
+                    from services.migan import release_inpainting_model
+
+                    release_inpainting_model()
+                except Exception:
+                    pass
     # Remove stale probe cache so downstream readers inspect the cleaned file.
     job_dir.joinpath(".source.mp4.probe.json").unlink(missing_ok=True)
 
@@ -937,10 +1052,38 @@ def clean_video_all_text_ai(
 
 
 def _render_classic_cleanup(
-    scan_source: Path, cleaned_tmp: Path, zones: list[dict], erase_mode: str,
-    width: int, height: int, use_nvenc: bool,
+    scan_source: Path,
+    cleaned_tmp: Path,
+    zones: list[dict],
+    erase_mode: str,
+    width: int,
+    height: int,
+    use_nvenc: bool,
+    *,
+    boost_level: int | None = None,
+    encoder: str | None = None,
 ) -> None:
     from services import final_renderer as fr
+
+    try:
+        from services import gpu_boost
+
+        profile = gpu_boost.resolve_gpu_execution_profile(boost_level)
+        decode_threads = str(profile.get("ffmpeg_decode_threads") or "0")
+        filter_threads = str(profile.get("ffmpeg_filter_threads") or "2")
+    except Exception:
+        lvl = max(0, min(100, int(boost_level if boost_level is not None else 50)))
+        decode_threads = "0"
+        filter_threads = "0" if lvl >= 75 else ("4" if lvl >= 25 else "2")
+
+    if encoder is None:
+        if use_nvenc:
+            try:
+                encoder = fr.select_best_h264_encoder()
+            except Exception:
+                encoder = "h264_nvenc"
+        else:
+            encoder = "libx264"
 
     parts: list[str] = []
     current = "0:v"
@@ -974,20 +1117,26 @@ def _render_classic_cleanup(
     filter_complex = ";".join(parts)
 
     ffmpeg_bin = _find_binary("ffmpeg")
-    def _build_cmd(nvenc: bool, filter_path: Path) -> list[str]:
-        v_args = (
-            ["-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ll", "-rc", "constqp", "-qp", "21", "-bf", "0", "-pix_fmt", "yuv420p"]
-            if nvenc
-            else ["-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-pix_fmt", "yuv420p"]
-        )
+
+    def _encoder_args(enc_name: str) -> list[str]:
+        if enc_name == "h264_nvenc":
+            return ["-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ll", "-rc", "constqp", "-qp", "21", "-bf", "0", "-pix_fmt", "yuv420p"]
+        if enc_name == "h264_qsv":
+            return ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "22", "-pix_fmt", "yuv420p"]
+        if enc_name == "h264_amf":
+            return ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "22", "-pix_fmt", "yuv420p"]
+        return ["-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+
+    def _build_cmd(enc_name: str, filter_path: Path) -> list[str]:
         return [
             ffmpeg_bin, "-nostdin", "-y", "-hide_banner", "-loglevel", "warning",
+            "-threads", decode_threads,
             "-i", str(scan_source),
-            "-filter_complex_threads", "2",
+            "-filter_complex_threads", filter_threads,
             "-/filter_complex", str(filter_path),
             "-map", "[vout]",
             "-map", "0:a?",
-            *v_args,
+            *_encoder_args(enc_name),
             "-c:a", "copy",
             "-movflags", "+faststart",
             str(cleaned_tmp),
@@ -997,9 +1146,9 @@ def _render_classic_cleanup(
         filter_path = Path(scratch) / "filters.txt"
         filter_path.write_text(filter_complex, encoding="utf-8")
 
-        def render(nvenc: bool) -> None:
+        def render(enc_name: str) -> None:
             subprocess.run(
-                _build_cmd(nvenc, filter_path),
+                _build_cmd(enc_name, filter_path),
                 check=True,
                 capture_output=True,
                 text=True,
@@ -1008,9 +1157,9 @@ def _render_classic_cleanup(
             )
 
         try:
-            render(use_nvenc)
+            render(encoder)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            if not use_nvenc:
+            if encoder == "libx264":
                 raise
             cleaned_tmp.unlink(missing_ok=True)
-            render(False)
+            render("libx264")

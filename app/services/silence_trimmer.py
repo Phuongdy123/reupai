@@ -118,34 +118,65 @@ def trim_video_silence(
         concat_inputs.append(f"[v{idx}][a{idx}]")
     filter_parts.append(f"{''.join(concat_inputs)}concat=n={len(keep)}:v=1:a=1[vout][aout]")
 
-    use_nvenc = False
+    selected_encoder = "libx264"
     try:
-        from services.final_renderer import ffmpeg_has_nvenc
-        use_nvenc = bool(ffmpeg_has_nvenc())
+        from services.final_renderer import select_best_h264_encoder
+
+        selected_encoder = select_best_h264_encoder()
     except Exception:
-        use_nvenc = False
-    video_codec_args = (
-        ["-c:v", "h264_nvenc", "-preset", "p1", "-rc", "constqp", "-qp", "23", "-pix_fmt", "yuv420p"]
-        if use_nvenc
-        else ["-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-pix_fmt", "yuv420p"]
-    )
+        try:
+            from services.gpu_boost import select_h264_encoder
+
+            selected_encoder = select_h264_encoder()
+        except Exception:
+            selected_encoder = "libx264"
+
+    try:
+        from services.gpu_boost import resolve_gpu_execution_profile
+
+        gpu_profile = resolve_gpu_execution_profile()
+        decode_threads = str(gpu_profile["ffmpeg_decode_threads"])
+        filter_threads = str(gpu_profile["ffmpeg_filter_threads"])
+    except Exception:
+        decode_threads = "0"
+        filter_threads = "0"
+
+    def _codec_args_for(enc: str) -> list[str]:
+        if enc == "h264_nvenc":
+            return ["-c:v", "h264_nvenc", "-preset", "p1", "-rc", "constqp", "-qp", "23", "-pix_fmt", "yuv420p"]
+        if enc == "h264_qsv":
+            return ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "22", "-pix_fmt", "yuv420p"]
+        if enc == "h264_amf":
+            return ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "22", "-pix_fmt", "yuv420p"]
+        return ["-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-threads", "0", "-pix_fmt", "yuv420p"]
 
     filter_graph = ";".join(filter_parts)
-    subprocess.run(
-        [
-            ffmpeg, "-nostdin", "-y",
-            "-i", str(source_video),
-            "-filter_complex", filter_graph,
-            "-map", "[vout]",
-            "-map", "[aout]",
-            *video_codec_args,
-            "-c:a", "aac",
-            "-b:a", "192k",
-            str(output_video),
-        ],
-        check=True,
-        capture_output=True,
-        timeout=600,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    encoders_to_try = [selected_encoder, "libx264"] if selected_encoder != "libx264" else ["libx264"]
+    for idx, enc in enumerate(encoders_to_try):
+        try:
+            subprocess.run(
+                [
+                    ffmpeg, "-nostdin", "-y",
+                    "-threads", decode_threads,
+                    "-i", str(source_video),
+                    "-filter_threads", filter_threads,
+                    "-filter_complex_threads", filter_threads,
+                    "-filter_complex", filter_graph,
+                    "-map", "[vout]",
+                    "-map", "[aout]",
+                    *_codec_args_for(enc),
+                    "-c:a", "aac",
+                    "-b:a", "192k",
+                    str(output_video),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=600,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            break
+        except subprocess.CalledProcessError:
+            output_video.unlink(missing_ok=True)
+            if idx + 1 >= len(encoders_to_try):
+                raise
     return output_video if output_video.is_file() else source_video

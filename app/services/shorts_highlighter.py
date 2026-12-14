@@ -202,23 +202,63 @@ def cut_short_highlight_clip(
             "[fg]scale=1080:1920:force_original_aspect_ratio=decrease[fgs];"
             "[bgb][fgs]overlay=(W-w)/2:(H-h)/2,format=yuv420p"
         )
-    res = subprocess.run(
-        [
-            ffmpeg, "-y",
-            "-ss", f"{max(0.0, float(start)):.2f}",
-            "-t", f"{dur:.2f}",
-            "-i", str(source_video),
-            "-vf", vf,
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
-            "-c:a", "aac", "-b:a", "160k",
-            "-movflags", "+faststart",
-            str(output_path),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=180,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
-    if res.returncode != 0 or not output_path.is_file() or output_path.stat().st_size < 1024:
-        raise RuntimeError("Không cắt được video Shorts: " + (res.stderr or "")[-400:])
+    selected_encoder = "libx264"
+    try:
+        from services.final_renderer import select_best_h264_encoder
+
+        selected_encoder = select_best_h264_encoder()
+    except Exception:
+        try:
+            from services.gpu_boost import select_h264_encoder
+
+            selected_encoder = select_h264_encoder()
+        except Exception:
+            selected_encoder = "libx264"
+
+    try:
+        from services.gpu_boost import resolve_gpu_execution_profile
+
+        gpu_profile = resolve_gpu_execution_profile()
+        decode_threads = str(gpu_profile["ffmpeg_decode_threads"])
+        filter_threads = str(gpu_profile["ffmpeg_filter_threads"])
+    except Exception:
+        decode_threads = "0"
+        filter_threads = "0"
+
+    def _shorts_vcodec_args(enc: str) -> list[str]:
+        if enc == "h264_nvenc":
+            return ["-c:v", "h264_nvenc", "-preset", "p2", "-rc", "constqp", "-qp", "21", "-pix_fmt", "yuv420p"]
+        if enc == "h264_qsv":
+            return ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "22", "-pix_fmt", "yuv420p"]
+        if enc == "h264_amf":
+            return ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "22", "-pix_fmt", "yuv420p"]
+        return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-threads", "0"]
+
+    encoders_to_try = [selected_encoder, "libx264"] if selected_encoder != "libx264" else ["libx264"]
+    res = None
+    for idx, enc in enumerate(encoders_to_try):
+        res = subprocess.run(
+            [
+                ffmpeg, "-y",
+                "-threads", decode_threads,
+                "-ss", f"{max(0.0, float(start)):.2f}",
+                "-t", f"{dur:.2f}",
+                "-i", str(source_video),
+                "-filter_threads", filter_threads,
+                "-vf", vf,
+                *_shorts_vcodec_args(enc),
+                "-c:a", "aac", "-b:a", "160k",
+                "-movflags", "+faststart",
+                str(output_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if res.returncode == 0 and output_path.is_file() and output_path.stat().st_size >= 1024:
+            break
+        output_path.unlink(missing_ok=True)
+        if idx + 1 >= len(encoders_to_try):
+            raise RuntimeError("Không cắt được video Shorts: " + (res.stderr or "")[-400:])
     return output_path

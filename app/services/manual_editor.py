@@ -333,7 +333,17 @@ def build_manual_edit_ffmpeg_cmd(
         str(project.get("resolution") or "original"),
     )
 
-    inputs: list[str] = ["-i", str(input_path)]
+    try:
+        from services.gpu_boost import resolve_gpu_execution_profile
+
+        gpu_profile = resolve_gpu_execution_profile()
+        decode_threads = str(gpu_profile["ffmpeg_decode_threads"])
+        filter_threads = str(gpu_profile["ffmpeg_filter_threads"])
+    except Exception:
+        decode_threads = "0"
+        filter_threads = "0"
+
+    inputs: list[str] = ["-threads", decode_threads, "-i", str(input_path)]
     extra_input_idx = 1
 
     # Sticker inputs
@@ -585,9 +595,9 @@ def build_manual_edit_ffmpeg_cmd(
     if video_encoder == "h264_nvenc":
         enc_args = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21", "-b:v", "0"]
     elif video_encoder == "h264_qsv":
-        enc_args = ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "22"]
+        enc_args = ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "22", "-pix_fmt", "yuv420p"]
     elif video_encoder == "h264_amf":
-        enc_args = ["-c:v", "h264_amf", "-quality", "balanced", "-qp_i", "22", "-qp_p", "22"]
+        enc_args = ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "22", "-pix_fmt", "yuv420p"]
     else:
         enc_args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", "0"]
 
@@ -598,6 +608,8 @@ def build_manual_edit_ffmpeg_cmd(
         "-loglevel", "error",
         "-progress", "pipe:1",
         *inputs,
+        "-filter_threads", filter_threads,
+        "-filter_complex_threads", filter_threads,
         "-filter_complex", ";".join(fc),
         "-map", v_cur,
         "-map", a_cur,
@@ -614,15 +626,16 @@ def build_manual_edit_ffmpeg_cmd(
 
 def _pick_encoder() -> str:
     try:
-        from services.final_renderer import ffmpeg_has_amf, ffmpeg_has_nvenc, ffmpeg_has_qsv
-        if ffmpeg_has_nvenc():
-            return "h264_nvenc"
-        if ffmpeg_has_qsv():
-            return "h264_qsv"
-        if ffmpeg_has_amf():
-            return "h264_amf"
+        from services.final_renderer import select_best_h264_encoder
+
+        return select_best_h264_encoder()
     except Exception:
-        pass
+        try:
+            from services.gpu_boost import select_h264_encoder
+
+            return select_h264_encoder()
+        except Exception:
+            pass
     return "libx264"
 
 

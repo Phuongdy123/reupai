@@ -199,6 +199,33 @@ def _register_cuda_dll_dirs() -> None:
             pass
 
 
+def _whisper_cuda_workers() -> int:
+    """Scale CUDA Whisper workers from the unified GPU boost execution profile."""
+    stability = str(os.getenv("REUP_STABILITY_MODE", "")).strip().lower() in {"1", "true", "yes", "on"}
+    for mod_name in ("services.gpu_boost", "app.services.gpu_boost"):
+        try:
+            mod = __import__(mod_name, fromlist=["resolve_gpu_execution_profile"])
+            resolve_fn = getattr(mod, "resolve_gpu_execution_profile", None)
+            if callable(resolve_fn):
+                profile = resolve_fn(stability_mode=stability)
+                if isinstance(profile, dict) and "whisper_cuda_workers" in profile:
+                    return max(1, int(profile["whisper_cuda_workers"]))
+        except Exception:
+            continue
+    env_workers = _positive_int("REUP_WHISPER_CUDA_WORKERS", 0)
+    if env_workers:
+        return 1 if stability else max(1, min(4, env_workers))
+    raw_level = os.getenv("REUP_BOOST_GPU_LEVEL")
+    if raw_level is not None and raw_level.strip() != "":
+        try:
+            level = max(0, min(100, int(round(float(raw_level)))))
+        except (TypeError, ValueError):
+            level = 50 if os.getenv("REUP_BOOST_GPU", "").strip() == "1" else 0
+    else:
+        level = 50 if os.getenv("REUP_BOOST_GPU", "").strip() == "1" else 0
+    return 1 if (stability or level == 0) else 2
+
+
 def _create_model():
     """Prefer CUDA when its libraries are usable, then safely fall back to CPU."""
     _register_cuda_dll_dirs()
@@ -216,14 +243,15 @@ def _create_model():
         return WhisperModel(WHISPER_MODEL, **cpu_options)
 
     if WHISPER_DEVICE in {"auto", "cuda", "gpu"}:
+        cuda_workers = _whisper_cuda_workers()
         try:
             model = WhisperModel(
                 WHISPER_MODEL,
                 device="cuda",
                 compute_type="float16",
-                num_workers=2,
+                num_workers=cuda_workers,
             )
-            print(f"Whisper: {WHISPER_MODEL} / NVIDIA CUDA / float16")
+            print(f"Whisper: {WHISPER_MODEL} / NVIDIA CUDA / float16 (workers={cuda_workers})")
             return model
         except Exception as error:
             if WHISPER_DEVICE in {"cuda", "gpu"}:
@@ -589,7 +617,10 @@ def _prepare_speech_clarity_audio(audio_path: str) -> tuple[str, Path | None]:
             "-ar", "16000", "-ac", "1",
             str(tmp_path),
         ]
-        proc = subprocess.run(cmd, capture_output=True, timeout=60, check=False)
+        run_kwargs: dict = {"capture_output": True, "timeout": 60, "check": False}
+        if sys.platform == "win32":
+            run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run(cmd, **run_kwargs)
         if proc.returncode == 0 and tmp_path.is_file() and tmp_path.stat().st_size > 1024:
             return str(tmp_path), tmp_path
     except Exception:

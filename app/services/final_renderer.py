@@ -24,6 +24,11 @@ from functools import lru_cache
 
 from pathlib import Path
 
+try:
+    from services import gpu_boost as _gpu_boost
+except ImportError:
+    from . import gpu_boost as _gpu_boost
+
 
 
 def _detached_media_process_kwargs():
@@ -530,100 +535,9 @@ def file_ok(path):
 
 @lru_cache(maxsize=1)
 def ffmpeg_has_nvenc():
+    from services.gpu_boost import probe_h264_encoder
 
-
-
-
-
-
-
-    result = subprocess.run(
-
-
-
-        [
-
-
-
-            "ffmpeg",
-
-
-
-            "-hide_banner",
-
-
-
-            "-encoders",
-
-
-
-        ],
-
-
-
-        capture_output=True,
-
-
-
-        text=True,
-
-
-
-        encoding="utf-8",
-
-
-
-        errors="replace",
-
-
-
-        check=False,
-
-
-
-        **_detached_media_process_kwargs(),
-
-
-
-    )
-
-
-
-
-
-
-
-    text = (
-
-
-
-        (result.stdout or "")
-
-
-
-        +
-
-
-
-        (result.stderr or "")
-
-
-
-    )
-
-
-
-
-
-
-
-    return (
-
-        "h264_nvenc"
-
-        in text
-
-    )
+    return probe_h264_encoder("h264_nvenc")
 
 
 @lru_cache(maxsize=1)
@@ -638,19 +552,25 @@ def _ffmpeg_encoders_text() -> str:
             check=False,
             **_detached_media_process_kwargs(),
         )
-        return (result.stdout or "") + (result.stderr or "")
+        stdout = getattr(result, "stdout", "") or ""
+        stderr = getattr(result, "stderr", "") or ""
+        return f"{stdout}{stderr}"
     except OSError:
         return ""
 
 
 @lru_cache(maxsize=1)
 def ffmpeg_has_qsv() -> bool:
-    return "h264_qsv" in _ffmpeg_encoders_text()
+    from services.gpu_boost import probe_h264_encoder
+
+    return probe_h264_encoder("h264_qsv")
 
 
 @lru_cache(maxsize=1)
 def ffmpeg_has_amf() -> bool:
-    return "h264_amf" in _ffmpeg_encoders_text()
+    from services.gpu_boost import probe_h264_encoder
+
+    return probe_h264_encoder("h264_amf")
 
 
 def select_best_h264_encoder() -> str:
@@ -6344,7 +6264,8 @@ def _append_erase_region_ops(
 
     src_label = current if patch_input else f"{prefix}_src"
     crop_label = patch_input or f"{prefix}_crop"
-    split = [] if patch_input else [f"[{current}]split=2[{src_label}][{crop_label}]"]
+    fmt_prefix = "format=yuv420p," if format_first_input else ""
+    split = [] if patch_input else [f"[{current}]{fmt_prefix}split=2[{src_label}][{crop_label}]"]
     patch_label = f"{prefix}_patch"
     if custom_enable:
         enable_opt = f":enable='{custom_enable}'"
@@ -6370,18 +6291,16 @@ def _append_erase_region_ops(
                 *split,
                 f"[{crop_label}]crop={crop_w}:{crop_h}:{crop_x}:{crop_y},"
                 f"{inner_dl}{enable_opt},gblur=sigma={sigma_h:.1f}:sigmaV={sigma_v:.1f}{enable_opt},"
-                f"crop={bw}:{bh}:{pad_l}:{pad_t},format=yuv420p[{patch_label}]",
-                f"[{src_label}]format=yuv420p[{src_label}_420]",
-                f"[{src_label}_420][{patch_label}]overlay={bx}:{by}:format=yuv420{enable_opt}[{out_label}]",
+                f"crop={bw}:{bh}:{pad_l}:{pad_t}[{patch_label}]",
+                f"[{src_label}][{patch_label}]overlay={bx}:{by}:format=yuv420{enable_opt}[{out_label}]",
             ])
             return out_label
 
     parts.extend([
         *split,
         f"[{crop_label}]crop={bw}:{bh}:{bx}:{by},"
-        f"{_safe_boxblur_filter(bw, bh, blur_radius, blur_power)}{enable_opt},format=yuv420p[{patch_label}]",
-        f"[{src_label}]format=yuv420p[{src_label}_420]",
-        f"[{src_label}_420][{patch_label}]overlay={bx}:{by}:format=yuv420{enable_opt}[{out_label}]",
+        f"{_safe_boxblur_filter(bw, bh, blur_radius, blur_power)}{enable_opt}[{patch_label}]",
+        f"[{src_label}][{patch_label}]overlay={bx}:{by}:format=yuv420{enable_opt}[{out_label}]",
     ])
     return out_label
 
@@ -6493,6 +6412,19 @@ def build_video_filter(
 
     resolved_logo_path = get_bilibili_logo_path()
     out_geom = _resolve_output_target_geometry(video_width, video_height)
+    if out_geom:
+        eff_width = int(out_geom["target_w"])
+        eff_height = int(out_geom["target_h"])
+    elif min(video_width, video_height) < 720:
+        if video_width >= video_height:
+            eff_height = 720
+            eff_width = max(2, int(round(video_width * (720.0 / max(1, video_height)))) & ~1)
+        else:
+            eff_width = 720
+            eff_height = max(2, int(round(video_height * (720.0 / max(1, video_width)))) & ~1)
+    else:
+        eff_width = video_width
+        eff_height = video_height
     logo_layout = _get_output_logo_layout(
         video_width,
         video_height,
@@ -6500,31 +6432,16 @@ def build_video_filter(
         logo_path=resolved_logo_path,
     )
 
-    parts = []
     input_stream = "0:v"
+    parts = [f"[{input_stream}]format=yuv420p[src_420]"]
+    current = "src_420"
     erase_mode = str(BLUR_MODE or "blur").strip().lower()
+
+    erase_ops: list[tuple[str, str, int, int, int, int, int, int, tuple[float, float] | None]] = []
 
     # 1) Blur / Erase subtitle Trung goc
     if layout.get("blur_enabled", True) and width > 0 and height > 0:
-        current = _append_erase_region_ops(
-            parts,
-            input_stream,
-            erase_mode=erase_mode,
-            bx=x,
-            by=y,
-            bw=width,
-            bh=height,
-            video_width=video_width,
-            video_height=video_height,
-            blur_radius=BLUR_RADIUS,
-            blur_power=BLUR_POWER,
-            prefix="sub_main",
-            out_label="clean_sub",
-            format_first_input=True,
-        )
-    else:
-        parts.append(f"[{input_stream}]null[clean_sub]")
-        current = "clean_sub"
+        erase_ops.append(("sub_main", "clean_sub", x, y, width, height, BLUR_RADIUS, BLUR_POWER, None))
 
     # 2) Blur / Erase watermark / UID / @username
     if brand_blur_boxes:
@@ -6533,21 +6450,7 @@ def build_video_filter(
             by = int(box["y"])
             bw = int(box["width"])
             bh = int(box["height"])
-            current = _append_erase_region_ops(
-                parts,
-                current,
-                erase_mode=erase_mode,
-                bx=bx,
-                by=by,
-                bw=bw,
-                bh=bh,
-                video_width=video_width,
-                video_height=video_height,
-                blur_radius=20,
-                blur_power=3,
-                prefix=f"wm_{index}",
-                out_label=f"wm_out_{index}",
-            )
+            erase_ops.append((f"wm_{index}", f"wm_out_{index}", bx, by, bw, bh, 20, 3, None))
 
     # 2a) Blur / Erase secondary subtitle region (e.g. top-screen Chinese captions)
     if SECONDARY_SUB_BLUR and isinstance(SECONDARY_SUB_REGION, dict):
@@ -6568,21 +6471,7 @@ def build_video_filter(
         except (TypeError, ValueError):
             sbx_i = sby_i = sbw_i = sbh_i = 0
         if sbw_i > 2 and sbh_i > 2:
-            current = _append_erase_region_ops(
-                parts,
-                current,
-                erase_mode=erase_mode,
-                bx=sbx_i,
-                by=sby_i,
-                bw=sbw_i,
-                bh=sbh_i,
-                video_width=video_width,
-                video_height=video_height,
-                blur_radius=BLUR_RADIUS,
-                blur_power=BLUR_POWER,
-                prefix="sec_sub",
-                out_label="sec_sub_out",
-            )
+            erase_ops.append(("sec_sub", "sec_sub_out", sbx_i, sby_i, sbw_i, sbh_i, BLUR_RADIUS, BLUR_POWER, None))
 
     # 2b) Additional blur/delogo intervals selected in the web editor.
     for interval_index, interval in enumerate(effective_blur_intervals or [], start=1):
@@ -6599,22 +6488,72 @@ def build_video_filter(
         bh = min(bh, video_height - by)
         if end <= start or bw <= 0 or bh <= 0:
             continue
-        current = _append_erase_region_ops(
-            parts,
-            current,
-            erase_mode=erase_mode,
-            bx=bx,
-            by=by,
-            bw=bw,
-            bh=bh,
-            video_width=video_width,
-            video_height=video_height,
-            blur_radius=24,
-            blur_power=3,
-            prefix=f"interval_{interval_index}",
-            out_label=f"interval_out_{interval_index}",
-            enable_between=(start, end),
-        )
+        erase_ops.append((f"interval_{interval_index}", f"interval_out_{interval_index}", bx, by, bw, bh, 24, 3, (start, end)))
+
+    if erase_ops:
+        can_parallel_split = erase_mode != "delogo" and len(erase_ops) >= 2
+        if can_parallel_split:
+            pad = 6 if erase_mode == "inpaint" else 0
+            for i in range(len(erase_ops)):
+                ax = erase_ops[i][2] - pad
+                ay = erase_ops[i][3] - pad
+                aw = erase_ops[i][4] + 2 * pad
+                ah = erase_ops[i][5] + 2 * pad
+                for j in range(i + 1, len(erase_ops)):
+                    bx_ = erase_ops[j][2] - pad
+                    by_ = erase_ops[j][3] - pad
+                    bw_ = erase_ops[j][4] + 2 * pad
+                    bh_ = erase_ops[j][5] + 2 * pad
+                    if ax < bx_ + bw_ and ax + aw > bx_ and ay < by_ + bh_ and ay + ah > by_:
+                        can_parallel_split = False
+                        break
+                if not can_parallel_split:
+                    break
+
+        if can_parallel_split:
+            patch_inputs = [f"erase_patch_in_{idx}" for idx in range(len(erase_ops))]
+            parts.append(
+                f"[{current}]split={len(erase_ops) + 1}[erase_base]{''.join(f'[{lbl}]' for lbl in patch_inputs)}"
+            )
+            current = "erase_base"
+            for (prefix, out_label, bx, by, bw, bh, br, bp, eb), patch_in in zip(erase_ops, patch_inputs):
+                current = _append_erase_region_ops(
+                    parts,
+                    current,
+                    erase_mode=erase_mode,
+                    bx=bx,
+                    by=by,
+                    bw=bw,
+                    bh=bh,
+                    video_width=video_width,
+                    video_height=video_height,
+                    blur_radius=br,
+                    blur_power=bp,
+                    prefix=prefix,
+                    out_label=out_label,
+                    format_first_input=False,
+                    enable_between=eb,
+                    patch_input=patch_in,
+                )
+        else:
+            for prefix, out_label, bx, by, bw, bh, br, bp, eb in erase_ops:
+                current = _append_erase_region_ops(
+                    parts,
+                    current,
+                    erase_mode=erase_mode,
+                    bx=bx,
+                    by=by,
+                    bw=bw,
+                    bh=bh,
+                    video_width=video_width,
+                    video_height=video_height,
+                    blur_radius=br,
+                    blur_power=bp,
+                    prefix=prefix,
+                    out_label=out_label,
+                    format_first_input=False,
+                    enable_between=eb,
+                )
 
     # 2c) Anti-Reused Content transforms (AFTER blur/watermark so coordinates match original preview, BEFORE logo/subtitles!)
     if ANTI_REUSE_ENABLED or ANTI_REUSE_MIRROR or ANTI_REUSE_COLOR:
@@ -7736,6 +7675,7 @@ def _configure_render_audio_graph(
     seg_start: float | None = None,
     seg_dur: float | None = None,
     music_is_aligned_stem: bool = False,
+    filter_threads: str = "0",
 ) -> tuple[bool, bool]:
     """Attach optional separated original audio, voice, music, logo inputs and build audio filter graph.
 
@@ -7841,7 +7781,12 @@ def _configure_render_audio_graph(
             audio_streams.append("[music]")
 
     if not use_voice and not use_music:
-        command.extend(["-filter_threads", "0", "-filter_complex", video_filter, "-map", "[vout]"])
+        command.extend([
+            "-filter_threads", str(filter_threads),
+            "-filter_complex_threads", str(filter_threads),
+            "-filter_complex", video_filter,
+            "-map", "[vout]",
+        ])
         if not effective_source_audio:
             return False, False
         if orig_audio_idx is not None:
@@ -7883,7 +7828,12 @@ def _configure_render_audio_graph(
         filter_complex = video_filter
         has_audio = False
 
-    command.extend(["-filter_threads", "0", "-filter_complex", filter_complex, "-map", "[vout]"])
+    command.extend([
+        "-filter_threads", str(filter_threads),
+        "-filter_complex_threads", str(filter_threads),
+        "-filter_complex", filter_complex,
+        "-map", "[vout]",
+    ])
     if has_audio:
         command.extend(["-map", "[aout]"])
     return has_audio, has_audio
@@ -7947,8 +7897,23 @@ def _render_segmented_long_video(
     orig_blur_intervals = list(BLUR_INTERVALS or [])
     orig_outro_cta_start = OUTRO_CTA_START
     music_is_aligned_stem = bool(use_music and str(MUSIC_PATH or "").lower().endswith("_no_vocals.wav"))
-    use_nvenc = ffmpeg_has_nvenc()
-    parallel_workers = 2 if (use_nvenc and not _is_stability_mode() and total_chunks >= 2) else 1
+    from services.gpu_boost import resolve_gpu_execution_profile
+
+    gpu_profile = resolve_gpu_execution_profile(stability_mode=_is_stability_mode())
+    best_encoder = select_best_h264_encoder()
+    use_nvenc = best_encoder == "h264_nvenc"
+    env_workers = None
+    raw_env_workers = os.getenv("REUP_VIDEO_ENCODE_WORKERS", "").strip()
+    if raw_env_workers:
+        try:
+            env_workers = max(1, min(4, int(raw_env_workers)))
+        except ValueError:
+            env_workers = None
+    if use_nvenc and not _is_stability_mode() and total_chunks >= 2:
+        desired_workers = env_workers if env_workers is not None else int(gpu_profile["nvenc_parallel_workers"])
+        parallel_workers = min(total_chunks, max(1, desired_workers))
+    else:
+        parallel_workers = 1
 
     print()
     print("==================================")
@@ -8035,6 +8000,7 @@ def _render_segmented_long_video(
 
         cmd = [
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "warning",
+            "-threads", str(gpu_profile["ffmpeg_decode_threads"]),
             "-ss", f"{seg_start:.3f}", "-t", f"{seg_dur:.3f}", "-i", str(VIDEO_PATH),
         ]
         has_audio, needs_audio_encode = _configure_render_audio_graph(
@@ -8048,9 +8014,10 @@ def _render_segmented_long_video(
             seg_start=seg_start,
             seg_dur=seg_dur,
             music_is_aligned_stem=music_is_aligned_stem,
+            filter_threads=str(gpu_profile["ffmpeg_filter_threads"]),
         )
 
-        if use_nvenc:
+        if best_encoder == "h264_nvenc":
             cmd.extend([
                 "-c:v", "h264_nvenc",
                 "-preset", NVENC_PRESET,
@@ -8060,9 +8027,9 @@ def _render_segmented_long_video(
                 "-bf", NVENC_BFRAMES,
                 "-pix_fmt", "yuv420p",
             ])
-        elif select_best_h264_encoder() == "h264_qsv":
+        elif best_encoder == "h264_qsv":
             cmd.extend(["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "22", "-pix_fmt", "yuv420p"])
-        elif select_best_h264_encoder() == "h264_amf":
+        elif best_encoder == "h264_amf":
             cmd.extend(["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "22", "-pix_fmt", "yuv420p"])
         else:
             cpu_threads = str(max(4, min(12, int((os.cpu_count() or 6) * 0.75)))) if _is_stability_mode() else "0"
@@ -8445,10 +8412,14 @@ def render_final(region):
         logo_is_prepared=logo_is_prepared,
     )
 
+    from services.gpu_boost import resolve_gpu_execution_profile
+
+    gpu_profile = resolve_gpu_execution_profile(stability_mode=_is_stability_mode())
+
     command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "warning"]
     if PREVIEW_SECONDS:
         command.extend(["-t", str(PREVIEW_SECONDS)])
-    command.extend(["-i", str(VIDEO_PATH)])
+    command.extend(["-threads", str(gpu_profile["ffmpeg_decode_threads"]), "-i", str(VIDEO_PATH)])
 
     source_has_audio = _probe_has_audio(VIDEO_PATH)
     has_audio, needs_audio_encode = _configure_render_audio_graph(
@@ -8459,6 +8430,7 @@ def render_final(region):
         use_logo=use_logo,
         logo_path=logo_path,
         source_has_audio=source_has_audio,
+        filter_threads=str(gpu_profile["ffmpeg_filter_threads"]),
     )
 
 
@@ -8483,7 +8455,9 @@ def render_final(region):
 
 
 
-    if ffmpeg_has_nvenc():
+    best_encoder = select_best_h264_encoder()
+
+    if best_encoder == "h264_nvenc":
 
 
 
@@ -8645,6 +8619,34 @@ def render_final(region):
 
 
 
+    elif best_encoder == "h264_qsv":
+
+        print()
+        print("==================================")
+        print("FAST RENDER: INTEL QSV")
+        print("==================================")
+        command.extend([
+            "-c:v", "h264_qsv",
+            "-preset", "veryfast",
+            "-global_quality", "22",
+            "-pix_fmt", "yuv420p",
+        ])
+
+    elif best_encoder == "h264_amf":
+
+        print()
+        print("==================================")
+        print("FAST RENDER: AMD AMF")
+        print("==================================")
+        command.extend([
+            "-c:v", "h264_amf",
+            "-quality", "speed",
+            "-rc", "cqp",
+            "-qp_i", "21",
+            "-qp_p", "22",
+            "-pix_fmt", "yuv420p",
+        ])
+
     else:
 
 
@@ -8665,7 +8667,7 @@ def render_final(region):
 
 
 
-            "Khong tim thay h264_nvenc."
+            "Khong tim thay GPU encoder."
 
 
 
@@ -8738,8 +8740,7 @@ def render_final(region):
 
 
         ])
-        if _is_stability_mode():
-            command.extend(["-threads", "4"])
+        command.extend(["-threads", "4" if _is_stability_mode() else "0"])
 
 
 

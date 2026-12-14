@@ -376,15 +376,9 @@ def _find_ffmpeg() -> str | None:
 
 def _has_nvenc(ffmpeg: str) -> bool:
     try:
-        proc = subprocess.run(
-            [ffmpeg, "-hide_banner", "-encoders"],
-            capture_output=True,
-            text=True,
-            timeout=3,
-            check=False,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        return "h264_nvenc" in (proc.stdout or "")
+        from services.gpu_boost import probe_h264_encoder
+
+        return probe_h264_encoder("h264_nvenc")
     except Exception:
         return False
 
@@ -562,7 +556,24 @@ def render_recap_video(
     from services.tts import generate_tts, get_audio_duration
 
     w, h = (720, 1280) if aspect_ratio == "9:16" else (1280, 720)
-    use_nvenc = _has_nvenc(ffmpeg)
+    if _has_nvenc(ffmpeg):
+        selected_encoder = "h264_nvenc"
+    else:
+        try:
+            from services.final_renderer import select_best_h264_encoder
+
+            selected_encoder = select_best_h264_encoder()
+            if selected_encoder == "h264_nvenc":
+                selected_encoder = "libx264"
+        except Exception:
+            try:
+                from services.gpu_boost import select_h264_encoder
+
+                selected_encoder = select_h264_encoder()
+                if selected_encoder == "h264_nvenc":
+                    selected_encoder = "libx264"
+            except Exception:
+                selected_encoder = "libx264"
     output_dir.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", (title or "ai_recap").strip())[:40].strip("_") or "ai_recap"
     final_path = output_dir / f"{slug}_{int(time.time())}.mp4"
@@ -624,29 +635,42 @@ def render_recap_video(
                 f"zoompan=z='min(zoom+0.0008,1.10)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps={fps},"
                 "format=yuv420p"
             )
-            vcodec_args = (
-                ["-c:v", "h264_nvenc", "-preset", "p2", "-cq", "23"]
-                if use_nvenc
-                else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
-            )
-            cmd = [
-                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                "-loop", "1", "-i", str(framed_img),
-                "-i", str(wav_path),
-                "-vf", zoom_filter,
-                *vcodec_args,
-                "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2",
-                "-t", f"{dur:.2f}",
-                "-shortest",
-                str(seg_mp4),
-            ]
-            subprocess.run(
-                cmd,
-                check=True,
-                capture_output=True,
-                timeout=180,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
+            def _recap_vcodec_args(enc: str) -> list[str]:
+                if enc == "h264_nvenc":
+                    return ["-c:v", "h264_nvenc", "-preset", "p2", "-cq", "23", "-pix_fmt", "yuv420p"]
+                if enc == "h264_qsv":
+                    return ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "22", "-pix_fmt", "yuv420p"]
+                if enc == "h264_amf":
+                    return ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "22", "-pix_fmt", "yuv420p"]
+                return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-threads", "0", "-pix_fmt", "yuv420p"]
+
+            encoders_to_try = [selected_encoder, "libx264"] if selected_encoder != "libx264" else ["libx264"]
+            for enc_idx, enc in enumerate(encoders_to_try):
+                cmd = [
+                    ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                    "-loop", "1", "-i", str(framed_img),
+                    "-i", str(wav_path),
+                    "-vf", zoom_filter,
+                    *_recap_vcodec_args(enc),
+                    "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2",
+                    "-t", f"{dur:.2f}",
+                    "-shortest",
+                    str(seg_mp4),
+                ]
+                try:
+                    subprocess.run(
+                        cmd,
+                        check=True,
+                        capture_output=True,
+                        timeout=180,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    selected_encoder = enc
+                    break
+                except subprocess.CalledProcessError:
+                    seg_mp4.unlink(missing_ok=True)
+                    if enc_idx + 1 >= len(encoders_to_try):
+                        raise
             segment_paths.append(seg_mp4)
 
         if on_progress:
@@ -679,5 +703,5 @@ def render_recap_video(
         "relative_path": f"output/recap/{final_path.name}",
         "scenes_count": total,
         "aspect_ratio": aspect_ratio,
-        "encoder": "h264_nvenc" if use_nvenc else "libx264",
+        "encoder": selected_encoder,
     }

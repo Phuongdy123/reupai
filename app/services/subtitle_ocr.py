@@ -15,10 +15,154 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 
 _OCR = None
 _OCR_KEY = None
+
+
+def _preload_cuda_dlls_safe() -> None:
+    try:
+        from services.lama_inpainter import _preload_cuda_dlls
+
+        _preload_cuda_dlls()
+    except Exception:
+        pass
+
+
+class _RapidOcrResult:
+    __slots__ = ("json",)
+
+    def __init__(self, payload: dict):
+        self.json = payload
+
+
+class _RapidOcrAdapter:
+    """Expose PaddleOCR-compatible .predict(crop) over RapidOCR on CUDA."""
+
+    def __init__(self, engine):
+        self._engine = engine
+
+    def predict(self, crop):
+        if crop is None or getattr(crop, "size", 0) == 0:
+            return []
+        raw_items, _elapse = self._engine(crop)
+        if not raw_items:
+            return []
+        rec_texts: list[str] = []
+        rec_scores: list[float] = []
+        rec_boxes: list[list[float]] = []
+        rec_polys: list[list[list[float]]] = []
+        for entry in raw_items:
+            if not isinstance(entry, (list, tuple)) or len(entry) < 3:
+                continue
+            box_pts, text, score = entry[0], entry[1], entry[2]
+            rec_texts.append(str(text or ""))
+            try:
+                rec_scores.append(float(score))
+            except (TypeError, ValueError):
+                rec_scores.append(0.0)
+            try:
+                pts = [[float(p[0]), float(p[1])] for p in box_pts]
+                xs = [p[0] for p in pts]
+                ys = [p[1] for p in pts]
+                rec_boxes.append([min(xs), min(ys), max(xs), max(ys)])
+                rec_polys.append(pts)
+            except (TypeError, ValueError, IndexError):
+                rec_boxes.append([0.0, 0.0, 0.0, 0.0])
+                rec_polys.append([])
+        if not rec_texts:
+            return []
+        return [
+            _RapidOcrResult(
+                {
+                    "res": {
+                        "rec_texts": rec_texts,
+                        "rec_scores": rec_scores,
+                        "rec_boxes": rec_boxes,
+                        "rec_polys": rec_polys,
+                    }
+                }
+            )
+        ]
+
+
+def _extract_ort_providers(obj) -> list[str]:
+    cur = obj
+    for _ in range(4):
+        if cur is None:
+            return []
+        getter = getattr(cur, "get_providers", None)
+        if callable(getter):
+            try:
+                providers = getter()
+                return list(providers) if providers else []
+            except Exception:
+                return []
+        if hasattr(cur, "infer"):
+            cur = getattr(cur, "infer")
+        elif hasattr(cur, "session"):
+            cur = getattr(cur, "session")
+        else:
+            return []
+    return []
+
+
+def _try_init_rapidocr_cuda():
+    _preload_cuda_dlls_safe()
+    try:
+        import rapidocr_onnxruntime as rocr
+        from rapidocr_onnxruntime import RapidOCR
+
+        try:
+            engine = RapidOCR(
+                det_use_cuda=True,
+                det_model_path=None,
+                rec_use_cuda=True,
+                rec_model_path=None,
+                use_angle_cls=False,
+                text_score=0.05,
+            )
+        except (KeyError, TypeError):
+            engine = RapidOCR(det_use_cuda=True, rec_use_cuda=True, use_cls=False)
+
+        det_providers = _extract_ort_providers(
+            getattr(engine, "det_session", None) or getattr(engine, "text_detector", None)
+        )
+        rec_providers = _extract_ort_providers(
+            getattr(engine, "rec_session", None) or getattr(engine, "text_recognizer", None)
+        )
+
+        # rapidocr-onnxruntime 1.2.3 ignores rec_use_cuda in UpdateParameters; upgrade rec session to CUDA directly.
+        if "CUDAExecutionProvider" not in rec_providers and hasattr(engine, "text_recognizer"):
+            try:
+                from rapidocr_onnxruntime.ch_ppocr_v3_rec import TextRecognizer
+                from rapidocr_onnxruntime.utils import concat_model_path, read_yaml
+
+                cfg_path = Path(rocr.__file__).resolve().parent / "config.yaml"
+                if cfg_path.is_file():
+                    cfg = concat_model_path(read_yaml(str(cfg_path)))
+                    rec_cfg = dict(cfg["Rec"])
+                    rec_cfg["use_cuda"] = True
+                    engine.text_recognizer = TextRecognizer(rec_cfg)
+                    rec_providers = _extract_ort_providers(engine.text_recognizer)
+            except Exception:
+                pass
+
+        if "CUDAExecutionProvider" not in det_providers or "CUDAExecutionProvider" not in rec_providers:
+            return None
+        return _RapidOcrAdapter(engine)
+    except Exception:
+        return None
+
+
+def release_ocr_models() -> None:
+    """Free cached RapidOCR / PaddleOCR instances and reclaim memory."""
+    global _OCR, _OCR_KEY
+    _OCR = None
+    _OCR_KEY = None
+    gc.collect()
 
 
 def _paddle_language(language: str) -> str:
@@ -39,22 +183,37 @@ def _get_ocr(language: str, threads: int, use_gpu: bool):
     global _OCR, _OCR_KEY
 
     os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
-    import paddle
-    from paddleocr import PaddleOCR
-
-    try:
-        paddle.set_num_threads(max(1, min(int(threads), 8)))
-    except (AttributeError, TypeError, ValueError):
-        pass
-
+    lang_norm = str(language or "auto").lower()
     cuda_ready = False
     try:
-        cuda_ready = bool(paddle.device.is_compiled_with_cuda())
-    except (AttributeError, RuntimeError):
+        import paddle
+
         try:
-            cuda_ready = bool(paddle.is_compiled_with_cuda())
+            paddle.set_num_threads(max(1, min(int(threads), 8)))
+        except (AttributeError, TypeError, ValueError):
+            pass
+        try:
+            cuda_ready = bool(paddle.device.is_compiled_with_cuda())
         except (AttributeError, RuntimeError):
-            cuda_ready = False
+            try:
+                cuda_ready = bool(paddle.is_compiled_with_cuda())
+            except (AttributeError, RuntimeError):
+                cuda_ready = False
+    except Exception:
+        cuda_ready = False
+
+    if use_gpu and not cuda_ready and lang_norm in {"auto", "zh", "en"}:
+        rapid_key = ("rapidocr", _paddle_language(language), "cuda:0")
+        if _OCR is not None and _OCR_KEY == rapid_key:
+            return _OCR, "gpu:0"
+        rapid_ocr = _try_init_rapidocr_cuda()
+        if rapid_ocr is not None:
+            print(f"[subtitle-ocr] Đang khởi tạo RapidOCR CUDA ({rapid_key[1]}, CUDAExecutionProvider).")
+            _OCR = rapid_ocr
+            _OCR_KEY = rapid_key
+            return _OCR, "gpu:0"
+
+    from paddleocr import PaddleOCR
 
     device = "gpu:0" if use_gpu and cuda_ready else "cpu"
     key = (_paddle_language(language), device, max(1, min(int(threads), 8)))
@@ -472,14 +631,57 @@ def preview_subtitle_lines(
         # Keep interactive review responsive; users can scan subsequent ranges later.
         scan_duration = min(duration, 300.0)
         count = max(1, int(math.ceil(scan_duration * fps)))
+        supports_grab = callable(getattr(cap, "grab", None)) and callable(getattr(cap, "retrieve", None))
+        video_fps = max(1.0, float(cap.get(cv2.CAP_PROP_FPS) or 25.0))
+        prev_thumb = None
+        prev_result = None
+        current_video_frame = -1
         for index in range(count):
             at = min(index / fps, scan_duration - .01)
-            cap.set(cv2.CAP_PROP_POS_MSEC, at * 1000)
-            ok, frame = cap.read()
+            if supports_grab:
+                target_frame = max(0, int(round(at * video_fps)))
+                step_frames = target_frame - current_video_frame
+                if current_video_frame >= 0 and 0 <= step_frames <= int(video_fps * 3.0):
+                    ok = True
+                    frame = None
+                    if step_frames == 0:
+                        ok = prev_result is not None
+                    else:
+                        for _ in range(step_frames - 1):
+                            if not cap.grab():
+                                ok = False
+                                break
+                        if ok and cap.grab():
+                            ok, frame = cap.retrieve()
+                        else:
+                            ok = False
+                    current_video_frame = target_frame if ok else -1
+                else:
+                    if at > 0.0:
+                        cap.set(cv2.CAP_PROP_POS_MSEC, at * 1000)
+                    ok, frame = cap.read()
+                    current_video_frame = target_frame if ok else -1
+                if ok and frame is None and prev_result is not None:
+                    text, score = prev_result
+                    if text:
+                        detections.append({"time": at, "text": text, "confidence": score})
+                    continue
+            else:
+                cap.set(cv2.CAP_PROP_POS_MSEC, at * 1000)
+                ok, frame = cap.read()
             if not ok or frame is None:
                 continue
             crop = frame[y:y + h, x:x + w]
-            text, score = _frame_text(ocr, crop, min_confidence, pre_cropped=True)
+            if supports_grab:
+                thumb = cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), (96, 36), interpolation=cv2.INTER_AREA)
+                if prev_thumb is not None and np.any(thumb) and float(cv2.absdiff(thumb, prev_thumb).mean()) < 1.1:
+                    text, score = prev_result
+                else:
+                    text, score = _frame_text(ocr, crop, min_confidence, pre_cropped=True)
+                    prev_thumb = thumb
+                    prev_result = (text, score)
+            else:
+                text, score = _frame_text(ocr, crop, min_confidence, pre_cropped=True)
             if text:
                 detections.append({"time": at, "text": text, "confidence": score})
         lines = _merge_ocr_detections(detections, scan_duration, 1.0 / fps, merge=True, threshold=0.82)

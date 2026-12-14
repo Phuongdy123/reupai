@@ -5,7 +5,9 @@ os.environ["FLAGS_use_mkldnn"] = "0"
 import argparse
 import json
 import math
+import queue
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -113,6 +115,12 @@ class _FastOnnxTextDetector:
     """GPU DirectML / ONNXRuntime text detector compatible with PaddleOCR TextDetection.predict()."""
 
     def __init__(self, model_path: Path):
+        try:
+            from services.lama_inpainter import _preload_cuda_dlls
+
+            _preload_cuda_dlls()
+        except Exception:
+            pass
         from rapidocr_onnxruntime.ch_ppocr_v3_det.utils import DBPostProcess
         from services.migan import _create_ort_session
 
@@ -130,9 +138,9 @@ class _FastOnnxTextDetector:
         self._mean = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(1, 1, 3)
         self._inv_std = (1.0 / np.array([0.229, 0.224, 0.225], dtype=np.float32)).reshape(1, 1, 3)
 
-    def _predict_one(self, img: np.ndarray) -> _OnnxDetResult:
+    def _prepare_input(self, img: np.ndarray):
         if img is None or img.size == 0:
-            return _OnnxDetResult({"dt_polys": [], "dt_scores": []})
+            return None
         orig_h, orig_w = img.shape[:2]
         pad_bottom = max(0, 64 - orig_h)
         pad_right = max(0, 64 - orig_w)
@@ -147,11 +155,11 @@ class _FastOnnxTextDetector:
         resize_h = max(32, int(round((work_h * ratio) / 32.0) * 32))
         resize_w = max(32, int(round((work_w * ratio) / 32.0) * 32))
         resized = cv2.resize(work, (resize_w, resize_h)) if (resize_w != work_w or resize_h != work_h) else work
-
         norm = (resized.astype(np.float32) * (1.0 / 255.0) - self._mean) * self._inv_std
-        tensor = np.ascontiguousarray(norm.transpose(2, 0, 1)[None])
-        preds = self.session.run(None, {self.input_name: tensor})[0]
-        prob = preds[0, 0]
+        chw = np.ascontiguousarray(norm.transpose(2, 0, 1))
+        return orig_h, orig_w, work_h, work_w, chw
+
+    def _postprocess_prob(self, prob: np.ndarray, orig_h: int, orig_w: int, work_h: int, work_w: int) -> _OnnxDetResult:
         seg = prob > self.postprocess.thresh
         if self.postprocess.dilation_kernel is not None:
             mask = cv2.dilate(seg.astype(np.uint8), self.postprocess.dilation_kernel)
@@ -173,10 +181,57 @@ class _FastOnnxTextDetector:
             scores.append(float(raw_scores[idx]) if idx < len(raw_scores) else 0.85)
         return _OnnxDetResult({"dt_polys": polys, "dt_scores": scores})
 
+    def _predict_one(self, img: np.ndarray) -> _OnnxDetResult:
+        prepared = self._prepare_input(img)
+        if prepared is None:
+            return _OnnxDetResult({"dt_polys": [], "dt_scores": []})
+        orig_h, orig_w, work_h, work_w, chw = prepared
+        tensor = np.ascontiguousarray(chw[None])
+        preds = self.session.run(None, {self.input_name: tensor})[0]
+        return self._postprocess_prob(preds[0, 0], orig_h, orig_w, work_h, work_w)
+
     def predict(self, inputs, **_kwargs):
-        if isinstance(inputs, list):
-            return [self._predict_one(item) for item in inputs]
-        return [self._predict_one(inputs)]
+        if not isinstance(inputs, list):
+            return [self._predict_one(inputs)]
+        if not inputs:
+            return []
+        if len(inputs) == 1:
+            return [self._predict_one(inputs[0])]
+
+        results: list[_OnnxDetResult | None] = [None] * len(inputs)
+        by_shape: dict[tuple[int, int, int], list[tuple[int, tuple]]] = {}
+        for idx, img in enumerate(inputs):
+            prepared = self._prepare_input(img)
+            if prepared is None:
+                results[idx] = _OnnxDetResult({"dt_polys": [], "dt_scores": []})
+                continue
+            shape_key = prepared[4].shape
+            by_shape.setdefault(shape_key, []).append((idx, prepared))
+
+        max_batch = 8
+        for group in by_shape.values():
+            for start in range(0, len(group), max_batch):
+                chunk = group[start:start + max_batch]
+                if len(chunk) == 1:
+                    idx, (orig_h, orig_w, work_h, work_w, chw) = chunk[0]
+                    preds = self.session.run(None, {self.input_name: np.ascontiguousarray(chw[None])})[0]
+                    results[idx] = self._postprocess_prob(preds[0, 0], orig_h, orig_w, work_h, work_w)
+                    continue
+                try:
+                    batch = np.ascontiguousarray(np.stack([item[1][4] for item in chunk], axis=0))
+                    preds = self.session.run(None, {self.input_name: batch})[0]
+                    for b_idx, (orig_idx, (orig_h, orig_w, work_h, work_w, _chw)) in enumerate(chunk):
+                        results[orig_idx] = self._postprocess_prob(
+                            preds[b_idx, 0], orig_h, orig_w, work_h, work_w
+                        )
+                except Exception:
+                    for orig_idx, _ in chunk:
+                        results[orig_idx] = self._predict_one(inputs[orig_idx])
+
+        return [
+            res if res is not None else _OnnxDetResult({"dt_polys": [], "dt_scores": []})
+            for res in results
+        ]
 
 
 def _try_load_fast_onnx_detector():
@@ -778,28 +833,12 @@ def resize_for_ocr(
     )
 
 
-def detect_raw_boxes(
-    frame,
-    ocr_max_width,
+def _extract_raw_boxes_from_results(
+    results,
+    full_w: int,
+    full_h: int,
+    scale: float,
 ):
-
-    full_h, full_w = (
-        frame.shape[:2]
-    )
-
-    resized, scale = (
-        resize_for_ocr(
-            frame,
-            ocr_max_width,
-        )
-    )
-
-    detector = get_detector()
-
-    results = detector.predict(
-        resized
-    )
-
     boxes = []
 
     for result in results:
@@ -946,6 +985,36 @@ def detect_raw_boxes(
             )
 
     return boxes
+
+
+def detect_raw_boxes(
+    frame,
+    ocr_max_width,
+):
+
+    full_h, full_w = (
+        frame.shape[:2]
+    )
+
+    resized, scale = (
+        resize_for_ocr(
+            frame,
+            ocr_max_width,
+        )
+    )
+
+    detector = get_detector()
+
+    results = detector.predict(
+        resized
+    )
+
+    return _extract_raw_boxes_from_results(
+        results,
+        full_w,
+        full_h,
+        scale,
+    )
 
 
 def same_line(
@@ -1655,6 +1724,10 @@ def score_cluster(
 # DETECTOR
 # =========================================================
 
+_DEFAULT_READ_FRAME_AT = read_frame_at
+_DEFAULT_DETECT_RAW_BOXES = detect_raw_boxes
+
+
 def collect_observations(
     cap,
     times,
@@ -1665,76 +1738,169 @@ def collect_observations(
     *,
     sample_index_offset=0,
 ):
+    if not times:
+        return [], {}
+
+    indexed_times = sorted(enumerate(times), key=lambda pair: float(pair[1]))
+    supports_grab = callable(getattr(cap, "grab", None)) and callable(getattr(cap, "retrieve", None))
+    try:
+        video_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+    except Exception:
+        video_fps = 0.0
+    use_sequential_grab = supports_grab and video_fps > 0.0 and (read_frame_at is _DEFAULT_READ_FRAME_AT)
+    max_grab_frames = int(video_fps * 2.5) if use_sequential_grab else 0
+
+    def _read_sorted_frame(time_sec: float, current_frame: int, prev_frame):
+        if not use_sequential_grab:
+            return read_frame_at(cap, time_sec), -1
+        target_frame = max(0, int(round(max(0.0, float(time_sec)) * video_fps)))
+        step_frames = target_frame - current_frame
+        if current_frame >= 0 and 0 <= step_frames <= max_grab_frames:
+            if step_frames == 0 and prev_frame is not None:
+                return prev_frame, target_frame
+            ok = True
+            for _ in range(max(0, step_frames - 1)):
+                if not cap.grab():
+                    ok = False
+                    break
+            if ok and cap.grab():
+                ok, frame = cap.retrieve()
+            else:
+                ok, frame = False, None
+            return (frame if ok else None), (target_frame if ok else -1)
+        cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, float(time_sec)) * 1000.0)
+        ok, frame = cap.read()
+        return (frame if ok else None), (target_frame if ok else -1)
+
+    per_index_records: dict[int, tuple[float, object, list[dict]]] = {}
+    batch_size = 8
+
+    def _process_chunk(chunk: list[tuple[int, float, object, object, float]]) -> None:
+        if not chunk:
+            return
+        use_batch = (detect_raw_boxes is _DEFAULT_DETECT_RAW_BOXES) and len(chunk) > 1
+        batch_boxes: list[list[dict]] | None = None
+        if use_batch:
+            shapes = {item[3].shape for item in chunk}
+            if len(shapes) == 1:
+                try:
+                    detector = get_detector()
+                    results = list(detector.predict([item[3] for item in chunk]))
+                    if len(results) == len(chunk):
+                        batch_boxes = [
+                            _extract_raw_boxes_from_results(
+                                [res],
+                                item[2].shape[1],
+                                item[2].shape[0],
+                                item[4],
+                            )
+                            for res, item in zip(results, chunk)
+                        ]
+                except Exception:
+                    batch_boxes = None
+
+        for idx_in_chunk, (orig_idx, time_sec, frame, _resized, _scale) in enumerate(chunk):
+            if batch_boxes is not None:
+                raw_boxes = batch_boxes[idx_in_chunk]
+            else:
+                raw_boxes = detect_raw_boxes(frame, ocr_max_width)
+            lines = merge_boxes_to_lines(raw_boxes, frame_width, frame_height)
+            per_index_records[orig_idx] = (float(time_sec), frame, lines)
+
+    if len(indexed_times) <= 1:
+        current_frame = -1
+        prev_frame = None
+        for orig_idx, raw_time in indexed_times:
+            time_sec = float(raw_time)
+            print(f"{sample_type.upper()} {orig_idx + 1}/{len(times)} @ {time_sec:.2f}s")
+            frame, current_frame = _read_sorted_frame(time_sec, current_frame, prev_frame)
+            if frame is None:
+                continue
+            prev_frame = frame
+            resized, scale = resize_for_ocr(frame, ocr_max_width)
+            _process_chunk([(orig_idx, time_sec, frame, resized, scale)])
+    else:
+        decode_q: queue.Queue = queue.Queue(maxsize=8)
+        stop_event = threading.Event()
+        worker_errors: list[BaseException] = []
+
+        def _decode_worker() -> None:
+            current_frame = -1
+            prev_frame = None
+            try:
+                for orig_idx, raw_time in indexed_times:
+                    if stop_event.is_set():
+                        break
+                    time_sec = float(raw_time)
+                    frame, current_frame = _read_sorted_frame(time_sec, current_frame, prev_frame)
+                    if frame is None:
+                        continue
+                    prev_frame = frame
+                    resized, scale = resize_for_ocr(frame, ocr_max_width)
+                    item = (orig_idx, time_sec, frame, resized, scale)
+                    while not stop_event.is_set():
+                        try:
+                            decode_q.put(item, timeout=0.1)
+                            break
+                        except queue.Full:
+                            continue
+            except BaseException as exc:
+                worker_errors.append(exc)
+            finally:
+                while not stop_event.is_set():
+                    try:
+                        decode_q.put(None, timeout=0.1)
+                        break
+                    except queue.Full:
+                        try:
+                            decode_q.get_nowait()
+                        except queue.Empty:
+                            break
+
+        worker = threading.Thread(target=_decode_worker, daemon=True, name="subdet-decode")
+        worker.start()
+        try:
+            chunk: list[tuple[int, float, object, object, float]] = []
+            while True:
+                item = decode_q.get()
+                if item is None:
+                    if chunk:
+                        _process_chunk(chunk)
+                        chunk.clear()
+                    break
+                orig_idx, time_sec, _frame, _resized, _scale = item
+                print(f"{sample_type.upper()} {orig_idx + 1}/{len(times)} @ {time_sec:.2f}s")
+                chunk.append(item)
+                if len(chunk) >= batch_size:
+                    _process_chunk(chunk)
+                    chunk.clear()
+            if worker_errors:
+                raise worker_errors[0]
+        finally:
+            stop_event.set()
+            while True:
+                try:
+                    decode_q.get_nowait()
+                except queue.Empty:
+                    break
+            worker.join(timeout=5.0)
 
     observations = []
-
     preview_frames = {}
-
-    for index, time_sec in enumerate(
-        times
-    ):
-
-        print(
-            f"{sample_type.upper()} "
-            f"{index + 1}/{len(times)} "
-            f"@ {time_sec:.2f}s"
-        )
-
-        frame = read_frame_at(
-            cap,
-            time_sec,
-        )
-
-        if frame is None:
+    for orig_idx in range(len(times)):
+        rec = per_index_records.get(orig_idx)
+        if rec is None:
             continue
-
-        raw_boxes = detect_raw_boxes(
-            frame,
-            ocr_max_width,
-        )
-
-        lines = merge_boxes_to_lines(
-            raw_boxes,
-            frame_width,
-            frame_height,
-        )
-
+        time_sec, frame, lines = rec
         for line in lines:
+            item = dict(line)
+            item["sample_type"] = sample_type
+            item["sample_index"] = sample_index_offset + orig_idx
+            item["time"] = time_sec
+            observations.append(item)
+        preview_frames[sample_index_offset + orig_idx] = frame
 
-            item = dict(
-                line
-            )
-
-            item[
-                "sample_type"
-            ] = sample_type
-
-            item[
-                "sample_index"
-            ] = (
-                sample_index_offset
-                + index
-            )
-
-            item[
-                "time"
-            ] = float(
-                time_sec
-            )
-
-            observations.append(
-                item
-            )
-
-        preview_frames[
-            sample_index_offset
-            + index
-        ] = frame
-
-    return (
-        observations,
-        preview_frames,
-    )
+    return observations, preview_frames
 
 
 

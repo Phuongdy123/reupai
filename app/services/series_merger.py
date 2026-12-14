@@ -36,6 +36,7 @@ def _probe_duration(path: Path) -> float:
             capture_output=True,
             text=True,
             timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         data = json.loads(proc.stdout or "{}")
         return max(0.0, float(data.get("format", {}).get("duration") or 0.0))
@@ -100,24 +101,61 @@ def merge_series_videos(
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except subprocess.CalledProcessError:
-            subprocess.run(
-                [
-                    ffmpeg, "-y",
-                    "-f", "concat",
-                    "-safe", "0",
-                    "-i", str(concat_file),
-                    "-c:v", "libx264",
-                    "-preset", "fast",
-                    "-crf", "18",
-                    "-c:a", "aac",
-                    "-b:a", "192k",
-                    str(output_path),
-                ],
-                check=True,
-                capture_output=True,
-                timeout=1800,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
+            selected_encoder = "libx264"
+            try:
+                from services.final_renderer import select_best_h264_encoder
+
+                selected_encoder = select_best_h264_encoder()
+            except Exception:
+                try:
+                    from services.gpu_boost import select_h264_encoder
+
+                    selected_encoder = select_h264_encoder()
+                except Exception:
+                    selected_encoder = "libx264"
+
+            try:
+                from services.gpu_boost import resolve_gpu_execution_profile
+
+                decode_threads = str(resolve_gpu_execution_profile()["ffmpeg_decode_threads"])
+            except Exception:
+                decode_threads = "0"
+
+            def _codec_args_for(enc: str) -> list[str]:
+                if enc == "h264_nvenc":
+                    return ["-c:v", "h264_nvenc", "-preset", "p2", "-rc", "constqp", "-qp", "21", "-pix_fmt", "yuv420p"]
+                if enc == "h264_qsv":
+                    return ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "22", "-pix_fmt", "yuv420p"]
+                if enc == "h264_amf":
+                    return ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp", "-qp_i", "21", "-qp_p", "22", "-pix_fmt", "yuv420p"]
+                return ["-c:v", "libx264", "-preset", "fast", "-crf", "18", "-threads", "0", "-pix_fmt", "yuv420p"]
+
+            encoders_to_try = [selected_encoder, "libx264"] if selected_encoder != "libx264" else ["libx264"]
+            for idx, enc in enumerate(encoders_to_try):
+                try:
+                    subprocess.run(
+                        [
+                            ffmpeg, "-y",
+                            "-threads", decode_threads,
+                            "-f", "concat",
+                            "-safe", "0",
+                            "-i", str(concat_file),
+                            *_codec_args_for(enc),
+                            "-c:a", "aac",
+                            "-b:a", "192k",
+                            "-movflags", "+faststart",
+                            str(output_path),
+                        ],
+                        check=True,
+                        capture_output=True,
+                        timeout=1800,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    break
+                except subprocess.CalledProcessError:
+                    output_path.unlink(missing_ok=True)
+                    if idx + 1 >= len(encoders_to_try):
+                        raise
     finally:
         try:
             concat_file.unlink(missing_ok=True)
