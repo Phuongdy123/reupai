@@ -1,6 +1,69 @@
 export const STYLE_TEMPLATES_STORAGE_KEY = "reup.style.templates.v1";
 export const ENGINE_STYLE_TEMPLATES_KEY = "style_templates_v1";
 
+export const BUILTIN_STYLE_PRESETS = [
+  {
+    id: "builtin_anime_purple",
+    name: "Anime Tím Bo Góc (16:9)",
+    accent: "#7c3aed",
+    config: {
+      mode: "voiceover", aspect_ratio: "youtube", subtitle_style: "box", subtitle_box_color: "#7c3aed",
+      subtitle_animation: "none", subtitle_highlight_color: "#facc15", subtitle_keyword_highlight: true,
+      bilingual_burn_in: false, subtitle_y_pct: 82, voice: "Trúc Ly", audio_ducking: true, voice_enhance: "studio",
+    },
+  },
+  {
+    id: "builtin_review_karaoke",
+    name: "Review Phim Karaoke (16:9)",
+    accent: "#dc2626",
+    config: {
+      mode: "voiceover", aspect_ratio: "youtube", subtitle_style: "bold", subtitle_box_color: "#dc2626",
+      subtitle_animation: "karaoke", subtitle_highlight_color: "#facc15", subtitle_keyword_highlight: false,
+      bilingual_burn_in: false, subtitle_y_pct: 84, voice: "Hải Đăng", audio_ducking: true, voice_enhance: "studio",
+    },
+  },
+  {
+    id: "builtin_shorts_tiktok",
+    name: "Shorts TikTok Karaoke (9:16)",
+    accent: "#f59e0b",
+    config: {
+      mode: "voiceover", aspect_ratio: "shorts", subtitle_style: "bold", subtitle_box_color: "#dc2626",
+      subtitle_animation: "karaoke", subtitle_highlight_color: "#facc15", subtitle_keyword_highlight: true,
+      bilingual_burn_in: false, subtitle_y_pct: 72, voice: "Trúc Ly", audio_ducking: true, voice_enhance: "crisp",
+    },
+  },
+  {
+    id: "builtin_xianxia_jade",
+    name: "Tiên Hiệp Xanh Ngọc (16:9)",
+    accent: "#0f766e",
+    config: {
+      mode: "voiceover", aspect_ratio: "youtube", subtitle_style: "box", subtitle_box_color: "#0f766e",
+      subtitle_animation: "fade", subtitle_highlight_color: "#99f6e4", subtitle_keyword_highlight: true,
+      bilingual_burn_in: false, subtitle_y_pct: 83, voice: "Trúc Ly", audio_ducking: true, voice_enhance: "warm",
+    },
+  },
+  {
+    id: "builtin_bilingual_cinema",
+    name: "Song Ngữ Điện Ảnh (16:9)",
+    accent: "#2563eb",
+    config: {
+      mode: "subtitle", aspect_ratio: "youtube", subtitle_style: "cinema", subtitle_box_color: "#1e293b",
+      subtitle_animation: "fade", subtitle_highlight_color: "#fde047", subtitle_keyword_highlight: false,
+      bilingual_burn_in: true, subtitle_y_pct: 80, voice: "Trúc Ly",
+    },
+  },
+  {
+    id: "builtin_boss_fb",
+    name: "Tổng Tài Sang Trọng (4:5)",
+    accent: "#eab308",
+    config: {
+      mode: "voiceover", aspect_ratio: "facebook", subtitle_style: "box", subtitle_box_color: "#18181b",
+      subtitle_animation: "pop", subtitle_highlight_color: "#facc15", subtitle_keyword_highlight: true,
+      bilingual_burn_in: false, subtitle_y_pct: 78, voice: "Hải Đăng", audio_ducking: true, voice_enhance: "studio",
+    },
+  },
+];
+
 export const DEFAULT_TEMPLATE_CONFIG = {
   mode: "voiceover",
   aspect_ratio: "youtube",

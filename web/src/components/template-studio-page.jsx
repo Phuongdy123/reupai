@@ -7,6 +7,7 @@ import { ACTIVE_JOBS, EngineGate, jobVideoId, progressValue, stageLabel } from "
 import { VIETNAMESE_TTS_VOICES, playVoicePreview } from "../lib/tts-voices";
 import { releaseBillingToken, reserveBillingToken } from "../lib/billing-reserve";
 import {
+  BUILTIN_STYLE_PRESETS,
   DEFAULT_TEMPLATE_CONFIG,
   normalizeTemplateConfig,
   mergeAiSettingsIntoTemplateConfig,
@@ -211,7 +212,11 @@ export function TemplateStudioPage() {
   const [selectedBatchIds, setSelectedBatchIds] = useState(() => new Set());
   const [previewCaption, setPreviewCaption] = useState("Thấy hậu bối có bảo vật là nhăm nhe cướp?");
   const [customUrlInput, setCustomUrlInput] = useState("");
+  const [showSafeZone, setShowSafeZone] = useState(false);
+  const [karaokeWordIdx, setKaraokeWordIdx] = useState(0);
+  const [dragKind, setDragKind] = useState(null);
   const targetVideoRef = useRef(null);
+  const stageFrameRef = useRef(null);
 
   // Processing & status
   const [busyProcess, setBusyProcess] = useState(false);
@@ -601,7 +606,86 @@ export function TemplateStudioPage() {
     });
   };
 
-  const runProcessForVideos = async (targetList) => {
+  // Live Karaoke preview sweep timer
+  useEffect(() => {
+    if (config.subtitle_animation !== "karaoke") {
+      setKaraokeWordIdx(0);
+      return undefined;
+    }
+    const words = (previewCaption || "Phụ đề mẫu xem trước").trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return undefined;
+    const timer = setInterval(() => {
+      setKaraokeWordIdx((prev) => (prev + 1) % (words.length + 1));
+    }, 360);
+    return () => clearInterval(timer);
+  }, [config.subtitle_animation, previewCaption]);
+
+  // Direct drag-to-position Subtitle Y & Logo X/Y on video preview stage
+  useEffect(() => {
+    if (!dragKind) return undefined;
+    const onMove = (e) => {
+      const rect = stageFrameRef.current?.getBoundingClientRect();
+      if (!rect || !rect.width || !rect.height) return;
+      const pctX = Math.max(2, Math.min(92, ((e.clientX - rect.left) / rect.width) * 100));
+      const pctY = Math.max(8, Math.min(92, ((e.clientY - rect.top) / rect.height) * 100));
+      if (dragKind === "sub") {
+        setConfig((p) => ({ ...p, subtitle_y_pct: Math.round(pctY) }));
+      } else if (dragKind === "logo") {
+        setConfig((p) => ({
+          ...p,
+          logo_region_pct: {
+            ...(p.logo_region_pct || { width: 15, height: 9 }),
+            x: Math.round(Math.max(2, Math.min(84, pctX - (p.logo_region_pct?.width || 15) / 2))),
+            y: Math.round(Math.max(2, Math.min(88, pctY - (p.logo_region_pct?.height || 9) / 2))),
+          },
+        }));
+      }
+    };
+    const onUp = () => setDragKind(null);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [dragKind]);
+
+  const exportTemplateJson = () => {
+    const payload = {
+      name: templateName || "Mẫu Video AI ReupAI",
+      config: normalizeTemplateConfig(config),
+      exported_at: new Date().toISOString(),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(templateName || "reupai-template").replace(/[^\w\s-]/g, "").trim() || "reupai-template"}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusMessage("✓ Đã xuất file JSON Mẫu thương hiệu!");
+  };
+
+  const importTemplateJson = (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || "{}"));
+        const cfg = normalizeTemplateConfig(parsed.config || parsed);
+        setConfig(cfg);
+        if (parsed.name) setTemplateName(String(parsed.name));
+        setStatusMessage(`✓ Đã nhập mẫu “${parsed.name || file.name}” thành công!`);
+      } catch {
+        setErrorMessage("File JSON mẫu không hợp lệ.");
+      }
+    };
+    reader.readAsText(file, "utf-8");
+    event.target.value = "";
+  };
+
+  const runProcessForVideos = async (targetList, { previewSeconds = null } = {}) => {
     if (!targetList.length) {
       setErrorMessage("Hãy chọn ít nhất 1 video hoặc dán link video để xử lý theo mẫu.");
       return;
@@ -623,6 +707,9 @@ export function TemplateStudioPage() {
           targetBlurRegionPct: isCurrentPreview ? targetBlurPct : null,
           targetCustomBlurPct: isCurrentPreview ? targetCustomBlurPct : null,
         });
+        if (previewSeconds && Number(previewSeconds) > 0) {
+          payload.preview_seconds = Number(previewSeconds);
+        }
         const procRes = await client.json("/api/process", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -635,7 +722,7 @@ export function TemplateStudioPage() {
             video_id: trackedId,
             channel: procRes?.channel || vid.channel_key || vid.channel || "default",
             mode: config.mode,
-            title: vid.title || trackedId,
+            title: `${previewSeconds ? `[Thử ${previewSeconds}s] ` : ""}${vid.title || trackedId}`,
             status: "processing",
             stage: "starting",
             progress: 5,
@@ -650,7 +737,11 @@ export function TemplateStudioPage() {
     }
     setBusyProcess(false);
     if (okCount > 0) {
-      setStatusMessage(`Đã gửi xử lý ${okCount}/${targetList.length} video theo mẫu “${templateName || "hiện tại"}”! Xem tiến trình ở Thành phẩm / Lịch sử.`);
+      setStatusMessage(
+        previewSeconds
+          ? `⚡ Đã gửi chạy thử ${previewSeconds} giây kiểm tra mẫu “${templateName || "hiện tại"}”! Xem tiến trình ngay trên trang.`
+          : `Đã gửi xử lý ${okCount}/${targetList.length} video theo mẫu “${templateName || "hiện tại"}”! Xem tiến trình ở Thành phẩm / Lịch sử.`
+      );
     } else if (lastErr) {
       setErrorMessage(lastErr);
     }
@@ -825,8 +916,31 @@ export function TemplateStudioPage() {
               </div>
             </div>
 
+            {/* 6 Mẫu Pro Dựng Sẵn 1 Chạm */}
+            <div className="tpl-preset-chips">
+              {BUILTIN_STYLE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className="tpl-preset-chip"
+                  onClick={() => {
+                    setConfig((prev) => normalizeTemplateConfig({ ...prev, ...preset.config }));
+                    setTemplateName(preset.name);
+                    setStatusMessage(`✓ Đã nạp mẫu dựng sẵn “${preset.name}” — bạn có thể kéo trực tiếp chữ/logo trên video!`);
+                  }}
+                >
+                  <span className="tpl-color-dot" style={{ background: preset.accent }} />
+                  {preset.name}
+                </button>
+              ))}
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 5, marginLeft: "auto", fontSize: 11.5, cursor: "pointer", color: "#fde047" }}>
+                <input type="checkbox" checked={showSafeZone} onChange={(e) => setShowSafeZone(e.target.checked)} />
+                <span>Khung an toàn</span>
+              </label>
+            </div>
+
             <div className="tpl-stage-wrap">
-              <div className={`tpl-stage-frame ${inferVideoRatioClass(config.aspect_ratio)}`}>
+              <div ref={stageFrameRef} className={`tpl-stage-frame ${inferVideoRatioClass(config.aspect_ratio)}`}>
                 {previewStreamUrl ? (
                   <video
                     ref={targetVideoRef}
@@ -872,19 +986,62 @@ export function TemplateStudioPage() {
                 )}
 
                 <div
-                  className={`tpl-stage-sub-overlay style-${config.subtitle_style}`}
+                  className={`tpl-stage-sub-overlay is-draggable style-${config.subtitle_style}`}
                   style={previewSubStyle}
+                  title="Kéo lên / xuống để chỉnh vị trí dọc phụ đề trực tiếp"
+                  onPointerDown={(e) => { e.preventDefault(); setDragKind("sub"); }}
                 >
-                  {previewCaption || "Phụ đề mẫu xem trước"}
+                  {(() => {
+                    const txt = previewCaption || "Phụ đề mẫu xem trước";
+                    const hiColor = config.subtitle_highlight_color || "#facc15";
+                    if (config.subtitle_animation === "karaoke") {
+                      return txt.trim().split(/\s+/).map((word, wIdx) => (
+                        <span
+                          key={wIdx}
+                          style={{
+                            color: wIdx < karaokeWordIdx ? hiColor : undefined,
+                            transition: "color 140ms ease",
+                            marginRight: "0.26em",
+                            display: "inline-block",
+                          }}
+                        >
+                          {word}
+                        </span>
+                      ));
+                    }
+                    if (config.subtitle_keyword_highlight) {
+                      return txt.split(/(\b\d+(?:[.,]\d+)?%?\b|\b(?:bảo vật|bí mật|sự thật|cướp|tổng tài|thiên tài|cái kết)\b)/gi).map((part, pIdx) => (
+                        pIdx % 2 === 1
+                          ? <span key={pIdx} style={{ color: hiColor, fontWeight: 900 }}>{part}</span>
+                          : <span key={pIdx}>{part}</span>
+                      ));
+                    }
+                    return txt;
+                  })()}
+                  {config.bilingual_burn_in && (
+                    <span className="tpl-bilingual-orig">看到后辈有宝物就想抢吗？ (Phụ đề gốc song ngữ)</span>
+                  )}
                 </div>
 
                 {previewLogoStyle && (
                   <div
-                    className={`tpl-stage-logo-overlay ${config.logo_shape === "circle" ? "is-circle" : "is-rect"}`}
+                    className={`tpl-stage-logo-overlay is-draggable ${config.logo_shape === "circle" ? "is-circle" : "is-rect"}`}
                     style={previewLogoStyle}
+                    title="Kéo thả để đặt vị trí Logo tự do"
+                    onPointerDown={(e) => { e.preventDefault(); setDragKind("logo"); }}
                   >
-                    <img src={config.logo_data} alt="Logo preview" />
+                    <img src={config.logo_data} alt="Logo preview" draggable={false} />
                   </div>
+                )}
+
+                {showSafeZone && config.aspect_ratio === "shorts" && (
+                  <>
+                    <div className="tpl-safezone-box" style={{ right: "2%", top: "48%", width: "14%", height: "34%", writingMode: "vertical-rl" }}>LIKE/SHARE</div>
+                    <div className="tpl-safezone-box" style={{ left: "3%", right: "3%", bottom: "2%", height: "13%" }}>MÔ TẢ TIKTOK / SHORTS</div>
+                  </>
+                )}
+                {showSafeZone && config.aspect_ratio !== "shorts" && (
+                  <div className="tpl-safezone-box" style={{ right: "3%", bottom: "4%", width: "14%", height: "9%" }}>12:34</div>
                 )}
               </div>
             </div>
@@ -913,7 +1070,16 @@ export function TemplateStudioPage() {
           <section className="tpl-card">
             <div className="tpl-card-head">
               <h3>Phân tích Ảnh / Video Mẫu &amp; Thư viện Mẫu đã lưu</h3>
-              <span className="tpl-pill">{templates.length} mẫu đã lưu</span>
+              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                <button type="button" className="btn secondary" style={{ padding: "3px 8px", fontSize: 11 }} onClick={exportTemplateJson}>
+                  ⬇️ Xuất JSON
+                </button>
+                <label className="btn secondary" style={{ padding: "3px 8px", fontSize: 11, cursor: "pointer", margin: 0 }}>
+                  ⬆️ Nhập JSON
+                  <input type="file" accept="application/json,.json" onChange={importTemplateJson} style={{ display: "none" }} />
+                </label>
+                <span className="tpl-pill">{templates.length} mẫu đã lưu</span>
+              </div>
             </div>
 
             <div className="tpl-sample-split">
@@ -1194,6 +1360,7 @@ export function TemplateStudioPage() {
               </button>
             </div>
 
+            <div className="tpl-inspector-body">
             {inspectorTab === "sub" && (
               <>
                 <div className="tpl-field-grid">
@@ -1562,16 +1729,28 @@ export function TemplateStudioPage() {
                 </label>
               </>
             )}
+            </div>
 
             <div className="tpl-cta-stack">
-              <button
-                type="button"
-                className="btn primary"
-                disabled={busyProcess || !previewVideo}
-                onClick={() => runProcessForVideos(previewVideo ? [previewVideo] : [])}
-              >
-                {busyProcess ? "Đang gửi xử lý..." : "Xử lý ngay video đang xem trước"}
-              </button>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1.35fr", gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  disabled={busyProcess || !previewVideo}
+                  title="Chạy thử 15 giây đầu để kiểm tra chữ, màu & giọng trước khi render video dài"
+                  onClick={() => runProcessForVideos(previewVideo ? [previewVideo] : [], { previewSeconds: 15 })}
+                >
+                  ⚡ Chạy thử 15s
+                </button>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={busyProcess || !previewVideo}
+                  onClick={() => runProcessForVideos(previewVideo ? [previewVideo] : [])}
+                >
+                  {busyProcess ? "Đang gửi xử lý..." : "▶ Xử lý ngay"}
+                </button>
+              </div>
               {batchSelectedVideos.length > 0 && (
                 <button
                   type="button"
