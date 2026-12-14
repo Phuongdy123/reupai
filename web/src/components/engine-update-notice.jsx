@@ -6,6 +6,9 @@ import { newerVersion } from '../lib/engine-version';
 import { managedUpdateChannel } from '../lib/engine-update-channel.mjs';
 
 const busyStates = new Set(['checking', 'downloading', 'waiting', 'installing']);
+// Match the size limit enforced by the currently installed Local Engines.
+const MAX_AUTO_UPDATE_BYTES = 1500 * 1024 * 1024;
+
 export function EngineUpdateNotice() {
   const { version, capabilities, distribution, status, client } = useEngine();
   const managedChannel = managedUpdateChannel(distribution, capabilities);
@@ -14,9 +17,10 @@ export function EngineUpdateNotice() {
   const [requested, setRequested] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const canAutoUpdate = Boolean(capabilities?.verified_updates && release && release.size <= MAX_AUTO_UPDATE_BYTES);
   const polling = requested && release && newerVersion(release.version, version) && busyStates.has(update?.state);
   useEffect(() => {
-    if (!capabilities?.verified_updates || status !== 'connected' || requested || !release || !newerVersion(release.version, version)) return;
+    if (!canAutoUpdate || status !== 'connected' || requested || !release || !newerVersion(release.version, version)) return;
     let active = true;
     client.json('/api/updates', { timeoutMs: 8000 }).then(result => {
       if (active && ['downloading', 'waiting', 'installing'].includes(result.state)) {
@@ -24,7 +28,7 @@ export function EngineUpdateNotice() {
       }
     }).catch(() => {});
     return () => { active = false; };
-  }, [capabilities?.verified_updates, status, client, requested, release, version]);
+  }, [canAutoUpdate, status, client, requested, release, version]);
   useEffect(() => {
     if (managedChannel) return;
     let active = true;
@@ -74,9 +78,9 @@ export function EngineUpdateNotice() {
   return <section className="engine-update-notice" role="status" aria-live="polite">
     <div><strong>{completed ? 'Cập nhật thành công' : 'Có bản Local Engine mới'}</strong><p>{message}</p>{(error || update?.error) && <small>{error || update.error}</small>}</div>
     <div className="engine-update-actions">
-      {completed ? <button type="button" onClick={() => setRequested(false)}>Đóng</button> : capabilities?.verified_updates
+      {completed ? <button type="button" onClick={() => setRequested(false)}>Đóng</button> : canAutoUpdate
         ? <button type="button" disabled={running || status !== 'connected'} onClick={start}>{running ? 'Đang cập nhật…' : 'Cập nhật ngay'}</button>
-        : <a href="/api/engine/download">Tải bản mới · {Math.round(release.size / 1024 / 1024)} MB</a>}
+        : <a href="/api/engine/download">Tải bộ cài · {Math.round(release.size / 1024 / 1024)} MB</a>}
       {!completed && ['downloading', 'waiting'].includes(update?.state) && <button type="button" className="secondary" onClick={() => client.json('/api/updates/cancel', { method: 'POST' }).then(setUpdate).catch(caught => setError(caught.message))}>Hủy</button>}
       {!completed && capabilities?.verified_updates && update?.state === 'error' && <a className="secondary" href="/api/engine/download">Tải để cài thủ công</a>}
     </div>

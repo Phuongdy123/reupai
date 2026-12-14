@@ -27,3 +27,8 @@ test('version comparison offers numeric upgrades only and tolerates unknown or m
   assert.equal(newerVersion('0.2.35', '0.2.36'), false);
   for (const invalid of [null, '', '0.2', 'custom']) assert.equal(newerVersion('0.2.35', invalid), false);
 });
+test('website verifies signed full installers within the GitHub asset size limit', () => {
+  const fullInstaller = { ...release, size: 1809777303 };
+  assert.equal(verifiedRelease(signed(fullInstaller), publicKey).size, fullInstaller.size);
+  assert.throws(() => verifiedRelease(signed({ ...release, size: 2 * 1024 ** 3 }), publicKey));
+});

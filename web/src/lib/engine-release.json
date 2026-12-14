@@ -1,18 +1,18 @@
 {
   "release": {
     "format": 1,
-    "version": "0.2.71",
+    "version": "0.2.78",
     "minimumVersion": "0.2.26",
     "platform": "windows-x64",
-    "downloadUrl": "https://github.com/Phuongdy123/reupai/releases/download/v0.2.71/ReupAI-Setup-0.2.71.exe",
-    "sha256": "59e2dfdd9d63758a46099e5b418f43c47ff9224ebc8ca5f9a2fd6f5761e2cb38",
-    "size": 965291173,
+    "downloadUrl": "https://github.com/Phuongdy123/reupai/releases/download/v0.2.78/ReupAI-Setup-0.2.78.exe",
+    "sha256": "003144103301049c7332b666e90726eb96e0f31b3664b2cd1a6c4e75c4b9ee7a",
+    "size": 1809777303,
     "notes": [
-      "Mở ReupAI trong cửa sổ Desktop App tách biệt, chống ngủ nền và giữ bản Web làm nền tảng thứ 2.",
-      "Lưu kết nối TikTok/Facebook bằng Windows DPAPI dùng chung giữa Desktop App và Web, tự động làm mới token TikTok.",
-      "Tăng độ ổn định render FFmpeg và bổ sung bộ kiểm thử hồi quy render."
+      "Thumbnail Studio hỗ trợ Shorts 9:16, nền trên dưới và xuất MP4.",
+      "Sửa xác thực Facebook Page và User Access Token.",
+      "Bao gồm cập nhật Mẫu Video AI, Tự động hóa 1 Chạm và Thumbnail Studio từ nhánh main."
     ],
-    "publishedAt": "2026-12-07T04:59:33+00:00"
+    "publishedAt": "2026-12-12T18:55:37+00:00"
   },
-  "signature": "y810y3po6mURHkHyFxRk3OTWR7O12/3GOoPSryA6fS0r4xOqmvj5jVcAeO4jatd2oSg74jWL2InH+fIahHISDw=="
+  "signature": "kh9CgfjLSTN8znGkgRTjpMgJusiDtRofCswRlwM357SPdOhVs7Q/i4W4XWAutOf5hO2tYTSQBrWUA/8uInKsBw=="
 }
