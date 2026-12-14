@@ -2876,11 +2876,44 @@ def studio_recap_generate(payload: dict[str, Any], _: bool = Depends(require_tok
             style=str(payload.get("style") or "dramatic"),
             target_minutes=int(payload.get("target_minutes") or 3),
             language=str(payload.get("language") or "vi"),
+            character_lock=str(payload.get("character_lock") or ""),
+            custom_instructions=str(payload.get("custom_instructions") or ""),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc) or "Không tạo được kịch bản Review AI.") from exc
+
+
+@app.post("/api/studio/recap/rewrite-scene")
+def studio_recap_rewrite_scene(payload: dict[str, Any], _: bool = Depends(require_token)):
+    from services.ai_recap_studio import rewrite_single_scene
+
+    try:
+        return rewrite_single_scene(
+            narration=str(payload.get("narration") or ""),
+            direction=str(payload.get("direction") or "dramatic"),
+            title=str(payload.get("title") or ""),
+            style=str(payload.get("style") or "dramatic"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc) or "Không viết lại được phân đoạn.") from exc
+
+
+@app.post("/api/studio/recap/calendar")
+def studio_recap_calendar(payload: dict[str, Any], _: bool = Depends(require_token)):
+    from services.ai_recap_studio import generate_content_calendar_ai
+
+    try:
+        return generate_content_calendar_ai(
+            niche=str(payload.get("niche") or "Review Phim / Anime"),
+            days=int(payload.get("days") or 14),
+            channel_goal=str(payload.get("channel_goal") or ""),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc) or "Không lập được lịch nội dung AI.") from exc
 
 
 def _parse_time_range_seconds(time_range: str, fallback_start: float, default_len: float = 18.0) -> tuple[float, float]:
@@ -2972,6 +3005,9 @@ def studio_recap_apply(payload: dict[str, Any], _: bool = Depends(require_token)
         "gpu_boost_level": boost_level,
         "boost_gpu": boost_level > 0,
         "regenerate_voice": True,
+        "audio_ducking": bool(payload.get("audio_ducking", True)),
+        "voice_enhance": str(payload.get("voice_enhance") or "studio"),
+        "subtitle_animation": str(payload.get("subtitle_animation") or "none"),
     }
     filtered_kwargs = {k: v for k, v in req_kwargs.items() if k in ProcessRequest.model_fields and k not in {"url", "video_id", "channel", "mode"}}
     body = ProcessRequest(url=raw_url, video_id=vid, channel=ch, mode=mode, **filtered_kwargs)

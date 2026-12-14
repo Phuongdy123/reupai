@@ -106,19 +106,28 @@ export function RecapStudioPage() {
 
   const [title, setTitle] = useState("");
   const [sourceText, setSourceText] = useState("");
+  const [characterLock, setCharacterLock] = useState("");
+  const [customInstructions, setCustomInstructions] = useState("");
   const [style, setStyle] = useState("dramatic");
   const [targetMinutes, setTargetMinutes] = useState(3);
   const [loading, setLoading] = useState(false);
+  const [sceneRewriteBusy, setSceneRewriteBusy] = useState(null);
   const [error, setError] = useState("");
   const [recap, setRecap] = useState(null);
   const [copied, setCopied] = useState("");
   const [applyMode, setApplyMode] = useState("voice");
   const [applyVoice, setApplyVoice] = useState("Trúc Ly");
+  const [applyDucking, setApplyDucking] = useState(true);
+  const [applyVoiceEnhance, setApplyVoiceEnhance] = useState("studio");
+  const [applySubAnim, setApplySubAnim] = useState("karaoke");
   const [applyJob, setApplyJob] = useState(null);
 
   // 14-day content calendar state
   const [calNiche, setCalNiche] = useState("review");
+  const [calCustomNiche, setCalCustomNiche] = useState("");
   const [calDaysCount, setCalDaysCount] = useState(14);
+  const [calFilter, setCalFilter] = useState("all");
+  const [calBusy, setCalBusy] = useState(false);
   const [calendar, setCalendar] = useState([]);
 
   const loadLibraryVideos = useCallback(async () => {
@@ -177,8 +186,17 @@ export function RecapStudioPage() {
       const saved = window.localStorage.getItem("reupai:content-calendar-v1");
       if (saved) setCalendar(JSON.parse(saved));
     } catch {}
+    if (connected && client) {
+      client.json("/api/library/ui-state/content_calendar_v2").then((res) => {
+        const remote = res?.value?.days;
+        if (Array.isArray(remote) && remote.length > 0) {
+          setCalendar(remote);
+          try { window.localStorage.setItem("reupai:content-calendar-v1", JSON.stringify(remote)); } catch {}
+        }
+      }).catch(() => {});
+    }
     return () => window.removeEventListener("focus", onFocus);
-  }, [loadLibraryVideos]);
+  }, [loadLibraryVideos, connected, client]);
 
   const handleSelectVideo = async (key) => {
     setSelectedVideoKey(key);
@@ -214,6 +232,111 @@ export function RecapStudioPage() {
     try {
       window.localStorage.setItem("reupai:content-calendar-v1", JSON.stringify(next));
     } catch {}
+    if (connected && client) {
+      void client.json("/api/library/ui-state/content_calendar_v2", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ value: { days: next } }),
+      }).catch(() => {});
+    }
+  };
+
+  const generateAiCalendar = async () => {
+    const nicheLabel = calCustomNiche.trim() || (calNiche === "knowledge" ? "Kiến thức / Tài liệu thú vị" : "Review Phim / Anime");
+    if (!connected || !client) {
+      saveCalendar(buildCalendarDays(calNiche, calDaysCount));
+      return;
+    }
+    setCalBusy(true);
+    setError("");
+    try {
+      const res = await client.json("/api/studio/recap/calendar", {
+        method: "POST",
+        timeoutMs: 40000,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ niche: nicheLabel, days: calDaysCount }),
+      });
+      if (Array.isArray(res?.days) && res.days.length) {
+        saveCalendar(res.days);
+      } else {
+        saveCalendar(buildCalendarDays(calNiche, calDaysCount));
+      }
+    } catch {
+      saveCalendar(buildCalendarDays(calNiche, calDaysCount));
+    } finally {
+      setCalBusy(false);
+    }
+  };
+
+  const exportCalendarCsv = () => {
+    if (!calendar.length) return;
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [["Ngày", "Giờ vàng", "Định dạng", "Nền tảng", "Chủ đề", "Hook 3s", "Trạng thái"]];
+    calendar.forEach((d) => rows.push([d.dateLabel, d.bestTime || "18:00", d.format || "Video 16:9", d.platform || "youtube", d.topic, d.hook_3s || "", d.done ? "Đã xong" : "Chưa làm"]));
+    const csv = "\uFEFF" + rows.map((r) => r.map(esc).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `reupai-lich-${calendar.length}-ngay.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadRecapSrt = () => {
+    if (!recap?.scenes?.length) return;
+    const toSrt = (sec) => {
+      const s = Math.max(0, Math.floor(sec));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")},000`;
+    };
+    let cursor = 0;
+    const blocks = [];
+    recap.scenes.forEach((sc, idx) => {
+      const text = String(sc.narration || "").trim();
+      if (!text) return;
+      const m = String(sc.time_range || "").match(/(\d{1,2}):(\d{2}).*?(\d{1,2}):(\d{2})/);
+      const start = m ? Number(m[1]) * 60 + Number(m[2]) : cursor;
+      const end = m ? Math.max(start + 3, Number(m[3]) * 60 + Number(m[4])) : start + Math.max(4, Math.round(text.split(/\s+/).length / 3.8));
+      cursor = end + 0.2;
+      blocks.push(`${idx + 1}\n${toSrt(start)} --> ${toSrt(end)}\n${text}`);
+    });
+    const blob = new Blob(["\uFEFF" + blocks.join("\n\n") + "\n"], { type: "text/plain;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(title || "recap-script").slice(0, 40).replace(/[^\w\s-]/g, "").trim() || "recap"}_ai.srt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const updateSceneNarration = (idx, nextText) => {
+    setRecap((prev) => {
+      if (!prev) return prev;
+      const nextScenes = (prev.scenes || []).map((s, i) => (i === idx ? { ...s, narration: nextText } : s));
+      return { ...prev, scenes: nextScenes };
+    });
+  };
+
+  const rewriteSceneAt = async (idx, direction) => {
+    const sc = recap?.scenes?.[idx];
+    if (!sc?.narration || !connected || !client) return;
+    setSceneRewriteBusy(`${idx}:${direction}`);
+    try {
+      const res = await client.json("/api/studio/recap/rewrite-scene", {
+        method: "POST",
+        timeoutMs: 25000,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ narration: sc.narration, direction, title, style }),
+      });
+      if (res?.narration) updateSceneNarration(idx, res.narration);
+    } catch (err) {
+      setError(err?.message || "Không viết lại được phân đoạn này.");
+    } finally {
+      setSceneRewriteBusy(null);
+    }
   };
 
   const generateRecap = async (overrideTitle = null) => {
@@ -240,6 +363,8 @@ export function RecapStudioPage() {
           style,
           target_minutes: targetMinutes,
           language: "vi",
+          character_lock: characterLock.trim(),
+          custom_instructions: customInstructions.trim(),
         }),
       });
       setRecap(data);
@@ -258,12 +383,15 @@ export function RecapStudioPage() {
     } catch {}
   };
 
-  const openThumbnailWithRecap = () => {
-    if (recap?.thumbnail_text) {
-      try {
-        window.sessionStorage.setItem("reupai:thumb-prefill", JSON.stringify(recap.thumbnail_text));
-      } catch {}
-    }
+  const openThumbnailWithRecap = (asShorts = false) => {
+    const prefill = {
+      line1: recap?.thumbnail_text?.line1 || (recap?.titles?.[0] || title || "").slice(0, 32).toUpperCase(),
+      line2: recap?.thumbnail_text?.line2 || recap?.hook_3s || "",
+      shorts: Boolean(asShorts),
+    };
+    try {
+      window.sessionStorage.setItem("reupai:thumb-prefill", JSON.stringify(prefill));
+    } catch {}
     router.push("/studio/thumbnail");
   };
 
@@ -286,6 +414,9 @@ export function RecapStudioPage() {
           channel: picked.channel || "default",
           mode: applyMode,
           voice: applyVoice,
+          audio_ducking: applyDucking,
+          voice_enhance: applyVoiceEnhance,
+          subtitle_animation: applySubAnim,
           gpu_boost_level: 50,
           scenes: recap.scenes,
         }),
@@ -497,6 +628,27 @@ export function RecapStudioPage() {
               </label>
             </div>
 
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+              <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                <span>Khóa tên nhân vật / Thuật ngữ (tùy chọn)</span>
+                <input
+                  value={characterLock}
+                  onChange={(e) => setCharacterLock(e.target.value)}
+                  placeholder="VD: Tiêu Viêm, Dược Lão, Đấu Đế…"
+                  style={{ minHeight: "34px", padding: "0 9px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "11.5px" }}
+                />
+              </label>
+              <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
+                <span>Chỉ thị riêng cho AI (tùy chọn)</span>
+                <input
+                  value={customInstructions}
+                  onChange={(e) => setCustomInstructions(e.target.value)}
+                  placeholder="VD: Cà khịa hài hước, đặt câu hỏi cuối clip…"
+                  style={{ minHeight: "34px", padding: "0 9px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "11.5px" }}
+                />
+              </label>
+            </div>
+
             <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "12px" }}>
               <span>Phụ đề / Kịch bản gốc của video thành phẩm</span>
               <textarea
@@ -527,39 +679,79 @@ export function RecapStudioPage() {
             ) : (
               <>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-                  <strong style={{ fontSize: "14px", color: "#fca5a5" }}>
-                    {recap.used_ai ? `Đã viết lại bằng Gemini (${recap.model})` : "Kịch bản khung sẵn (kết nối Gemini để viết sâu hơn)"}
-                  </strong>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: "14px", color: "#fca5a5" }}>
+                      {recap.used_ai ? `Đã viết lại bằng AI (${recap.model})` : "Kịch bản khung sẵn (kết nối AI để viết sâu hơn)"}
+                    </strong>
+                    {typeof recap.anti_reuse_score === "number" && (
+                      <span
+                        title="Tỷ lệ từ ngữ viết mới hoàn toàn so với phụ đề gốc (≥75% an toàn tránh Reused Content)"
+                        style={{
+                          padding: "2px 8px",
+                          borderRadius: "999px",
+                          fontSize: "11px",
+                          fontWeight: 700,
+                          background: recap.anti_reuse_score >= 75 ? "rgba(34,197,94,0.16)" : (recap.anti_reuse_score >= 50 ? "rgba(245,158,11,0.18)" : "rgba(239,68,68,0.2)"),
+                          color: recap.anti_reuse_score >= 75 ? "#86efac" : (recap.anti_reuse_score >= 50 ? "#fde68a" : "#fca5a5"),
+                          border: `1px solid ${recap.anti_reuse_score >= 75 ? "rgba(34,197,94,0.4)" : "rgba(245,158,11,0.4)"}`,
+                        }}
+                      >
+                        🛡️ Độ mới Anti-Reuse: {recap.anti_reuse_score}%
+                      </span>
+                    )}
+                  </div>
                   <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                     <button
                       type="button"
                       className="btn"
                       onClick={() => copyText("script", (recap.scenes || []).map((s) => `[${s.time_range}] ${s.narration}`).join("\n\n"))}
                     >
-                      {copied === "script" ? "✓ Đã copy kịch bản" : "Copy toàn bộ lời đọc"}
+                      {copied === "script" ? "✓ Đã copy" : "Copy lời đọc"}
                     </button>
-                    <button type="button" className="btn" onClick={openThumbnailWithRecap}>
-                      Mở Thumbnail Studio
+                    <button type="button" className="btn" onClick={downloadRecapSrt}>
+                      ⬇️ Tải SRT mới
                     </button>
-                    <button type="button" className="btn" onClick={() => router.push("/outputs")}>
-                      Mở Thành phẩm
+                    <button type="button" className="btn" onClick={() => openThumbnailWithRecap(false)}>
+                      🎨 Thumbnail 16:9
+                    </button>
+                    <button type="button" className="btn" onClick={() => openThumbnailWithRecap(true)}>
+                      📱 Gửi sang Shorts 9:16
                     </button>
                   </div>
                 </div>
 
                 {/* 1-Click Re-process Selected Video with Rewritten Script */}
                 <div style={{ padding: "11px 13px", borderRadius: "10px 3px 10px 3px", border: "1px solid rgb(239 68 68 / 42%)", background: "linear-gradient(145deg, rgb(220 38 38 / 12%), rgba(17,17,20,0.9))", display: "flex", flexDirection: "column", gap: "8px" }}>
-                  <strong style={{ fontSize: "12.5px", color: "#fca5a5" }}>Áp dụng kịch bản mới này để xử lý lại chính video đã chọn</strong>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "8px", fontSize: "11.5px" }}>
+                  <strong style={{ fontSize: "12.5px", color: "#fca5a5" }}>Áp dụng kịch bản mới này để xử lý lại chính video đã chọn (Lồng giọng &amp; Vietsub Pro)</strong>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "7px", fontSize: "11.5px" }}>
                     <select value={applyMode} onChange={(e) => setApplyMode(e.target.value)} style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0b0d", color: "#f8fafc" }}>
                       <option value="voice">Lồng tiếng + Vietsub mới</option>
                       <option value="subtitle">Chỉ gắn Vietsub mới</option>
                     </select>
                     <select value={applyVoice} onChange={(e) => setApplyVoice(e.target.value)} style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0b0d", color: "#f8fafc" }}>
-                      <option value="Trúc Ly">Giọng Trúc Ly</option>
-                      <option value="Hoài My">Giọng Hoài My</option>
-                      <option value="Nam Minh">Giọng Nam Minh</option>
+                      <option value="Trúc Ly">Giọng Trúc Ly (Nữ)</option>
+                      <option value="Hải Đăng">Giọng Hải Đăng (Nam)</option>
+                      <option value="Hoài My">Giọng Hoài My (Nữ)</option>
+                      <option value="Nam Minh">Giọng Nam Minh (Nam)</option>
                     </select>
+                    <select value={applyVoiceEnhance} onChange={(e) => setApplyVoiceEnhance(e.target.value)} style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0b0d", color: "#f8fafc" }}>
+                      <option value="studio">Chất âm: Studio rõ nét</option>
+                      <option value="warm">Chất âm: Ấm kể chuyện</option>
+                      <option value="crisp">Chất âm: Sắc nét Shorts</option>
+                      <option value="none">Chất âm: Mặc định</option>
+                    </select>
+                    <select value={applySubAnim} onChange={(e) => setApplySubAnim(e.target.value)} style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0b0b0d", color: "#f8fafc" }}>
+                      <option value="karaoke">Vietsub: Karaoke CapCut</option>
+                      <option value="pop">Vietsub: Nảy chữ Pop</option>
+                      <option value="fade">Vietsub: Hiện mượt Fade</option>
+                      <option value="none">Vietsub: Tĩnh</option>
+                    </select>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "11.5px", cursor: "pointer" }}>
+                      <input type="checkbox" checked={applyDucking} onChange={(e) => setApplyDucking(e.target.checked)} style={{ accentColor: "#ef4444" }} />
+                      <span>Tự hạ nhỏ nhạc nền khi giọng AI đọc (Auto-Ducking)</span>
+                    </label>
                     <button
                       type="button"
                       className="btn primary"
@@ -716,17 +908,63 @@ export function RecapStudioPage() {
                 )}
 
                 <div>
-                  <strong style={{ fontSize: "12px", display: "block", marginBottom: "6px" }}>Kịch bản viết lại ({recap.scenes?.length || 0} phân đoạn)</strong>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+                    <strong style={{ fontSize: "12px" }}>Biên tập kịch bản trực tiếp ({recap.scenes?.length || 0} phân đoạn)</strong>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: "2px 8px", fontSize: "11px" }}
+                      onClick={() => setRecap((prev) => ({
+                        ...prev,
+                        scenes: [...(prev?.scenes || []), { index: (prev?.scenes?.length || 0) + 1, time_range: "00:00 - 00:15", narration: "", visual_cue: "Cảnh bổ sung" }],
+                      }))}
+                    >
+                      + Thêm cảnh
+                    </button>
+                  </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                    {(recap.scenes || []).map((sc, i) => (
-                      <div key={i} style={{ padding: "9px 11px", borderRadius: "9px 3px 9px 3px", border: "1px solid rgb(255 255 255 / 8%)", background: "rgb(255 255 255 / 2%)", fontSize: "12px" }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "4px", fontSize: "11px", color: "#fca5a5" }}>
-                          <strong>Cảnh #{sc.index || i + 1} · {sc.time_range}</strong>
-                          <span className="muted">{sc.visual_cue}</span>
+                    {(recap.scenes || []).map((sc, i) => {
+                      const wordCount = String(sc.narration || "").trim().split(/\s+/).filter(Boolean).length;
+                      const estSec = Math.max(1, Math.round(wordCount / 3.8));
+                      return (
+                        <div key={i} style={{ padding: "9px 11px", borderRadius: "9px 3px 9px 3px", border: "1px solid rgb(255 255 255 / 8%)", background: "rgb(255 255 255 / 2%)", fontSize: "12px", display: "flex", flexDirection: "column", gap: "6px" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px", flexWrap: "wrap", fontSize: "11px", color: "#fca5a5" }}>
+                            <strong>Cảnh #{sc.index || i + 1} · {sc.time_range} · <span className="muted" style={{ fontWeight: 500 }}>{wordCount} từ (~{estSec}s đọc)</span></strong>
+                            <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                              {[["shorter", "✂️ Ngắn hơn"], ["dramatic", "🔥 Gắt hơn"], ["funny", "😂 Hài hơn"]].map(([dir, lbl]) => (
+                                <button
+                                  key={dir}
+                                  type="button"
+                                  className="btn"
+                                  disabled={!connected || sceneRewriteBusy === `${i}:${dir}`}
+                                  onClick={() => rewriteSceneAt(i, dir)}
+                                  style={{ padding: "1px 6px", fontSize: "10px", minHeight: "22px" }}
+                                >
+                                  {sceneRewriteBusy === `${i}:${dir}` ? "…" : lbl}
+                                </button>
+                              ))}
+                              {(recap.scenes?.length || 0) > 1 && (
+                                <button
+                                  type="button"
+                                  className="btn"
+                                  style={{ padding: "1px 6px", fontSize: "10px", minHeight: "22px", color: "#fda4af" }}
+                                  onClick={() => setRecap((prev) => ({ ...prev, scenes: prev.scenes.filter((_, idx) => idx !== i) }))}
+                                >
+                                  ✕
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {sc.visual_cue && <small className="muted" style={{ fontSize: "10.5px" }}>🎬 {sc.visual_cue}</small>}
+                          <textarea
+                            rows={2}
+                            value={sc.narration || ""}
+                            onChange={(e) => updateSceneNarration(i, e.target.value)}
+                            style={{ width: "100%", padding: "6px 8px", borderRadius: "7px", border: "1px solid rgba(255,255,255,0.12)", background: "#0b0b0d", color: "#f8fafc", fontSize: "12px", lineHeight: 1.45, resize: "vertical" }}
+                          />
                         </div>
-                        <p style={{ margin: 0, lineHeight: 1.5 }}>{sc.narration}</p>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -747,74 +985,163 @@ export function RecapStudioPage() {
         <section className="panel" style={{ padding: "16px 18px", display: "flex", flexDirection: "column", gap: "12px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
             <div>
-              <h2 style={{ margin: 0 }}>Kế hoạch nội dung tự động (7–14 ngày)</h2>
-              <p className="muted" style={{ margin: "2px 0 0", fontSize: "12px" }}>Lên lịch ý tưởng đều đặn mỗi ngày · bấm 1 chạm để tìm nguồn sạch hoặc viết lại kịch bản.</p>
+              <h2 style={{ margin: 0 }}>Kế hoạch nội dung AI (7–14 ngày)</h2>
+              <p className="muted" style={{ margin: "2px 0 0", fontSize: "12px" }}>AI tự lên lịch xen kẽ Video dài 16:9 &amp; Shorts 9:16 kèm giờ vàng đăng · gắn video thành phẩm để đăng ngay.</p>
             </div>
-            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
-              <select value={calNiche} onChange={(e) => setCalNiche(e.target.value)} style={{ minHeight: "34px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}>
-                <option value="review">Ngách Review Phim / Anime</option>
-                <option value="knowledge">Ngách Kiến thức / Tài liệu</option>
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+              <input
+                value={calCustomNiche}
+                onChange={(e) => setCalCustomNiche(e.target.value)}
+                placeholder="Nhập ngách kênh (VD: Review Tiên Hiệp 3D)…"
+                style={{ minHeight: "34px", minWidth: "200px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}
+              />
+              <select value={calNiche} onChange={(e) => setCalNiche(e.target.value)} style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}>
+                <option value="review">Review Phim / Anime</option>
+                <option value="knowledge">Kiến thức / Tài liệu</option>
               </select>
-              <select value={String(calDaysCount)} onChange={(e) => setCalDaysCount(Number(e.target.value))} style={{ minHeight: "34px", padding: "0 10px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}>
+              <select value={String(calDaysCount)} onChange={(e) => setCalDaysCount(Number(e.target.value))} style={{ minHeight: "34px", padding: "0 8px", borderRadius: "8px 2px 8px 2px", border: "1px solid rgb(255 255 255 / 14%)", background: "#0d0d10", color: "#f8fafc", fontSize: "12px" }}>
                 <option value="7">7 ngày</option>
                 <option value="14">14 ngày</option>
               </select>
-              <button type="button" className="btn primary" onClick={() => saveCalendar(buildCalendarDays(calNiche, calDaysCount))}>
-                Lập kế hoạch {calDaysCount} ngày
+              <button type="button" className="btn primary" disabled={calBusy} onClick={generateAiCalendar}>
+                {calBusy ? "AI đang lập lịch…" : `🤖 AI Lập lịch ${calDaysCount} ngày`}
               </button>
+              {calendar.length > 0 && (
+                <button type="button" className="btn secondary" onClick={exportCalendarCsv}>
+                  ⬇️ Xuất CSV
+                </button>
+              )}
             </div>
           </div>
 
-          {calendar.length === 0 ? (
-            <p className="muted" style={{ fontSize: "12.5px" }}>Bấm <strong>Lập kế hoạch 14 ngày</strong> để hệ thống tự điền lịch đăng bài cho 2 tuần tới.</p>
-          ) : (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "10px" }}>
-              {calendar.map((day, idx) => (
-                <div key={day.id} style={{ padding: "10px 12px", borderRadius: "10px 3px 10px 3px", border: `1px solid ${day.done ? "rgb(239 68 68 / 50%)" : "rgb(255 255 255 / 9%)"}`, background: day.done ? "rgb(220 38 38 / 11%)" : "#111114", display: "flex", flexDirection: "column", gap: "8px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11.5px" }}>
-                    <strong style={{ color: "#fca5a5" }}>{day.dateLabel}</strong>
-                    <label style={{ display: "inline-flex", alignItems: "center", gap: "4px", cursor: "pointer", fontSize: "11px" }}>
-                      <input
-                        type="checkbox"
-                        checked={day.done}
-                        onChange={(e) => {
-                          const next = calendar.map((c, i) => (i === idx ? { ...c, done: e.target.checked } : c));
-                          saveCalendar(next);
-                        }}
-                        style={{ accentColor: "#ef4444" }}
-                      />
-                      <span>Xong</span>
-                    </label>
-                  </div>
-                  <textarea
-                    rows={2}
-                    value={day.topic}
-                    onChange={(e) => {
-                      const next = calendar.map((c, i) => (i === idx ? { ...c, topic: e.target.value } : c));
-                      saveCalendar(next);
-                    }}
-                    style={{ width: "100%", padding: "6px 7px", borderRadius: "7px 2px 7px 2px", border: "1px solid rgb(255 255 255 / 10%)", background: "#0b0b0d", color: "#f1f5f9", fontSize: "11.5px", resize: "none" }}
-                  />
-                  <div style={{ display: "flex", gap: "5px", marginTop: "auto" }}>
-                    <button
-                      type="button"
-                      className="btn"
-                      style={{ flex: 1, fontSize: "10.5px", padding: "3px 6px" }}
-                      onClick={() => { setActiveTab("recap"); generateRecap(day.topic); }}
-                    >
-                      Viết kịch bản
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      style={{ fontSize: "10.5px", padding: "3px 6px" }}
-                      onClick={() => router.push("/discover")}
-                    >
-                      Tìm nguồn
-                    </button>
+          {calendar.length > 0 && (() => {
+            const doneCount = calendar.filter((c) => c.done).length;
+            const pct = Math.round((doneCount / calendar.length) * 100);
+            return (
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap", padding: "8px 10px", borderRadius: "8px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", flex: "1 1 220px" }}>
+                  <span style={{ fontSize: "11.5px", fontWeight: 700 }}>Tiến độ: {doneCount}/{calendar.length} ngày ({pct}%)</span>
+                  <div style={{ flex: 1, maxWidth: "180px", height: "6px", borderRadius: 999, background: "rgba(255,255,255,0.1)", overflow: "hidden" }}>
+                    <div style={{ width: `${pct}%`, height: "100%", background: "linear-gradient(90deg,#dc2626,#f59e0b)", transition: "width 200ms" }} />
                   </div>
                 </div>
-              ))}
+                <div style={{ display: "flex", gap: "4px" }}>
+                  {[["all", "Tất cả"], ["todo", "Chưa làm"], ["done", "Đã xong"]].map(([fk, fl]) => (
+                    <button key={fk} type="button" style={{ ...pillBtn(calFilter === fk), padding: "3px 9px", fontSize: "11px" }} onClick={() => setCalFilter(fk)}>
+                      {fl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
+          {calendar.length === 0 ? (
+            <p className="muted" style={{ fontSize: "12.5px" }}>Nhập ngách kênh rồi bấm <strong>🤖 AI Lập lịch 14 ngày</strong> để AI tự sinh lịch đăng tối ưu cho 2 tuần tới.</p>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(245px, 1fr))", gap: "10px" }}>
+              {calendar
+                .map((day, idx) => ({ day, idx }))
+                .filter(({ day }) => (calFilter === "todo" ? !day.done : (calFilter === "done" ? day.done : true)))
+                .map(({ day, idx }) => {
+                  const linkedVideo = libraryVideos.find((v) => `${v.channel}:${v.video_id}` === day.videoKey);
+                  return (
+                    <div key={day.id} style={{ padding: "10px 12px", borderRadius: "10px 3px 10px 3px", border: `1px solid ${day.done ? "rgb(34 197 94 / 45%)" : "rgb(255 255 255 / 9%)"}`, background: day.done ? "rgb(34 197 94 / 7%)" : "#111114", display: "flex", flexDirection: "column", gap: "7px" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "11.5px", gap: "4px" }}>
+                        <strong style={{ color: "#fca5a5" }}>{day.dateLabel}</strong>
+                        <span style={{ fontSize: "10px", padding: "1px 6px", borderRadius: 4, background: "rgba(250,204,21,0.14)", color: "#fde047", fontWeight: 700 }}>
+                          🕒 {day.bestTime || "18:00"}
+                        </span>
+                        <label style={{ display: "inline-flex", alignItems: "center", gap: "4px", cursor: "pointer", fontSize: "11px" }}>
+                          <input
+                            type="checkbox"
+                            checked={day.done}
+                            onChange={(e) => {
+                              const next = calendar.map((c, i) => (i === idx ? { ...c, done: e.target.checked } : c));
+                              saveCalendar(next);
+                            }}
+                            style={{ accentColor: "#22c55e" }}
+                          />
+                          <span>Xong</span>
+                        </label>
+                      </div>
+                      <div style={{ display: "flex", gap: "4px", flexWrap: "wrap", fontSize: "10px" }}>
+                        <span style={{ padding: "1px 6px", borderRadius: 4, background: "rgba(239,68,68,0.16)", color: "#fecaca", fontWeight: 700 }}>
+                          {day.format || "Video 16:9"}
+                        </span>
+                        <span style={{ padding: "1px 6px", borderRadius: 4, background: "rgba(255,255,255,0.08)", color: "#cbd5e1", textTransform: "uppercase" }}>
+                          {day.platform || "youtube"}
+                        </span>
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={day.topic}
+                        onChange={(e) => {
+                          const next = calendar.map((c, i) => (i === idx ? { ...c, topic: e.target.value } : c));
+                          saveCalendar(next);
+                        }}
+                        style={{ width: "100%", padding: "6px 7px", borderRadius: "7px 2px 7px 2px", border: "1px solid rgb(255 255 255 / 10%)", background: "#0b0b0d", color: "#f1f5f9", fontSize: "11.5px", resize: "none" }}
+                      />
+                      {day.hook_3s && <small className="muted" style={{ fontSize: "10.5px" }}>💡 Hook: {day.hook_3s}</small>}
+                      <select
+                        value={day.videoKey || ""}
+                        onChange={(e) => {
+                          const next = calendar.map((c, i) => (i === idx ? { ...c, videoKey: e.target.value } : c));
+                          saveCalendar(next);
+                        }}
+                        style={{ minHeight: "28px", padding: "0 6px", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.12)", background: "#0b0b0d", color: "#cbd5e1", fontSize: "10.5px" }}
+                      >
+                        <option value="">Gắn video thành phẩm vào ngày này…</option>
+                        {libraryVideos.filter((v) => v.is_output).map((v) => (
+                          <option key={`${v.channel}:${v.video_id}`} value={`${v.channel}:${v.video_id}`}>{v.title || v.video_id}</option>
+                        ))}
+                      </select>
+                      <div style={{ display: "flex", gap: "5px", marginTop: "auto", flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ flex: 1, fontSize: "10.5px", padding: "3px 6px" }}
+                          onClick={() => { setActiveTab("recap"); generateRecap(day.topic); }}
+                        >
+                          Viết kịch bản
+                        </button>
+                        {linkedVideo ? (
+                          <button
+                            type="button"
+                            className="btn primary"
+                            style={{ fontSize: "10.5px", padding: "3px 7px" }}
+                            onClick={() => {
+                              const plat = day.platform || "youtube";
+                              setPublishDialogItem({
+                                platform: plat,
+                                item: {
+                                  video_id: linkedVideo.video_id,
+                                  channel: linkedVideo.channel || "default",
+                                  mode: linkedVideo.mode || "voiceover",
+                                  title: linkedVideo.title || linkedVideo.video_id,
+                                  studioTitle: day.topic,
+                                  studioDescription: day.hook_3s || day.topic,
+                                  initialScheduleMode: plat === "youtube" ? "scheduled" : "now",
+                                },
+                              });
+                            }}
+                          >
+                            🚀 Đăng
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ fontSize: "10.5px", padding: "3px 6px" }}
+                            onClick={() => router.push("/discover")}
+                          >
+                            Tìm nguồn
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
             </div>
           )}
         </section>

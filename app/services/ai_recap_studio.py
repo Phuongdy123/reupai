@@ -96,6 +96,92 @@ def _extract_json_block(text: str) -> dict[str, Any] | None:
         return None
 
 
+def compute_anti_reuse_score(source_text: str, scenes: list[dict[str, Any]]) -> int:
+    """Estimate Anti-Reuse uniqueness percentage (0..100) comparing rewritten scenes vs source SRT."""
+    rewritten = " ".join(str(s.get("narration") or "") for s in (scenes or []) if isinstance(s, dict)).strip()
+    if not rewritten:
+        return 0
+    src_clean = re.sub(r"[^\w\s]+", " ", _strip_srt_metadata(source_text).lower()).split()
+    new_clean = re.sub(r"[^\w\s]+", " ", rewritten.lower()).split()
+    if len(src_clean) < 6 or len(new_clean) < 6:
+        return 92
+    src_3 = {tuple(src_clean[i : i + 3]) for i in range(len(src_clean) - 2)}
+    new_3 = [tuple(new_clean[i : i + 3]) for i in range(len(new_clean) - 2)]
+    if not new_3:
+        return 90
+    overlap = sum(1 for g in new_3 if g in src_3)
+    uniqueness = 1.0 - (overlap / len(new_3))
+    return max(15, min(99, int(round(uniqueness * 100))))
+
+
+def _call_fast_recap_llm(prompt: str, *, temperature: float = 0.65) -> tuple[str, str]:
+    """Call Groq or Gemini with short timeouts and return (raw_text, model_label)."""
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FutureTimeout
+    from services import translator
+    from google.genai import types as genai_types
+
+    if translator._is_offline_mode():
+        return "", ""
+
+    def _invoke_model(m_name: str) -> str:
+        if translator.OAUTH_CREDENTIALS:
+            return translator._oauth_generate_content(m_name, prompt)
+        resp = translator.client.models.generate_content(
+            model=m_name,
+            contents=prompt,
+            config=genai_types.GenerateContentConfig(
+                temperature=temperature,
+                response_mime_type="application/json",
+            ),
+        )
+        return resp.text or ""
+
+    if translator._get_groq_api_key():
+        try:
+            _pool = ThreadPoolExecutor(max_workers=1)
+            fut = _pool.submit(translator._groq_generate_content, prompt)
+            try:
+                groq_out = fut.result(timeout=12.0)
+            except _FutureTimeout:
+                _pool.shutdown(wait=False, cancel_futures=True)
+                groq_out = ""
+            else:
+                _pool.shutdown(wait=False)
+            if groq_out and str(groq_out).strip():
+                return str(groq_out), "groq"
+        except Exception:
+            pass
+
+    for model in translator.GEMINI_MODELS:
+        if not model or translator._is_model_exhausted(model):
+            continue
+        if not translator.OAUTH_CREDENTIALS and translator.client is None:
+            break
+        try:
+            _pool = ThreadPoolExecutor(max_workers=1)
+            fut = _pool.submit(_invoke_model, model)
+            try:
+                text_out = fut.result(timeout=14.0)
+            except _FutureTimeout:
+                _pool.shutdown(wait=False, cancel_futures=True)
+                translator._mark_model_exhausted(model, ttl=90, permanent=False)
+                continue
+            else:
+                _pool.shutdown(wait=False)
+            if text_out and str(text_out).strip():
+                return str(text_out), model
+        except Exception as err:
+            err_low = str(err).lower()
+            if "429" in err_low or "quota" in err_low or "resource_exhausted" in err_low:
+                translator._mark_model_exhausted(model, ttl=45, permanent=False)
+            elif "503" in err_low or "unavailable" in err_low or "high demand" in err_low:
+                translator._mark_model_exhausted(model, ttl=90, permanent=False)
+            elif "404" in err_low or "not_found" in err_low:
+                translator._mark_model_exhausted(model, permanent=True)
+            continue
+    return "", ""
+
+
 def generate_recap_script(
     *,
     title: str,
@@ -103,8 +189,10 @@ def generate_recap_script(
     style: str = "dramatic",
     target_minutes: int = 3,
     language: str = "vi",
+    character_lock: str = "",
+    custom_instructions: str = "",
 ) -> dict[str, Any]:
-    """Generate an original, monetization-safe movie recap / review script via Gemini."""
+    """Generate an original, monetization-safe movie recap / review script via Gemini/Groq."""
     clean_title = (title or "").strip()
     if not clean_title and not (source_text or "").strip():
         raise ValueError("Vui lòng nhập tên phim/chủ đề hoặc dán nội dung/SRT nguồn.")
@@ -112,12 +200,15 @@ def generate_recap_script(
     style_desc = RECAP_STYLES[style_key]
     mins = max(1, min(15, int(target_minutes or 3)))
     excerpt = _strip_srt_metadata(source_text).strip()[:10000]
+    char_block = f"TÊN NHÂN VẬT / THUẬT NGỮ BẮT BUỘC GIỮ ĐÚNG: {character_lock.strip()}\n" if str(character_lock or "").strip() else ""
+    instr_block = f"CHỈ THỊ RIÊNG CỦA NGƯỜI DÙNG: {custom_instructions.strip()}\n" if str(custom_instructions or "").strip() else ""
 
     prompt = (
         "Bạn là biên kịch Review Phim & Tóm tắt video triệu view trên YouTube/TikTok.\n"
         f"Chủ đề / Tên video: {clean_title or 'Video nguồn'}\n"
         f"Phong cách kể chuyện: {style_desc}\n"
         f"Thời lượng mục tiêu: khoảng {mins} phút (ngôn ngữ đầu ra: {language}).\n"
+        f"{char_block}{instr_block}"
         "Yêu cầu BẮT BUỘC: Viết lại 100% bằng lời văn kể chuyện sáng tạo mới (không dịch nguyên văn từng câu) để tránh lỗi Reused Content YouTube.\n"
         f"Nội dung / Phụ đề gốc tham khảo:\n{excerpt or '(Chưa có phụ đề gốc — hãy xây dựng khung kịch bản cuốn hút theo tên phim/chủ đề)'}\n\n"
         "Trả về DUY NHẤT một JSON object hợp lệ với cấu trúc:\n"
@@ -134,83 +225,131 @@ def generate_recap_script(
     def _parse_recap_payload(raw_text: str, model_label: str) -> dict[str, Any] | None:
         parsed = _extract_json_block(raw_text)
         if parsed and isinstance(parsed.get("scenes"), list) and parsed["scenes"]:
+            scenes = parsed["scenes"][:12]
             return {
                 "ok": True,
                 "used_ai": True,
                 "model": model_label,
                 "style": style_key,
+                "anti_reuse_score": compute_anti_reuse_score(excerpt, scenes),
                 "hook_3s": str(parsed.get("hook_3s") or ""),
                 "titles": [str(t) for t in (parsed.get("titles") or [])[:5]],
                 "thumbnail_text": parsed.get("thumbnail_text") or {"line1": clean_title[:24].upper(), "line2": "xem ngay"},
-                "scenes": parsed["scenes"][:12],
+                "scenes": scenes,
                 "seo_description": str(parsed.get("seo_description") or ""),
                 "hashtags": [str(h) for h in (parsed.get("hashtags") or [])[:10]],
             }
         return None
 
     try:
-        from services import translator
-        from google.genai import types as genai_types
-
-        if translator._is_offline_mode():
-            return _fallback_recap(clean_title, excerpt, style_key, mins)
-
-        from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FutureTimeout
-
-        def _invoke_model(m_name: str) -> str:
-            if translator.OAUTH_CREDENTIALS:
-                return translator._oauth_generate_content(m_name, prompt)
-            resp = translator.client.models.generate_content(
-                model=m_name,
-                contents=prompt,
-                config=genai_types.GenerateContentConfig(
-                    temperature=0.65,
-                    response_mime_type="application/json",
-                ),
-            )
-            return resp.text or ""
-
-        for model in translator.GEMINI_MODELS:
-            if not model or translator._is_model_exhausted(model):
-                continue
-            if not translator.OAUTH_CREDENTIALS and translator.client is None:
-                break
-            try:
-                _pool = ThreadPoolExecutor(max_workers=1)
-                fut = _pool.submit(_invoke_model, model)
-                try:
-                    text_out = fut.result(timeout=14.0)
-                except _FutureTimeout:
-                    _pool.shutdown(wait=False, cancel_futures=True)
-                    translator._mark_model_exhausted(model, ttl=90, permanent=False)
-                    continue
-                else:
-                    _pool.shutdown(wait=False)
-                result = _parse_recap_payload(text_out, model)
-                if result:
-                    return result
-            except Exception as err:
-                err_low = str(err).lower()
-                if "429" in err_low or "quota" in err_low or "resource_exhausted" in err_low:
-                    translator._mark_model_exhausted(model, ttl=45, permanent=False)
-                elif "503" in err_low or "unavailable" in err_low or "high demand" in err_low:
-                    translator._mark_model_exhausted(model, ttl=90, permanent=False)
-                elif "404" in err_low or "not_found" in err_low:
-                    translator._mark_model_exhausted(model, permanent=True)
-                continue
-
-        if translator._get_groq_api_key():
-            try:
-                groq_out = translator._groq_generate_content(prompt)
-                result = _parse_recap_payload(groq_out, "groq")
-                if result:
-                    return result
-            except Exception:
-                pass
+        raw_out, model_label = _call_fast_recap_llm(prompt, temperature=0.65)
+        if raw_out:
+            result = _parse_recap_payload(raw_out, model_label)
+            if result:
+                return result
     except Exception:
         pass
+    fb = _fallback_recap(clean_title, excerpt, style_key, mins)
+    fb["anti_reuse_score"] = compute_anti_reuse_score(excerpt, fb.get("scenes") or [])
+    return fb
 
-    return _fallback_recap(clean_title, excerpt, style_key, mins)
+
+SCENE_REWRITE_DIRECTIONS: dict[str, str] = {
+    "shorter": "Rút gọn thật súc tích (giảm ~35% số từ) để giọng AI đọc nhanh gọn, giữ nguyên ý chính.",
+    "dramatic": "Viết lại kịch tính, gay cấn, tạo cao trào nghẹt thở và gây tò mò mạnh.",
+    "funny": "Viết lại hài hước, cà khịa thông minh, ngôn ngữ trẻ trung cuốn hút kiểu review triệu view.",
+    "curious": "Viết lại theo kiểu bỏ lửng gây tò mò (cliffhanger), kéo người xem muốn xem tiếp ngay.",
+}
+
+
+def rewrite_single_scene(
+    *,
+    narration: str,
+    direction: str = "dramatic",
+    title: str = "",
+    style: str = "dramatic",
+) -> dict[str, Any]:
+    """Rewrite a single recap scene narration according to a quick creator direction."""
+    text = str(narration or "").strip()
+    if not text:
+        raise ValueError("Phân đoạn chưa có lời đọc để viết lại.")
+    dir_key = direction if direction in SCENE_REWRITE_DIRECTIONS else "dramatic"
+    prompt = (
+        "Bạn là biên kịch Review Phim tiếng Việt chuyên nghiệp.\n"
+        f"Phim / Chủ đề: {title or 'Video Review'}\n"
+        f"Yêu cầu chỉnh sửa phân đoạn: {SCENE_REWRITE_DIRECTIONS[dir_key]}\n"
+        f"Lời đọc hiện tại:\n{text}\n\n"
+        'Trả về DUY NHẤT 1 JSON hợp lệ: {"narration": "Lời đọc tiếng Việt mới tự nhiên, không markdown, không giải thích"}'
+    )
+    raw_out, model_label = _call_fast_recap_llm(prompt, temperature=0.7)
+    parsed = _extract_json_block(raw_out) if raw_out else None
+    new_text = str((parsed or {}).get("narration") or "").strip()
+    if not new_text:
+        if dir_key == "shorter":
+            words = text.split()
+            new_text = " ".join(words[: max(8, int(len(words) * 0.65))]) + ("." if len(words) > 10 else "")
+        else:
+            new_text = text
+    return {"ok": True, "narration": new_text, "model": model_label or "local"}
+
+
+def generate_content_calendar_ai(
+    *,
+    niche: str = "Review Phim / Anime",
+    days: int = 14,
+    channel_goal: str = "",
+) -> dict[str, Any]:
+    """Generate a real AI 7-14 day content calendar with best posting times, formats (16:9 / Shorts), and hooks."""
+    from datetime import datetime, timedelta
+
+    total = 7 if int(days or 14) <= 7 else 14
+    clean_niche = str(niche or "").strip() or "Review Phim / Anime"
+    now = datetime.now()
+    weekdays = ["Th 2", "Th 3", "Th 4", "Th 5", "Th 6", "Th 7", "CN"]
+    best_times = ["11:30", "18:00", "20:30"]
+
+    prompt = (
+        "Bạn là chuyên gia chiến lược kênh YouTube/TikTok/Facebook Reels tại Việt Nam.\n"
+        f"Ngách / Chủ đề kênh: {clean_niche}\n"
+        + (f"Mục tiêu kênh: {channel_goal.strip()}\n" if str(channel_goal or "").strip() else "")
+        + f"Hãy lập kế hoạch nội dung {total} ngày liên tiếp (xen kẽ hợp lý giữa Video dài 16:9 và Shorts 9:16 hút đề xuất).\n"
+        "Trả về DUY NHẤT 1 JSON hợp lệ:\n"
+        '{"days": [{"day": 1, "format": "Video 16:9", "platform": "youtube", "best_time": "18:00", "topic": "Tiêu đề ý tưởng CTR hấp dẫn bằng tiếng Việt", "hook_3s": "Câu mở đầu 3 giây"}]}'
+    )
+    raw_out, model_label = _call_fast_recap_llm(prompt, temperature=0.72)
+    parsed = _extract_json_block(raw_out) if raw_out else None
+    ai_days = parsed.get("days") if isinstance(parsed, dict) and isinstance(parsed.get("days"), list) else []
+
+    fallback_topics = [
+        f"{clean_niche}: Tập mở màn gây bão với cú twist phút cuối",
+        f"Shorts 45s: Khoảnh khắc đỉnh cao nhất của {clean_niche}",
+        f"Tóm tắt nhanh {clean_niche} — Bí mật không ai ngờ tới",
+        f"Top 3 tình tiết vả mặt cực đã trong {clean_niche}",
+        f"Shorts: 30 giây giải mã nhân vật bí ẩn nhất",
+        f"Review trọn bộ {clean_niche} — Cái kết khiến người xem sững sờ",
+        f"Hậu trường & chi tiết ẩn 99% người xem bỏ lỡ",
+    ]
+    items = []
+    for idx in range(total):
+        dt = now + timedelta(days=idx)
+        date_label = f"{weekdays[dt.weekday()]}, {dt.day:02d}/{dt.month:02d}"
+        src = ai_days[idx] if idx < len(ai_days) and isinstance(ai_days[idx], dict) else {}
+        fmt = str(src.get("format") or ("Shorts 9:16" if idx % 2 == 1 else "Video 16:9"))
+        plat = str(src.get("platform") or ("tiktok" if "Shorts" in fmt and idx % 4 == 3 else "youtube")).lower()
+        if plat not in {"youtube", "facebook", "tiktok"}:
+            plat = "youtube"
+        items.append({
+            "id": f"day-{idx + 1}-{int(dt.timestamp())}",
+            "dateLabel": date_label,
+            "bestTime": str(src.get("best_time") or best_times[idx % len(best_times)]),
+            "format": fmt,
+            "platform": plat,
+            "topic": str(src.get("topic") or fallback_topics[idx % len(fallback_topics)]).strip(),
+            "hook_3s": str(src.get("hook_3s") or "").strip(),
+            "videoKey": "",
+            "done": False,
+        })
+    return {"ok": True, "used_ai": bool(ai_days), "model": model_label or "template", "days": items}
 
 
 # ---------------------------------------------------------------------------

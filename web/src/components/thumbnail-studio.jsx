@@ -197,6 +197,7 @@ export function ThumbnailStudio() {
         const parsed = JSON.parse(raw);
         if (parsed?.line1) setLine1(String(parsed.line1));
         if (parsed?.line2) setLine2(String(parsed.line2));
+        if (parsed?.shorts) setShorts(true);
         window.sessionStorage.removeItem("reupai:thumb-prefill");
       }
     } catch {}
