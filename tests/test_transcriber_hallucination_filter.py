@@ -75,6 +75,37 @@ class TranscriberHallucinationAndTranslatorTests(unittest.TestCase):
         )
         self.assertIn("仙女下凡", prompt)
         self.assertIn("Cutting a dough", prompt)
+        self.assertIn("白菜=cải thảo", prompt)
+        self.assertIn("生瓜蛋/生瓜蛋子=dưa non/dưa sống", prompt)
+
+    def test_filters_repetitive_non_laughter_sfx_and_clamps_stretched_timestamps(self):
+        self.assertTrue(
+            transcriber._is_hallucinated_or_music_segment(
+                SimpleNamespace(start=48.97, end=50.01, text="东东东东东")
+            )
+        )
+        self.assertFalse(
+            transcriber._is_hallucinated_or_music_segment(
+                SimpleNamespace(start=12.0, end=13.5, text="哈哈哈哈哈")
+            )
+        )
+        s, e = transcriber._tighten_segment_timestamps(30.94, 47.57, "一共你订东西", prev_end=30.54)
+        self.assertLessEqual(e - s, 4.0)
+        self.assertAlmostEqual(e, 47.57, places=2)
+
+    def test_polish_translated_line_fixes_meme_food_and_vietnamese_stutter(self):
+        self.assertEqual(
+            translator._polish_translated_line("Dưa chuột muối đâu rồi?", "生瓜蛋呢", "vi"),
+            "Dưa non đâu rồi?",
+        )
+        self.assertEqual(
+            translator._polish_translated_line("Bắp cải đây.", "Number白菜", "vi"),
+            "Cải thảo đây.",
+        )
+        self.assertEqual(
+            translator._polish_translated_line("Tôi mới khó khăn lắm mới nấu ăn một lần.", "我好不容易炒一次菜", "vi"),
+            "Tôi khó khăn lắm mới nấu ăn một lần.",
+        )
 
 
 if __name__ == "__main__":

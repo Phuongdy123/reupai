@@ -97,7 +97,9 @@ TONE_PRESET_PROMPTS = {
 BUILTIN_VI_NATURAL_GLOSSARY = (
     "火鸡面=mì cay | 外卖=đồ ăn ship/đồ ăn đặt | 宿舍=ký túc xá | 室友=bạn cùng phòng | "
     "大排档=quán nhậu vỉa hè | 奶茶=trà sữa | 社死=quê độ/đội quần | 离谱=vô lý hết sức | "
-    "破防=tức điên/vỡ trận | 救大命=trời ơi cứu mạng | 霸总=tổng tài"
+    "破防=tức điên/vỡ trận | 救大命=trời ơi cứu mạng | 霸总=tổng tài | "
+    "白菜=cải thảo | 包菜/卷心菜=bắp cải | 生瓜蛋/生瓜蛋子=dưa non/dưa sống | "
+    "吸铁石=nam châm | 太客气了=khách sáo quá rồi/chu đáo quá rồi"
 )
 
 GENRE_DOMAIN_PROFILES: dict[str, dict] = {
@@ -909,7 +911,7 @@ A. SỬA LỖI NGHE NHẦM ĐỒNG ÂM CỦA WHISPER (ASR HOMOPHONE REPAIR):
 B. DỊCH CHUẨN SÁT NGHĨA & TỰ NHIÊN (CHUẨN VIETSUB / LỒNG TIẾNG):
    - {tone_instruction}
    - Từ điển Việt hóa mặc định (tránh dịch sai nghĩa): {BUILTIN_VI_NATURAL_GLOSSARY}
-   - Dịch đủ ý, đúng cấu trúc câu tiếng Việt tự nhiên; KHÔNG thêm thắt tình tiết, KHÔNG chêm tiếng lóng hoặc lời bình không tồn tại trong câu gốc.
+   - Dịch đủ ý, đúng cấu trúc câu tiếng Việt tự nhiên; KHÔNG thêm thắt tình tiết, KHÔNG chêm tiếng lóng hoặc lời bình không tồn tại trong câu gốc; TRÁNH dịch từng chữ cứng kiểu Trung-Việt (vd: "这些菜太客气了吧" -> "Làm nhiều món thế, khách sáo quá rồi đấy!", không dịch "Mấy món này khách sáo quá"), TRÁNH lặp từ dư thừa (vd: không viết "tôi mới khó khăn lắm mới..." -> viết "khó khăn lắm tôi mới..."), và KHÔNG phiên âm cơ học tiếng gõ/hiệu ứng âm thanh ("东东东东东"/"咚咚咚" -> tiếng gõ hoặc bỏ qua nếu chỉ là nhịp nền).
    - CẤM LẶP VẾ GIỮA 2 ID LIÊN TIẾP: Khi 1 câu bị Whisper cắt làm 2 ID liên tiếp (vd ID 11 "我就要把这只情蛊" và ID 12 "从嘴巴里塞进去"), mỗi ID CHỈ dịch đúng phần chữ có trong ID đó để ghép nối tự nhiên, TUYỆT ĐỐI KHÔNG dịch lấn trước vế của ID sau vào ID trước (tránh lặp lại cùng một cụm từ ở 2 câu liền nhau!).
    - Thán từ ngắn ("哇", "啊", "喂", "哦") dịch gọn và đúng sắc thái gốc ("Oa", "Á", "Này", "Ồ"), không thêm câu dài dòng.
 """
@@ -2106,6 +2108,21 @@ def _polish_translated_line(text: str, original_text: str = "", target_language:
         if original_text and ("琴鼓" in original_text or "迷琴骨" in original_text or "琴骨" in original_text):
             cleaned = re.sub(r"\bCầm Cổ\b", "Tình Cổ", cleaned)
             cleaned = re.sub(r"\bcầm cổ\b", "tình cổ", cleaned)
+        # Fix common Chinese-to-Vietnamese meme/food mistranslations
+        if original_text and "生瓜蛋" in original_text:
+            cleaned = re.sub(r"\bdưa chuột muối\b", "dưa non", cleaned)
+            cleaned = re.sub(r"\bDưa chuột muối\b", "Dưa non", cleaned)
+        if original_text and "白菜" in original_text and "包菜" not in original_text and "卷心菜" not in original_text:
+            cleaned = re.sub(r"\bbắp cải\b", "cải thảo", cleaned)
+            cleaned = re.sub(r"\bBắp cải\b", "Cải thảo", cleaned)
+        # Fix mechanical Vietnamese LLM stutters (e.g. "Tôi mới khó khăn lắm mới...")
+        cleaned = re.sub(
+            r"\b(tôi|anh|em|cậu|bạn|tao|mình|hắn|nó|cô ấy|anh ấy)\s+mới\s+(khó khăn lắm|vất vả lắm|chật vật lắm)\s+mới\b",
+            r"\1 \2 mới",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        cleaned = re.sub(r"\b(mới|đã|là|của)\s+\1\b", r"\1", cleaned, flags=re.IGNORECASE)
     return cleaned
 
 

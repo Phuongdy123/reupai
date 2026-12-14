@@ -326,7 +326,7 @@ def _tighten_segment_timestamps(segment_start: float, segment_end: float, text: 
     # 2. Safety clamp: if a short sentence still spans way too much leading silence (e.g. 00:00 -> 00:11 for 5 chars),
     # shift start closer to where speech ends so silent intro (00:00 -> 00:05+) stays completely empty.
     max_natural = _estimate_max_speech_duration(text)
-    if (end - start) > (max_natural + 2.5):
+    if (end - start) > (max_natural + 1.8):
         start = max(prev_end, end - max_natural)
 
     return round(start, 3), round(max(start + 0.1, end), 3)
@@ -399,6 +399,10 @@ _BGM_MEME_PATTERNS = (
 )
 
 
+_REPEATED_CJK_SFX_RE = re.compile(r"^([\u4e00-\u9fff])\1{3,}$")
+_REAL_LAUGH_OR_EXCLAMATION_CHARS = set("哈嘻嘿呵呜哇啊哦诶嗯")
+
+
 def _is_hallucinated_or_music_segment(segment) -> bool:
     """Filter obvious Whisper music/silence hallucinations while preserving real speech."""
     txt = str(getattr(segment, "text", "") or "").strip()
@@ -410,6 +414,11 @@ def _is_hallucinated_or_music_segment(segment) -> bool:
     if low in _WHISPER_HALLUCINATION_EXACT or txt.lower() in _WHISPER_HALLUCINATION_EXACT:
         return True
     if any(marker in low for marker in ("amara.org", "请不吝点赞", "字幕由")):
+        return True
+    # Drop repetitive non-laughter SFX/beat hallucinations (e.g. "东东东东东", "咚咚咚咚咚")
+    compact_txt = re.sub(r"[\s.,!?~。，！？]+", "", txt)
+    rep_match = _REPEATED_CJK_SFX_RE.match(compact_txt)
+    if rep_match and rep_match.group(1) not in _REAL_LAUGH_OR_EXCLAMATION_CHARS:
         return True
 
     no_speech = getattr(segment, "no_speech_prob", None)
