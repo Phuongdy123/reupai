@@ -8,7 +8,7 @@ import { ErrorMessage, Loading, Notice, modeLabel } from "./library-ui";
 import { OutputTranscriptEditor } from "./output-transcript-editor";
 import { OutputYoutubeActions } from "./output-youtube-actions";
 import { VIETNAMESE_TTS_VOICES, playVoicePreview } from "../lib/tts-voices";
-import { openCapCutManualEditor } from "./capcut-manual-editor";
+import { openCapCutManualEditor } from "../lib/capcut-events";
 
 const cleanRect = (value) => {
   if (!value || !["x", "y", "width", "height"].every((key) => Number.isFinite(Number(value[key])))) return null;

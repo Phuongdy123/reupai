@@ -1,12 +1,14 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createClient } from "../lib/supabase/client";
 import { localEngineClient } from "../lib/local-engine-client";
 import { youtubeRequest } from "../lib/youtube-client";
-import { YoutubePublishDialog } from "./youtube-publish-dialog";
-import { SocialPublishDialog } from "./social-publish-dialog";
+
+const YoutubePublishDialog = dynamic(() => import("./youtube-publish-dialog").then((m) => m.YoutubePublishDialog), { ssr: false });
+const SocialPublishDialog = dynamic(() => import("./social-publish-dialog").then((m) => m.SocialPublishDialog), { ssr: false });
 
 export const PLATFORM_ORDER = ["youtube", "facebook", "tiktok"];
 

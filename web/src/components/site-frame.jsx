@@ -1,15 +1,17 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
-import { AppShell } from "./app-shell";
 import { EngineProvider } from "./engine-provider";
 import { FeedbackProvider } from "./feedback-provider";
 import { BillingProvider } from "./billing-provider";
 import { ClickBurst } from "./click-burst";
 import { ChunkRecovery } from "./chunk-recovery";
-import { SupportChatWidget } from "./support-chat-widget";
 import { WorkspaceTheme } from "./workspace-theme";
 import { GUEST_WORKSPACE_ROUTES } from "../lib/workspace-routes.mjs";
+
+const AppShell = dynamic(() => import("./app-shell").then((m) => m.AppShell), { ssr: false });
+const SupportChatWidget = dynamic(() => import("./support-chat-widget").then((m) => m.SupportChatWidget), { ssr: false });
 
 const PUBLIC_ROUTES = new Set(["/", ...GUEST_WORKSPACE_ROUTES, "/sign-in", "/sign-up", "/pending", "/plans", "/terms", "/privacy", "/local-engine"]);
 

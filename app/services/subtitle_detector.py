@@ -4,7 +4,6 @@ os.environ["FLAGS_use_mkldnn"] = "0"
 
 import argparse
 import json
-import math
 import queue
 import re
 import threading

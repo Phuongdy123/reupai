@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { DEFAULT_SHORTS_THEME } from "../lib/shorts-theme-defaults";
 
 const STORAGE_KEY = "reupai:shorts-themes-v1";
 
@@ -92,12 +93,7 @@ export const BUILTIN_SHORTS_THEMES = [
   },
 ];
 
-export const DEFAULT_SHORTS_THEME = {
-  enabled: false,
-  ...BUILTIN_SHORTS_THEMES[0],
-  top_image_data: "",
-  bottom_image_data: "",
-};
+export { DEFAULT_SHORTS_THEME };
 
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {

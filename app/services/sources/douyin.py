@@ -2686,69 +2686,6 @@ def _cleanup_candidate_files(
             pass
 
 
-def _ffmpeg_download_media(
-    media_url,
-    output_path,
-    *,
-    user_agent,
-    cookie_header,
-    referer,
-):
-    """
-    Compatibility helper.
-    Chi return True neu source co CA video VA audio.
-    """
-
-    output_path = Path(
-        output_path
-    )
-
-    candidate_path = (
-        output_path
-        .with_suffix(
-            ".candidate.mp4"
-        )
-    )
-
-    info = (
-        _ffmpeg_download_candidate(
-            media_url,
-            candidate_path,
-            user_agent=
-                user_agent,
-            cookie_header=
-                cookie_header,
-            referer=
-                referer,
-        )
-    )
-
-    if (
-        info[
-            "video"
-        ]
-        and info[
-            "audio"
-        ]
-    ):
-        if output_path.exists():
-            output_path.unlink()
-
-        candidate_path.replace(
-            output_path
-        )
-
-        return True
-
-    _cleanup_candidate_files(
-        [
-            candidate_path
-        ]
-    )
-
-    return False
-
-
 def _download_video_browser_once(
     video_url,
     output_path,

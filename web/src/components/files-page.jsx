@@ -1,14 +1,16 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./icon";
 import { useEngine } from "./engine-provider";
 import { ACTIVE_JOBS, EngineGate, ErrorMessage, Loading, Notice, Pager, PreviewDialog, VideoCover, dateText, jobVideoId, modeLabel, outputPath, progressValue, sourceHref, sourcePath, stageLabel } from "./library-ui";
-import { OutputEditor } from "./output-editor";
-import { openCapCutManualEditor } from "./capcut-manual-editor";
+import { openCapCutManualEditor } from "../lib/capcut-events";
 import { useYoutubeConnection } from "./youtube-connection";
 import { ThreePlatformIcons, UnifiedPublishModal, useSocialConnections } from "./social-platforms";
+
+const OutputEditor = dynamic(() => import("./output-editor").then((m) => m.OutputEditor), { ssr: false });
 
 const PAGE_SIZE = 12;
 const isSubtitleFile = (item) => item.asset_type === "subtitle" || item.mode === "srt";

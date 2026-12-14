@@ -5,7 +5,6 @@ from pathlib import Path
 from datetime import datetime
 
 from runtime_paths import (
-    APP_DIR,
     get_channels_dir,
     get_data_dir,
 )
@@ -110,10 +109,18 @@ def get_connection():
     return conn
 
 
-def init_db():
+_INITIALIZED_DB_PATHS: set[str] = set()
+
+
+def init_db(*, force: bool = False):
+    db_path = Path(DB_PATH)
+    db_key = str(db_path.resolve())
+    if not force and db_key in _INITIALIZED_DB_PATHS and db_path.is_file() and db_path.stat().st_size > 0:
+        return
     conn = get_connection()
     try:
         _init_db_with_connection(conn)
+        _INITIALIZED_DB_PATHS.add(db_key)
     finally:
         conn.close()
 

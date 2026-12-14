@@ -1,16 +1,18 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useEngine } from "./engine-provider";
 import { mountProductRuntime } from "../lib/product-runtime";
 import { sendFeedback } from "./feedback-provider";
 import { useFeedback } from "./feedback-provider";
-import { PENDING_SOURCE_KEY } from "./workspace-assistant";
-import { OutputEditor } from "./output-editor";
 
 import { useYoutubeConnection } from "./youtube-connection";
 import { MxhConnectionCompact, UnifiedPublishModal, useSocialConnections } from "./social-platforms";
+
+const PENDING_SOURCE_KEY = "reupai:assistant-pending-source";
+const OutputEditor = dynamic(() => import("./output-editor").then((m) => m.OutputEditor), { ssr: false });
 
 export function SourcesPage() {
   const { status, error: connectionError, client, connect, check } = useEngine();

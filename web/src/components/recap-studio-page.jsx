@@ -1,13 +1,15 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useEngine } from "./engine-provider";
 import { useYoutubeConnection } from "./youtube-connection";
 import { VideoCover } from "./library-ui";
-import { YoutubePublishDialog } from "./youtube-publish-dialog";
-import { SocialPublishDialog } from "./social-publish-dialog";
-import { openCapCutManualEditor } from "./capcut-manual-editor";
+import { openCapCutManualEditor } from "../lib/capcut-events";
+
+const YoutubePublishDialog = dynamic(() => import("./youtube-publish-dialog").then((m) => m.YoutubePublishDialog), { ssr: false });
+const SocialPublishDialog = dynamic(() => import("./social-publish-dialog").then((m) => m.SocialPublishDialog), { ssr: false });
 
 const STYLE_OPTIONS = [
   ["dramatic", "Kịch tính · Gay cấn"],

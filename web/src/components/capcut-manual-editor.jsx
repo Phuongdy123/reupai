@@ -3,12 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-export const CAPCUT_EDITOR_EVENT = "reupai:open-capcut-editor";
+import { CAPCUT_EDITOR_EVENT, openCapCutManualEditor } from "../lib/capcut-events";
 
-export function openCapCutManualEditor(item) {
-  if (typeof window === "undefined" || !item?.video_id) return;
-  window.dispatchEvent(new CustomEvent(CAPCUT_EDITOR_EVENT, { detail: item }));
-}
+export { CAPCUT_EDITOR_EVENT, openCapCutManualEditor };
 
 const COLOR_PRESETS = [
   { key: "none", label: "Gốc", css: "", swatch: "linear-gradient(135deg,#27272a,#18181b)" },

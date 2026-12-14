@@ -1,18 +1,20 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useEngine } from "./engine-provider";
 import { useGuestAccess } from "./guest-access";
 import { BillingNotice, useBilling } from "./billing-provider";
 import { Icon } from "./icon";
-import { WorkspaceAssistant } from "./workspace-assistant";
 import { ChannelAnalytics } from "./channel-analytics";
 import { useYoutubeConnection } from "./youtube-connection";
 import { MxhConnectionCompact, useSocialConnections } from "./social-platforms";
 import { planName, quotaText } from "../lib/plan-display";
 import { REUPAI_MICROSOFT_STORE_URL } from "../lib/store-links";
 import { ACTIVE_JOBS, ErrorMessage, JOB_LABELS, VideoCover, jobVideoId, modeLabel, numberText, outputPath, progressValue, sourcePath, stageLabel } from "./library-ui";
+
+const WorkspaceAssistant = dynamic(() => import("./workspace-assistant").then((m) => m.WorkspaceAssistant), { ssr: false });
 
 function recentCards(items) {
   const seen = new Set();

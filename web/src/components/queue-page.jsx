@@ -1,14 +1,16 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useEngine } from "./engine-provider";
 import { mountProductRuntime } from "../lib/product-runtime";
 import { sendFeedback, useFeedback } from "./feedback-provider";
-import { OutputEditor } from "./output-editor";
 import { UnifiedPublishModal, useSocialConnections } from "./social-platforms";
 import { useYoutubeConnection } from "./youtube-connection";
 import { QUEUE_EVENT_NAME, notifyQueueChanged } from "../lib/queue-events";
+
+const OutputEditor = dynamic(() => import("./output-editor").then((m) => m.OutputEditor), { ssr: false });
 
 const MODE_LABELS = {
   subtitle: "Vietsub",

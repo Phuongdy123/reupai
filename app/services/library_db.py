@@ -1,6 +1,5 @@
 import json
 import re
-import sqlite3
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -33,17 +32,6 @@ def now():
         .isoformat(
             timespec="seconds"
         )
-    )
-
-
-def row_dict(
-    row,
-):
-    if row is None:
-        return None
-
-    return dict(
-        row
     )
 
 
@@ -1073,67 +1061,9 @@ def local_video_states(video_specs):
     return states
 
 
-def local_video_state(
-    video_id,
-    channel_key=None,
-):
-    value = str(video_id or "").strip()
-    return local_video_states([(value, channel_key)]).get(
-        value,
-        {
-            "downloaded": False,
-            "has_subtitle_result": False,
-            "has_voice_result": False,
-            "processing": False,
-            "db_status": None,
-            "channel_key": channel_key or "default",
-        },
-    )
-
-
 # =========================================================
 # FAVORITES
 # =========================================================
-
-def is_favorite(
-    user_id,
-    video_id,
-):
-
-    ensure_schema()
-
-    conn = get_connection()
-
-    try:
-
-        row = (
-            conn.execute(
-                """
-                SELECT id
-                FROM favorites
-                WHERE user_id = ?
-                AND platform_video_id = ?
-                LIMIT 1
-                """,
-                (
-                    int(
-                        user_id
-                    ),
-                    str(
-                        video_id
-                    ),
-                ),
-            )
-            .fetchone()
-        )
-
-        return bool(
-            row
-        )
-
-    finally:
-        conn.close()
-
 
 def toggle_favorite(
     user_id,
@@ -1641,53 +1571,6 @@ def remove_video_from_collection(
         conn.commit()
 
         return True
-
-    finally:
-        conn.close()
-
-
-def collection_ids_for_video(
-    user_id,
-    video_id,
-):
-
-    ensure_schema()
-
-    conn = get_connection()
-
-    try:
-
-        rows = (
-            conn.execute(
-                """
-                SELECT c.id
-                FROM collections c
-                JOIN collection_videos cv
-                    ON cv.collection_id = c.id
-                WHERE c.user_id = ?
-                AND cv.platform_video_id = ?
-                ORDER BY c.id
-                """,
-                (
-                    int(
-                        user_id
-                    ),
-                    str(
-                        video_id
-                    ),
-                ),
-            )
-            .fetchall()
-        )
-
-        return [
-            int(
-                row[
-                    "id"
-                ]
-            )
-            for row in rows
-        ]
 
     finally:
         conn.close()

@@ -6,8 +6,6 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
-import requests
-
 
 # =========================================================
 # CONFIG
@@ -38,12 +36,32 @@ USER_AGENT = (
     "Chrome/131.0.0.0 Safari/537.36"
 )
 
-session = requests.Session()
+class _LazySession:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._real = None
 
-session.headers.update({
-    "User-Agent": USER_AGENT,
-    "Accept": "application/json,text/plain,*/*",
-})
+    def _ensure(self):
+        real = self._real
+        if real is None:
+            with self._lock:
+                real = self._real
+                if real is None:
+                    import requests
+
+                    real = requests.Session()
+                    real.headers.update({
+                        "User-Agent": USER_AGENT,
+                        "Accept": "application/json,text/plain,*/*",
+                    })
+                    self._real = real
+        return real
+
+    def __getattr__(self, name):
+        return getattr(self._ensure(), name)
+
+
+session = _LazySession()
 
 _BILIBILI_CARD_API = "https://api.bilibili.com/x/web-interface/card"
 _CHANNEL_NAME_CACHE = {}
@@ -659,72 +677,6 @@ def request_archive_page(
         return payload
 
 
-def fetch_page(
-    profile_url,
-    *,
-    page=1,
-    limit=DEFAULT_LIMIT,
-):
-    page = max(
-        1,
-        int(page),
-    )
-
-    limit = max(
-        1,
-        min(
-            int(limit),
-            MAX_LIMIT,
-        ),
-    )
-
-    mid = extract_mid(
-        profile_url
-    )
-
-    payload = request_archive_page(
-        mid=mid,
-        page=page,
-        limit=limit,
-    )
-
-    data = (
-        payload.get("data")
-        or {}
-    )
-
-    archives = (
-        data.get("archives")
-        or []
-    )
-
-    videos = []
-
-    for item in archives:
-        video = normalize_video(
-            item
-        )
-
-        if video:
-            videos.append(
-                video
-            )
-
-    videos.sort(
-        key=lambda item:
-            item.get(
-                "published_at"
-            )
-            or "",
-        reverse=True,
-    )
-
-    _attach_channel_author(mid, videos)
-
-    return videos[:limit]
-
-
-
 def fetch_page_meta(
     profile_url,
     *,
@@ -1224,21 +1176,4 @@ def fetch_latest(
             "videos",
             [],
         )
-    )
-
-
-def sort_popular(
-    videos,
-):
-    return sorted(
-        videos,
-        key=lambda item:
-            int(
-                item.get(
-                    "play_count",
-                    0,
-                )
-                or 0
-            ),
-        reverse=True,
     )

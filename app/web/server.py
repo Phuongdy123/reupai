@@ -1,4 +1,3 @@
-import html
 import json
 import math
 import os
@@ -17,8 +16,6 @@ from pathlib import Path
 from datetime import datetime
 from typing import Any, Literal, Optional
 
-import requests
-
 from fastapi import FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import (
     FileResponse,
@@ -27,18 +24,16 @@ from fastapi.responses import (
     RedirectResponse,
     Response,
 )
-from starlette.middleware.sessions import SessionMiddleware
-from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from runtime_paths import (
     get_channels_dir,
     get_config_dir,
     get_data_dir,
     get_downloads_dir,
-    get_output_dir,
     get_runtime_root,
 )
+
+_LOCAL_ENGINE_MODE = os.getenv("REUP_LOCAL_ENGINE", "").strip() == "1"
 
 
 def _build_child_environment() -> dict[str, str]:
@@ -148,17 +143,18 @@ from services.job_db import (
     update_source_video_state,
 )
 
-from services.auth_service import (
-    authenticate_user,
-    create_user,
-    ensure_default_admin,
-    get_user_by_id,
-    get_user_by_email,
-    get_user_by_username,
-    issue_email_code,
-    send_verification_email,
-    verify_email_code,
-)
+if not _LOCAL_ENGINE_MODE:
+    from services.auth_service import (
+        authenticate_user,
+        create_user,
+        ensure_default_admin,
+        get_user_by_id,
+        get_user_by_email,
+        get_user_by_username,
+        issue_email_code,
+        send_verification_email,
+        verify_email_code,
+    )
 
 from services.download_config import (
     max_parallel_downloads,
@@ -173,7 +169,7 @@ from services.download_space import (
 from services.engine_runtime import pipeline_command, python_module_command
 
 init_db()
-if os.getenv("REUP_LOCAL_ENGINE", "").strip() != "1":
+if not _LOCAL_ENGINE_MODE:
     ensure_default_admin()
 
 
@@ -229,7 +225,7 @@ def get_session_secret():
 
 
 SESSION_SECRET = (
-    get_session_secret()
+    "" if _LOCAL_ENGINE_MODE else get_session_secret()
 )
 
 SESSION_HTTPS_ONLY = (
@@ -373,39 +369,45 @@ async def auth_guard(
     )
 
 
-# IMPORTANT:
-# SessionMiddleware is added AFTER auth_guard registration so it
-# wraps the auth middleware and request.session is available there.
-app.add_middleware(
-    SessionMiddleware,
-    secret_key=
-        SESSION_SECRET,
-    session_cookie=
-        "reup_session",
-    max_age=
-        60 * 60 * 24 * 7,
-    same_site=
-        "lax",
-    https_only=
-        SESSION_HTTPS_ONLY,
-)
+if not _LOCAL_ENGINE_MODE:
+    from starlette.middleware.sessions import SessionMiddleware
+    from fastapi.staticfiles import StaticFiles
+    from fastapi.templating import Jinja2Templates
 
-
-templates = Jinja2Templates(
-    directory=str(
-        TEMPLATE_DIR
+    # IMPORTANT:
+    # SessionMiddleware is added AFTER auth_guard registration so it
+    # wraps the auth middleware and request.session is available there.
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=
+            SESSION_SECRET,
+        session_cookie=
+            "reup_session",
+        max_age=
+            60 * 60 * 24 * 7,
+        same_site=
+            "lax",
+        https_only=
+            SESSION_HTTPS_ONLY,
     )
-)
 
-app.mount(
-    "/static",
-    StaticFiles(
+    templates = Jinja2Templates(
         directory=str(
-            STATIC_DIR
+            TEMPLATE_DIR
         )
-    ),
-    name="static",
-)
+    )
+
+    app.mount(
+        "/static",
+        StaticFiles(
+            directory=str(
+                STATIC_DIR
+            )
+        ),
+        name="static",
+    )
+else:
+    templates = None
 
 
 # =========================================================
@@ -712,17 +714,6 @@ def normalize_profile_url(
     url: str,
 ) -> str:
     return normalize_profile_key(url)
-
-
-def downloaded_source_path(
-    video_id: str,
-) -> Path:
-
-    return (
-        DOWNLOAD_ROOT
-        / video_id
-        / "source.mp4"
-    )
 
 
 def local_source_for_process(
@@ -4996,6 +4987,8 @@ def api_videos(
                 ),
             )
 
+        import requests
+
         try:
             live_meta = fetch_platform_latest_meta(
                 platform,
@@ -5498,6 +5491,8 @@ def api_videos_page(
                 cached_count=cached_count,
             ),
         )
+
+    import requests
 
     try:
 

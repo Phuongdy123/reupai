@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -7,16 +8,18 @@ import { useEngine } from "./engine-provider";
 import { useYoutubeConnection } from "./youtube-connection";
 import { Icon } from "./icon";
 import { ACTIVE_JOBS, JOB_LABELS, Loading, ErrorMessage, Notice, VideoCover, PreviewDialog } from "./library-ui";
-import { OutputEditor } from "./output-editor";
-import { YoutubePublishDialog } from "./youtube-publish-dialog";
-import { SocialPublishDialog } from "./social-publish-dialog";
 import { HookStudioDialog, MergeStudioDialog, ShortsHighlightsDialog, studioPost } from "./studio-media-tools";
-import { DEFAULT_SHORTS_THEME, ShortsThemeDesigner } from "./shorts-theme-designer";
+import { DEFAULT_SHORTS_THEME } from "../lib/shorts-theme-defaults";
 import { VIETNAMESE_TTS_VOICES, playVoicePreview } from "../lib/tts-voices";
 import { prepareSourceInput, videoUrlForIdentity } from "../lib/source-url-input";
 import { releaseBillingToken, reserveBillingToken } from "../lib/billing-reserve";
 import { notifyQueueEnqueued } from "../lib/queue-events";
-import { openCapCutManualEditor } from "./capcut-manual-editor";
+import { openCapCutManualEditor } from "../lib/capcut-events";
+
+const OutputEditor = dynamic(() => import("./output-editor").then((m) => m.OutputEditor), { ssr: false });
+const YoutubePublishDialog = dynamic(() => import("./youtube-publish-dialog").then((m) => m.YoutubePublishDialog), { ssr: false });
+const SocialPublishDialog = dynamic(() => import("./social-publish-dialog").then((m) => m.SocialPublishDialog), { ssr: false });
+const ShortsThemeDesigner = dynamic(() => import("./shorts-theme-designer").then((m) => m.ShortsThemeDesigner), { ssr: false });
 
 function isDouyinLink(value) {
   return /(?:^|\.)?(?:douyin\.com|v\.douyin\.com|iesdouyin\.com)/i.test(String(value || ""));

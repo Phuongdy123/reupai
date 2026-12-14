@@ -248,22 +248,6 @@ export function readCopyrightFingerprintConfig(storage = globalThis?.localStorag
     }
 }
 
-export function writeCopyrightFingerprintConfig(storage = globalThis?.localStorage, config = {}) {
-    const normalized = {
-        provider: config?.provider === 'acrcloud' ? 'acrcloud' : 'audd',
-        auddApiToken: String(config?.auddApiToken || '').trim(),
-        acrcloudHost: String(config?.acrcloudHost || '').trim(),
-        acrcloudAccessKey: String(config?.acrcloudAccessKey || '').trim(),
-        acrcloudAccessSecret: String(config?.acrcloudAccessSecret || '').trim(),
-    };
-    try {
-        storage?.setItem?.(FINGERPRINT_STORAGE_KEY, JSON.stringify(normalized));
-    } catch {
-        // ignore storage quota errors
-    }
-    return normalized;
-}
-
 export function hasFingerprintCredentials(cfg = readCopyrightFingerprintConfig()) {
     if (!cfg) return false;
     if (cfg.provider === 'acrcloud') {

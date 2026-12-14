@@ -97,11 +97,6 @@ def _matches_weights(path: Path) -> bool:
         return hashlib.file_digest(model, "sha256").hexdigest() == _MODEL_SHA256
 
 
-def is_lama_model_downloaded() -> bool:
-    path = get_lama_model_path()
-    return path.is_file() and path.stat().st_size == _MODEL_BYTES
-
-
 def _download_weights(path: Path, on_progress: Callable[[int, str], None] | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     request = Request(_MODEL_URL, headers={"User-Agent": "ReupAI-Local-Engine"})

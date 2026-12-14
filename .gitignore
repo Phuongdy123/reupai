@@ -2,7 +2,7 @@ venv/
 .venv/
 
 # Local Engine runtime data and large machine-specific assets
-app/data/douyin_browser/
+app/data/
 app/models/
 app/downloads/
 app/output/
@@ -25,15 +25,11 @@ build/
 dist/
 release/
 packaging/reupai.ico
-build-windows.*.log
-inno.*.log
-artifacts/ui-parity/
-artifacts/pipeline-smoke/
-artifacts/download-staging-smoke/
-artifacts/engine-runtime-smoke/
+*.log
+.tmp-*/
+artifacts/
 
 .vercel
-.env*
 
 # Google OAuth desktop client: bundled only in local release builds.
 app/assets/google_oauth_client.json

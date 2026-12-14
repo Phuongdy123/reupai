@@ -2362,7 +2362,6 @@ from services.batch_queue import QueueItemCancelled, desktop_batch_queue
 from services.desktop_notifications import (
     load_desktop_prefs,
     notify_desktop,
-    save_desktop_prefs,
 )
 from services.desktop_telemetry import get_hardware_snapshot, open_local_folder
 from services.storage_manager import (

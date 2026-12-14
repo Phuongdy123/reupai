@@ -29,8 +29,6 @@ def is_paddle_openmp(source):
     return Path(source).resolve() == PADDLE_OPENMP
 
 datas = [
-    (str(APP / "web" / "templates"), "web/templates"),
-    (str(APP / "web" / "static"), "web/static"),
     (str(APP / "assets"), "app/assets"),
 ]
 binaries = []
