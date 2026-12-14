@@ -23,6 +23,7 @@ export function bindProcessInspectorTabs(dialog, { window, signal }) {
         if (name !== currentName && scroller) scroller.scrollTop = 0;
         currentName = name;
         dialog.dataset.inspectorTab = name;
+        if (dialog.open) target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
         if (focus) target.focus({ preventScroll: true });
         return true;
     };

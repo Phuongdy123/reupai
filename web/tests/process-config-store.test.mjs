@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   buildProcessPayloadFromSavedPreset,
   clearLastConfig,
+  LAST_CONFIG_STORAGE_KEY,
   mergeSectionIntoConfig,
   PRESETS_STORAGE_KEY,
   readActivePresetPref,
@@ -336,4 +337,69 @@ test('Nâng cao (Advanced) tab maps every anti-reuse, audio, floating tag, CTA, 
   // Default auto_glossary is true when omitted
   const defaultAuto = buildProcessPayloadFromSavedPreset({});
   assert.equal(defaultAuto.auto_glossary, true);
+});
+
+test('buildProcessPayloadFromSavedPreset preserves output_format srt when explicitly saved and defaults to video otherwise', () => {
+  const srtPayload = buildProcessPayloadFromSavedPreset({ processOutputFormat: 'srt' });
+  assert.equal(srtPayload.output_format, 'srt');
+
+  const videoPayload = buildProcessPayloadFromSavedPreset({ processOutputFormat: 'video' });
+  assert.equal(videoPayload.output_format, 'video');
+
+  const omittedPayload = buildProcessPayloadFromSavedPreset({});
+  assert.equal(omittedPayload.output_format, 'video');
+
+  const invalidPayload = buildProcessPayloadFromSavedPreset({ processOutputFormat: 'mp3' });
+  assert.equal(invalidPayload.output_format, 'video');
+});
+
+test('readLastConfigLocal and syncLastConfigFromEngine strip legacy srt and video_subtitles while explicit named preset preserves srt', async () => {
+  const storage = createMemoryStorage({
+    [LAST_CONFIG_STORAGE_KEY]: JSON.stringify({
+      config: {
+        processVoice: 'Hải Đăng',
+        processOutputFormat: 'srt',
+        processTranscriptSource: 'video_subtitles',
+        audio_ducking: false,
+      },
+      savedAt: 1000,
+      presetName: '',
+    }),
+  });
+
+  const localRestored = readLastConfigLocal(storage);
+  assert.equal(localRestored.config.processVoice, 'Hải Đăng');
+  assert.equal(localRestored.config.audio_ducking, false);
+  assert.equal(localRestored.config.processOutputFormat, 'video');
+  assert.equal(localRestored.config.processTranscriptSource, 'audio');
+
+  const synced = await syncLastConfigFromEngine(storage, async () => ({
+    value: {
+      config: {
+        processVoice: 'Nam Minh',
+        processOutputFormat: 'srt',
+        processTranscriptSource: 'video_subtitles',
+        voice_loudnorm: true,
+      },
+      savedAt: 2000,
+      presetName: 'Legacy',
+    },
+  }));
+  assert.equal(synced.config.processVoice, 'Nam Minh');
+  assert.equal(synced.config.voice_loudnorm, true);
+  assert.equal(synced.config.processOutputFormat, 'video');
+  assert.equal(synced.config.processTranscriptSource, 'audio');
+
+  const persisted = readLastConfigLocal(storage);
+  assert.equal(persisted.config.processOutputFormat, 'video');
+  assert.equal(persisted.config.processTranscriptSource, 'audio');
+
+  // Explicit named preset still honors 'srt' and 'video_subtitles' when passed to buildProcessPayloadFromSavedPreset
+  const namedPresetPayload = buildProcessPayloadFromSavedPreset({
+    processOutputFormat: 'srt',
+    processTranscriptSource: 'video_subtitles',
+    processVoice: 'Nam Minh',
+  });
+  assert.equal(namedPresetPayload.output_format, 'srt');
+  assert.equal(namedPresetPayload.transcript_source, 'video_subtitles');
 });

@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  BUILTIN_STYLE_PRESETS,
   DEFAULT_TEMPLATE_CONFIG,
   normalizeTemplateConfig,
   mergeAiSettingsIntoTemplateConfig,
   buildTemplateProcessPayload,
+  listAvailableStyleTemplates,
   saveStyleTemplates,
   syncStyleTemplatesFromEngine,
   readStyleTemplatesLocal,
@@ -94,4 +96,43 @@ test("buildTemplateProcessPayload omits blur_region when source_subtitle_mode is
   // Placed cleanly in bottom-right corner below subtitle_y_pct (82% * 1920 = 1574)
   assert.ok(payload.logo_x > 850);
   assert.ok(payload.logo_y >= 1650);
+});
+
+test("listAvailableStyleTemplates returns BUILTIN_STYLE_PRESETS with is_builtin and accent, user templates first, and overrides by id", () => {
+  const builtinOnly = listAvailableStyleTemplates([]);
+  assert.equal(builtinOnly.length, BUILTIN_STYLE_PRESETS.length);
+  for (const preset of BUILTIN_STYLE_PRESETS) {
+    const found = builtinOnly.find((item) => item.id === preset.id);
+    assert.ok(found, `Missing built-in preset ${preset.id}`);
+    assert.equal(found.is_builtin, true);
+    assert.equal(found.accent, preset.accent);
+    assert.equal(found.config.mode, preset.config.mode);
+  }
+
+  const customAndOverride = [
+    {
+      id: "user_custom_1",
+      name: "Mẫu Tự Tạo",
+      accent: "#10b981",
+      config: { mode: "voiceover", aspect_ratio: "shorts", subtitle_style: "bold" },
+    },
+    {
+      id: "builtin_anime_purple",
+      name: "Anime Tím Tùy Chỉnh",
+      accent: "#ec4899",
+      config: { mode: "subtitle", aspect_ratio: "youtube", subtitle_style: "cinema" },
+    },
+  ];
+  const merged = listAvailableStyleTemplates(customAndOverride);
+  assert.equal(merged.length, BUILTIN_STYLE_PRESETS.length + 1);
+  assert.equal(merged[0].id, "user_custom_1");
+  assert.equal(merged[0].is_builtin, false);
+  assert.equal(merged[1].id, "builtin_anime_purple");
+  assert.equal(merged[1].name, "Anime Tím Tùy Chỉnh");
+  assert.equal(merged[1].is_builtin, false);
+  assert.equal(merged[1].config.mode, "subtitle");
+  assert.equal(merged.filter((item) => item.id === "builtin_anime_purple").length, 1);
+
+  const rest = merged.slice(2);
+  assert.ok(rest.every((item) => item.is_builtin === true));
 });

@@ -140,25 +140,33 @@ export function writeActivePresetPref(storage, pref = {}) {
     return normalized;
 }
 
+function normalizeLastConfigRecord(record) {
+    if (!isPlainObject(record) || !isPlainObject(record.config)) return null;
+    return {
+        config: {
+            ...record.config,
+            processOutputFormat: 'video',
+            processTranscriptSource: 'audio',
+        },
+        savedAt: Number(record.savedAt || 0),
+        presetName: typeof record.presetName === 'string' ? record.presetName : '',
+    };
+}
+
 export function readLastConfigLocal(storage) {
     const saved = readJsonStorage(storage, LAST_CONFIG_STORAGE_KEY, null);
-    if (!saved || !isPlainObject(saved.config)) return null;
-    return {
-        config: saved.config,
-        savedAt: Number(saved.savedAt || 0),
-        presetName: typeof saved.presetName === 'string' ? saved.presetName : '',
-    };
+    return normalizeLastConfigRecord(saved);
 }
 
 export async function writeLastConfig(storage, requestJson, payload, { syncRemote = true } = {}) {
     if (!isPlainObject(payload?.config)) {
         return { ok: false, synced: false };
     }
-    const record = {
+    const record = normalizeLastConfigRecord({
         config: payload.config,
         savedAt: Number(payload.savedAt || Date.now()),
-        presetName: typeof payload.presetName === 'string' ? payload.presetName : '',
-    };
+        presetName: payload.presetName,
+    });
     writeJsonStorage(storage, LAST_CONFIG_STORAGE_KEY, record);
     if (!syncRemote || typeof requestJson !== 'function') {
         return { ok: true, synced: false, record };
@@ -187,13 +195,7 @@ export async function syncLastConfigFromEngine(storage, requestJson) {
     }
     try {
         const data = await requestJson(`/api/library/ui-state/${ENGINE_LAST_CONFIG_KEY}`);
-        const remote = isPlainObject(data?.value) && isPlainObject(data.value.config)
-            ? {
-                config: data.value.config,
-                savedAt: Number(data.value.savedAt || 0),
-                presetName: typeof data.value.presetName === 'string' ? data.value.presetName : '',
-            }
-            : null;
+        const remote = normalizeLastConfigRecord(data?.value);
         if (!remote) return local;
         if (!local || remote.savedAt > local.savedAt) {
             writeJsonStorage(storage, LAST_CONFIG_STORAGE_KEY, remote);
@@ -291,6 +293,13 @@ export function buildProcessPayloadFromSavedPreset(presetConfig, defaults = {}) 
     const boostEnabled = boostLevelNum > 0;
     const resolvedOcrParallelism = numOrNull('processOcrParallelism') ?? base.ocr_parallelism ?? (boostLevelNum >= 76 ? 6 : boostEnabled ? 4 : 2);
 
+    const rawOutputFormat = (str('processOutputFormat', '').trim() || String(base.output_format || 'video').trim()).toLowerCase();
+    const resolvedOutputFormat = rawOutputFormat === 'srt' ? 'srt' : 'video';
+    const resolvedThumbPreset = str('processAutoThumbPreset', '').trim() || base.thumbnail_template?.preset || 'review';
+    const resolvedThumbnailTemplate = presetConfig.auto_thumb_enabled === true
+        ? { enabled: true, preset: resolvedThumbPreset, auto_ctr: true }
+        : (presetConfig.auto_thumb_enabled === false ? null : (base.thumbnail_template ?? null));
+
     return {
         ...base,
         preview_seconds: numOrNull('processPreviewSeconds'),
@@ -300,7 +309,8 @@ export function buildProcessPayloadFromSavedPreset(presetConfig, defaults = {}) 
         translation_model: str('processTranslationModel', base.translation_model || 'gemini-3.6-flash') || 'gemini-3.6-flash',
         translation_tone: str('processTranslationTone', base.translation_tone || 'faithful') || 'faithful',
         transcript_source: str('processTranscriptSource', base.transcript_source || 'audio') || 'audio',
-        output_format: 'video',
+        output_format: resolvedOutputFormat,
+        srt_language_mode: str('processSrtLanguageMode', '').trim() || base.srt_language_mode || 'bilingual',
         ocr_language: str('processOcrLanguage', base.ocr_language || 'auto') || 'auto',
         ocr_fps: numOrNull('processOcrFps') ?? base.ocr_fps ?? 2,
         ocr_min_confidence: numOrNull('processOcrConfidence') ?? base.ocr_min_confidence ?? 0.45,
@@ -342,6 +352,7 @@ export function buildProcessPayloadFromSavedPreset(presetConfig, defaults = {}) 
         clean_video_model: str('processCleanVideoModel', base.clean_video_model || 'lama') || 'lama',
         glossary: str('processGlossary', '').trim() || null,
         auto_glossary: presetConfig.auto_glossary !== undefined ? Boolean(presetConfig.auto_glossary) : true,
+        thumbnail_template: resolvedThumbnailTemplate,
         vocal_separation: Boolean(presetConfig.vocal_separation),
         trim_silence: Boolean(presetConfig.trim_silence),
         multi_voice: Boolean(presetConfig.multi_voice),

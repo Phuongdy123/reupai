@@ -32,6 +32,7 @@ import {
     writePresets,
 } from '../lib/process-config-store.js';
 import {
+    listAvailableStyleTemplates,
     readStyleTemplatesLocal,
     syncStyleTemplatesFromEngine,
 } from '../lib/style-templates-store.js';
@@ -61,6 +62,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     dialog.dataset.presetApplying = '1';
     dialog._logoData = null;
     dialog._logoFilename = null;
+    dialog._ocrRegion = null;
     let transcriptConfirmed = false;
     let submitting = false;
     let reviewPaused = false;
@@ -75,7 +77,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     const set = (id, value) => {
         const element = dialog.querySelector(`#${id}`);
         if (element && value !== undefined && value !== null) element.value = value;
-        element?.dispatchEvent(new Event('input'));
+        element?.dispatchEvent(new Event('input', { bubbles: true }));
     };
     const isPresetMetaControl = target => {
         const id = target?.id || '';
@@ -119,18 +121,21 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         updatePresetDirtyStatus();
         dialog._scheduleSaveLastConfig?.();
     };
+    const getActiveMode = () => (dialog.dataset.mode === 'subtitle' ? 'subtitle' : 'voiceover');
+    const setActiveMode = (nextMode) => {
+        const normalized = nextMode === 'subtitle' ? 'subtitle' : 'voiceover';
+        dialog.dataset.mode = normalized;
+        return normalized;
+    };
+    setActiveMode(mode);
     const configForm = dialog.querySelector('form');
     const inspector = bindProcessInspectorTabs(dialog, { window, signal });
     // Manual OCR settings are opt-in for every new video, even after editing
     // the previous video's OCR panel.
     inspector.select('video');
-    const outputSummary = bindProcessOutputSummary(dialog, { mode, signal });
-    if (!dialog.dataset.presetDirtyBound) {
-        configForm.addEventListener('input', event => dialog._presetMarkDirty?.(event.target), true);
-        configForm.addEventListener('change', event => dialog._presetMarkDirty?.(event.target), true);
-        dialog.dataset.presetDirtyBound = '1';
-    }
-    dialog.dataset.mode = mode;
+    const outputSummary = bindProcessOutputSummary(dialog, { mode: getActiveMode(), signal });
+    configForm.addEventListener('input', event => dialog._presetMarkDirty?.(event.target), { signal, capture: true });
+    configForm.addEventListener('change', event => dialog._presetMarkDirty?.(event.target), { signal, capture: true });
     dialog.dataset.videoId = video.video_id;
     dialog.dataset.cardId = card.dataset.videoId || '';
     let manualOcrRows = [];
@@ -139,10 +144,49 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     let translatingReview = false;
     const deletedTranscriptIds = new Set();
     let transcriptSignature = '';
+    let flowMode = 'quick';
+    try {
+        flowMode = localStorage.getItem('reupai:process-flow-mode') === 'wizard' ? 'wizard' : 'quick';
+    } catch {}
+    let wizardStep = 1;
     const reviewDialog = document.getElementById('processTranscriptReviewDialog');
     const reviewPreview = reviewDialog?.querySelector('#processTranscriptReviewPreview');
+    const outputFormat = dialog.querySelector('#processOutputFormat');
+    const syncModeAndOutputFormat = () => {
+        const activeMode = getActiveMode();
+        const outputFmt = outputFormat?.value === 'srt' ? 'srt' : 'video';
+        const modeBadge = dialog.querySelector('#processConfigMode');
+        if (modeBadge) {
+            modeBadge.textContent = outputFmt === 'srt'
+                ? 'Chỉ file SRT'
+                : (activeMode === 'subtitle' ? 'Vietsub' : 'Voice + Vietsub');
+        }
+        const voiceField = dialog.querySelector('#processVoiceField');
+        if (voiceField) {
+            voiceField.style.display = (activeMode === 'voiceover' && outputFmt !== 'srt') ? '' : 'none';
+        }
+        outputSummary?.refresh?.();
+        const runButton = dialog.querySelector('#runProcessConfig');
+        if (runButton) {
+            const isWizardFinal = flowMode === 'wizard' && wizardStep === 5;
+            if (isWizardFinal) {
+                runButton.textContent = outputFmt === 'srt' ? 'Bước 5 · Xuất file SRT' : 'Bước 5 · Xuất video ngay';
+            } else {
+                const hasTranscript = manualOcrRows.some(Boolean);
+                runButton.textContent = hasTranscript
+                    ? (outputFmt === 'srt' ? 'Dịch & xuất SRT' : 'Tiếp tục dịch & xử lý')
+                    : (outputFmt === 'srt' ? 'Xuất file SRT' : 'Bắt đầu xử lý');
+            }
+        }
+        dialog._renderSubtitleStylePreview?.();
+        dialog._refreshCopyrightEvaluation?.();
+    };
+    const syncOutputLabel = syncModeAndOutputFormat;
+    if (outputFormat) {
+        outputFormat.onchange = null;
+        outputFormat.addEventListener('change', syncModeAndOutputFormat, { signal });
+    }
 
-    dialog.querySelector('#processConfigMode').textContent = mode === 'subtitle' ? 'Vietsub' : 'Voice + Vietsub';
     dialog.querySelector('#processConfigVideoTitle').textContent = video.title || video.video_id;
     dialog.querySelector('#processConfigVideoTitle').title = video.title || video.video_id;
     dialog.querySelector('#processConfigDuration').textContent = formatDuration(video.duration_seconds || video.duration) || 'Chưa rõ';
@@ -151,7 +195,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     dialog.querySelector('#processConfigResolution').textContent = sourceWidth && sourceHeight ? `${sourceWidth} × ${sourceHeight}` : 'Chưa rõ';
     dialog.querySelector('#processConfigRatio').textContent = formatVideoRatio(video) || 'Chưa rõ';
     dialog.querySelector('#processConfigStatus').textContent = video.downloaded ? 'Đã tải về máy' : 'Chưa tải về máy';
-    dialog.querySelector('#processVoiceField').style.display = mode === 'voiceover' ? '' : 'none';
+    syncModeAndOutputFormat();
     set('processPreviewSeconds', defaults.preview_seconds || '');
     set('processFontSize', defaults.subtitle_font_size || '');
     set('processSourceLanguage', defaults.source_language || 'auto');
@@ -165,6 +209,33 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     }
     set('processTranscriptSource', defaults.transcript_source || 'audio');
     set('processOutputFormat', defaults.output_format || 'video');
+    set('processSrtLanguageMode', defaults.srt_language_mode || 'bilingual');
+    set('processEraseMode', defaults.blur_mode || 'blur');
+    set('processCleanVideoMode', defaults.clean_video_mode || 'inpaint');
+    set('processCleanVideoScope', defaults.clean_video_scope || 'all');
+    set('processCleanVideoModel', defaults.clean_video_model || 'lama');
+    ['X', 'Y', 'Width', 'Height'].forEach(s => set(`processSecondarySub${s}`, ''));
+    set('processSecondarySubStyle', defaults.secondary_sub_style || 'box');
+    set('processSecondarySubFontSize', defaults.secondary_sub_font_size ? String(defaults.secondary_sub_font_size) : '');
+    const secSubBlurInitEl = dialog.querySelector('#processSecondarySubBlur');
+    if (secSubBlurInitEl) secSubBlurInitEl.checked = defaults.secondary_sub_blur !== false;
+    if (dialog.querySelector('#processAntiReuse')) dialog.querySelector('#processAntiReuse').checked = Boolean(defaults.anti_reuse);
+    if (dialog.querySelector('#processAntiReuseMirror')) dialog.querySelector('#processAntiReuseMirror').checked = Boolean(defaults.anti_reuse_mirror);
+    if (dialog.querySelector('#processAntiReuseColor')) dialog.querySelector('#processAntiReuseColor').checked = Boolean(defaults.anti_reuse_color);
+    if (dialog.querySelector('#processTrimSilence')) dialog.querySelector('#processTrimSilence').checked = Boolean(defaults.trim_silence);
+    if (dialog.querySelector('#processVocalSeparation')) dialog.querySelector('#processVocalSeparation').checked = Boolean(defaults.vocal_separation);
+    if (dialog.querySelector('#processMultiVoice')) dialog.querySelector('#processMultiVoice').checked = Boolean(defaults.multi_voice);
+    set('processSecondaryVoice', defaults.secondary_voice || 'Nam Minh');
+    set('processBgmMood', defaults.bgm_mood || '');
+    set('processFloatingTagText', defaults.floating_tag_text || '');
+    if (dialog.querySelector('#processOutroCtaEnabled')) dialog.querySelector('#processOutroCtaEnabled').checked = Boolean(defaults.outro_cta_enabled);
+    set('processOutroCtaText', defaults.outro_cta_text || '');
+    if (dialog.querySelector('#processAutoThumbEnabled')) dialog.querySelector('#processAutoThumbEnabled').checked = Boolean(defaults.auto_thumb_enabled);
+    set('processAutoThumbPreset', defaults.auto_thumb_preset || 'review');
+    if (dialog.querySelector('#processAutoGlossary')) dialog.querySelector('#processAutoGlossary').checked = defaults.auto_glossary !== false;
+    set('processGlossary', defaults.glossary || '');
+    const logoFileInitEl = dialog.querySelector('#processLogoFile');
+    if (logoFileInitEl) logoFileInitEl.value = '';
     set('processOcrLanguage', defaults.ocr_language || 'auto');
     set('processOcrFps', defaults.ocr_fps ?? 2);
     set('processOcrConfidence', defaults.ocr_min_confidence ?? 0.45);
@@ -309,6 +380,10 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     }
     // Live GPU/VRAM telemetry inside Boost GPU hover drawer + Batch Queue button
     const boostTelemetryEl = dialog.querySelector('#processBoostTelemetry');
+    if (boostTelemetryEl) {
+        boostTelemetryEl.hidden = true;
+        boostTelemetryEl.innerHTML = '';
+    }
     const enqueueBtn = dialog.querySelector('#enqueueProcessConfig');
     const hasPowerSuite = Boolean(window.reupEngineClient?.health?.capabilities?.desktop_power_suite);
     if (boostTelemetryEl && hasPowerSuite) {
@@ -353,7 +428,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                     source_language: val('processSourceLanguage', 'auto') || 'auto',
                     target_language: val('processTargetLanguage', 'vi') || 'vi',
                     translation_model: val('processTranslationModel', 'gemini-3.1-flash-lite') || 'gemini-3.1-flash-lite',
-                    translation_style: val('processTranslationStyle', 'faithful') || 'faithful',
+                    translation_tone: val('processTranslationTone', 'faithful') || 'faithful',
                     subtitle_style: val('processSubtitleStyle', 'minimal') || 'minimal',
                     subtitle_box_color: val('processSubtitleBoxColor', '').trim() || null,
                     subtitle_y_pct: val('processSubtitleYPct', '') !== '' ? Number(val('processSubtitleYPct')) : null,
@@ -395,7 +470,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                         body: JSON.stringify({
                             item_id: video.queue_item_id,
                             channel: channelName,
-                            mode,
+                            mode: getActiveMode(),
                             boost_level: boostLvl,
                             config: queueConfig,
                         }),
@@ -414,7 +489,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                             play_count: Number(video.play_count || video.view_count || video.views || 0),
                             platform: video.platform || '',
                             channel: channelName,
-                            mode,
+                            mode: getActiveMode(),
                             boost_level: boostLvl,
                             config: queueConfig,
                         }),
@@ -477,16 +552,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     ocrMergeSimilar.onchange = syncOcrOptions;
     dialog.querySelector('#processOcrFps').oninput = syncOcrOptions;
     syncOcrOptions();
-    const outputFormat = dialog.querySelector('#processOutputFormat');
-    const syncOutputLabel = () => {
-        const button = dialog.querySelector('#runProcessConfig');
-        const hasTranscript = manualOcrRows.some(Boolean);
-        if (button) button.textContent = hasTranscript
-            ? (outputFormat?.value === 'srt' ? 'Dịch & xuất SRT' : 'Tiếp tục dịch & xử lý')
-            : (outputFormat?.value === 'srt' ? 'Xuất file SRT' : 'Bắt đầu xử lý');
-    };
-    if (outputFormat) outputFormat.onchange = syncOutputLabel;
-    syncOutputLabel();
+    syncModeAndOutputFormat();
     set('processSubtitleStyle', defaults.subtitle_style || 'minimal');
     set('processSubtitleBoxColor', defaults.subtitle_box_color || '');
     const subYPctSelect = dialog.querySelector('#processSubtitleYPct');
@@ -855,6 +921,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     const analyzeCharsBtn = dialog.querySelector('#processAnalyzeCharactersBtn');
     const charRosterStatus = dialog.querySelector('#processCharacterRosterStatus');
     const charRosterList = dialog.querySelector('#processCharacterRosterList');
+    if (charRosterStatus) {
+        charRosterStatus.textContent = 'Bấm quét để AI xem trực tiếp video, tách nhân vật + giới tính + gợi ý giọng riêng.';
+    }
     const VOICE_CHOICES = [
         'Hải Đăng',
         'Trúc Ly',
@@ -876,11 +945,11 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         charRosterList.innerHTML = '';
         chars.forEach((ch, idx) => {
             const row = document.createElement('div');
-            row.style.cssText = 'display:grid;grid-template-columns:64px minmax(110px,1.2fr) 82px minmax(120px,1.2fr) 74px;gap:6px;align-items:center;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.03);';
+            row.className = 'process-character-roster-row';
             const img = document.createElement('img');
             img.src = ch.avatar_data_url || '';
             img.alt = ch.name || `NV ${idx + 1}`;
-            img.style.cssText = 'width:64px;height:36px;object-fit:cover;border-radius:5px;background:#09090b;';
+            img.style.cssText = 'width:56px;height:36px;object-fit:cover;border-radius:5px;background:#09090b;';
             const nameInput = document.createElement('input');
             nameInput.type = 'text';
             nameInput.value = ch.name || '';
@@ -937,7 +1006,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                     body: JSON.stringify({
                         video_id: video.video_id,
                         channel: video.channel || video.channel_key || 'default',
-                        mode: mode || 'voiceover',
+                        mode: getActiveMode(),
                         title: video.title || '',
                         max_frames: 9,
                     }),
@@ -968,7 +1037,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     const syncDuckingUi = () => {
         if (duckingLevelField) duckingLevelField.style.opacity = audioDuckingEl?.checked ? '1' : '0.45';
     };
-    audioDuckingEl?.addEventListener('change', syncDuckingUi);
+    audioDuckingEl?.addEventListener('change', syncDuckingUi, { signal });
     syncDuckingUi();
     const targetLangSelect = dialog.querySelector('#processTargetLanguage');
     const summaryTargetLangSelect = dialog.querySelector('#processSummaryTargetLang');
@@ -1090,6 +1159,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             voicePackDrawer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
     };
+    if (voicePackDrawer) voicePackDrawer.hidden = true;
     if (openVoicePacksBtn) openVoicePacksBtn.onclick = () => toggleVoicePackDrawer();
     if (audioOpenVoicePacksBtn) audioOpenVoicePacksBtn.onclick = () => toggleVoicePackDrawer(true);
     if (closeVoicePacksBtn) closeVoicePacksBtn.onclick = () => toggleVoicePackDrawer(false);
@@ -1126,7 +1196,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             if ((targetLangSelect?.value || 'vi') === 'vi') {
                 try { localStorage.setItem('reupai:default-voice', voiceSelect.value || 'Trúc Ly'); } catch {}
             }
-        });
+        }, { signal });
     }
     const wizardBtn = dialog.querySelector('#processFlowWizardBtn');
     const quickBtn = dialog.querySelector('#processFlowQuickBtn');
@@ -1137,11 +1207,6 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     const wizardGuideTitle = dialog.querySelector('#processWizardGuideTitle');
     const wizardGuideText = dialog.querySelector('#processWizardGuideText');
     const wizardReview = dialog.querySelector('#processWizardReview');
-    let flowMode = 'quick';
-    try {
-        flowMode = localStorage.getItem('reupai:process-flow-mode') === 'wizard' ? 'wizard' : 'quick';
-    } catch {}
-    let wizardStep = 1;
 
     const selectInspectorTab = (tabName) => {
         const tabBtn = dialog.querySelector(`.process-inspector-tab[data-inspector-tab="${tabName}"]`);
@@ -1214,15 +1279,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         if (wizardNext) wizardNext.hidden = !isWizard || wizardStep >= 5;
         if (runBtn) {
             runBtn.hidden = isWizard && wizardStep < 5;
-            if (isWizard && wizardStep === 5) {
-                runBtn.textContent = outputFormat?.value === 'srt' ? 'Bước 5 · Xuất file SRT' : 'Bước 5 · Xuất video ngay';
-            } else {
-                const hasTranscript = manualOcrRows.some(Boolean);
-                runBtn.textContent = hasTranscript
-                    ? (outputFormat?.value === 'srt' ? 'Dịch & xuất SRT' : 'Tiếp tục dịch & xử lý')
-                    : (outputFormat?.value === 'srt' ? 'Xuất file SRT' : 'Bắt đầu xử lý');
-            }
         }
+        syncModeAndOutputFormat();
         if (!isWizard) return;
 
         dialog.querySelectorAll('.process-wizard-step').forEach((el) => {
@@ -1337,9 +1395,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         }
         const tourForm = dialog.querySelector('form');
         if (tourForm) {
-            tourForm.addEventListener('submit', markTourDone, { once: true });
+            tourForm.addEventListener('submit', markTourDone, { once: true, signal });
         }
-        dialog.addEventListener('close', markTourDone, { once: true });
+        dialog.addEventListener('close', markTourDone, { once: true, signal });
         if (autoBtn) {
             autoBtn.onclick = () => {
                 const autoBrand = dialog.querySelector('#processAutoBrandBlur');
@@ -1357,8 +1415,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 set('processOriginalVolume', 0.15);
                 set('processVoiceVolume', 1);
                 set('processTtsSpeed', 1);
-                set('processVoice', 'Trúc Ly');
-                if (summaryVoiceSelect) summaryVoiceSelect.value = 'Trúc Ly';
+                syncTargetLanguageVoices(targetLangSelect?.value || 'vi', { preferredVoice: 'Trúc Ly' });
                 flowMode = 'quick';
                 try {
                     localStorage.setItem('reupai:process-flow-mode', 'quick');
@@ -1368,7 +1425,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 setTourOpen(false, true);
                 const statusEl = dialog.querySelector('#processAutoBlurStatus');
                 if (statusEl) {
-                    statusEl.textContent = 'AI đã tự cài đặt tối ưu: Giọng Trúc Ly · Tự làm mờ watermark · Boost GPU · Xử lý nhanh. Bạn chỉ cần bấm Bắt đầu xử lý!';
+                    statusEl.textContent = `AI đã tự cài đặt tối ưu: Giọng ${voiceSelect?.value || 'Trúc Ly'} · Tự làm mờ watermark · Boost GPU · Xử lý nhanh. Bạn chỉ cần bấm Bắt đầu xử lý!`;
                 }
             };
         }
@@ -1497,6 +1554,12 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     dialog._syncCleanVideoModelVisibility = syncCleanModelVisibility;
     cleanModeSelect?.addEventListener('change', syncCleanModelVisibility, { signal });
     syncCleanModelVisibility();
+    if (cleanRestoreBtn) { cleanRestoreBtn.hidden = true; cleanRestoreBtn.disabled = false; }
+    if (cleanDownloadBtn) { cleanDownloadBtn.hidden = true; cleanDownloadBtn.disabled = false; }
+    if (cleanProgress) cleanProgress.hidden = true;
+    if (cleanFill) cleanFill.style.width = '0%';
+    if (cleanBtn) cleanBtn.disabled = false;
+    if (cleanStatus) cleanStatus.textContent = 'Bấm “Tải video để xem trước” trước, sau đó bấm nút này để AI quét và xóa mọi vùng chữ trên toàn video.';
     if (cleanBtn) {
         const cleanChannel = () => card.querySelector('.channel')?.value || video.active_channel || 'default';
         const showCleanState = state => {
@@ -1533,9 +1596,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             let cloudAuthToken = '';
             if (selectedMode === 'inpaint' && selectedModel === 'cloud_propainter') {
                 try {
-                    const { isSupabaseConfigured } = await import('../lib/supabase/config');
+                    const { isSupabaseConfigured } = await import('../lib/supabase/config.js');
                     if (isSupabaseConfigured()) {
-                        const { createClient } = await import('../lib/supabase/client');
+                        const { createClient } = await import('../lib/supabase/client.js');
                         const { data } = await createClient().auth.getSession();
                         cloudAuthToken = data?.session?.access_token || '';
                     }
@@ -2130,6 +2193,10 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         const next = Boolean(expanded);
         showcaseEl.classList.toggle('is-stage-expanded', next);
         if (expandedLogoBar) expandedLogoBar.hidden = !next;
+        if (!next && preview) {
+            preview.style.width = '';
+            preview.style.height = '';
+        }
         if (expandStageBtn) {
             expandStageBtn.innerHTML = next
                 ? `${uiIcon('expand', 14)}<span>Thu nhỏ khung</span>`
@@ -2143,6 +2210,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             }
         });
     };
+    setStageExpanded(false);
 
     window.addEventListener('resize', () => {
         if (!isCurrent() || !showcaseEl?.classList.contains('is-stage-expanded')) return;
@@ -2522,6 +2590,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
 
     const ocrPickButton = dialog.querySelector('#processOcrPickRegion');
     const ocrStatus = dialog.querySelector('#processOcrManualStatus');
+    if (ocrStatus) ocrStatus.textContent = '';
     if (ocrPickButton) ocrPickButton.onclick = () => {
         if (dialog.dataset.previewState !== 'ready') {
             if (ocrStatus) ocrStatus.textContent = 'Tải video về máy trước để chọn vùng phụ đề.';
@@ -2775,7 +2844,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 try { reviewPreview.currentTime = Math.max(0, pending); } catch {}
                 delete reviewPreview.dataset.seekTo;
             }
-        });
+        }, { signal });
     }
     const ocrErrorMessage = error => {
         const detail = String(error?.message || '').trim();
@@ -3141,6 +3210,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             set('processTranslationTone', 'faithful');
             set('processTranscriptSource', 'audio');
             set('processOutputFormat', 'video');
+            set('processSrtLanguageMode', defaults.srt_language_mode || 'bilingual');
             set('processOcrLanguage', 'auto');
             set('processOcrFps', 2);
             set('processOcrConfidence', 0.45);
@@ -3149,16 +3219,31 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             applyBoostLevel(50, { syncStorage: true, syncOcr: true });
             dialog.querySelector('#processOcrMergeSimilar').checked = true;
             syncOcrOptions();
-            syncOutputLabel();
             set('processSubtitleStyle', 'minimal');
+            set('processSubtitleBoxColor', '');
+            set('processSubtitleYPct', '');
+            set('processSubtitleAnimation', 'none');
+            set('processSubtitleHighlightColor', '#facc15');
+            if (kwHighlightEl) kwHighlightEl.checked = false;
+            if (bilingualBurnEl) bilingualBurnEl.checked = false;
             set('processOriginalVolume', defaultOrigVolume);
             set('processVoiceVolume', 1);
             set('processTtsSpeed', 1.00);
             syncTargetLanguageVoices('vi', { preferredVoice: 'Trúc Ly' });
+            if (audioDuckingEl) audioDuckingEl.checked = true;
+            set('processDuckingLevel', 0.65);
+            set('processVoiceEnhance', 'none');
+            if (voiceLoudnormEl) voiceLoudnormEl.checked = false;
+            set('processVoicePitch', 0);
+            if (dubbingSyncEl) dubbingSyncEl.checked = true;
+            set('processTtsPronunciationDict', '');
+            if (autoCharVisionEl) autoCharVisionEl.checked = false;
+            syncDuckingUi();
             set('processAspectRatio', '');
             set('processMusicUrl', '');
             set('processMusicVolume', 0.25);
             dialog.querySelector('#processMusicFile').value = '';
+            syncMusicChoice();
             dialog.querySelector('#processAutoBrandBlur').checked = false;
             dialog.querySelector('#processSourceNoSub').checked = false;
             if (dialog.querySelector('#processAntiReuse')) dialog.querySelector('#processAntiReuse').checked = false;
@@ -3168,6 +3253,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             if (dialog.querySelector('#processTrimSilence')) dialog.querySelector('#processTrimSilence').checked = false;
             if (dialog.querySelector('#processMultiVoice')) dialog.querySelector('#processMultiVoice').checked = false;
             if (dialog.querySelector('#processOutroCtaEnabled')) dialog.querySelector('#processOutroCtaEnabled').checked = false;
+            if (dialog.querySelector('#processAutoThumbEnabled')) dialog.querySelector('#processAutoThumbEnabled').checked = false;
+            set('processAutoThumbPreset', 'review');
             if (dialog.querySelector('#processAutoGlossary')) dialog.querySelector('#processAutoGlossary').checked = true;
             set('processSecondaryVoice', 'Nam Minh');
             set('processBgmMood', '');
@@ -3175,6 +3262,16 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             set('processOutroCtaText', '');
             set('processEraseMode', 'blur');
             set('processGlossary', '');
+            set('processCleanVideoMode', 'inpaint');
+            set('processCleanVideoScope', 'all');
+            set('processCleanVideoModel', 'lama');
+            dialog._syncCleanVideoModelVisibility?.();
+            set('processSecondarySubStyle', 'box');
+            set('processSecondarySubFontSize', '');
+            if (dialog.querySelector('#processSecondarySubBlur')) dialog.querySelector('#processSecondarySubBlur').checked = true;
+            ['processSecondarySubX', 'processSecondarySubY', 'processSecondarySubWidth', 'processSecondarySubHeight'].forEach(id => set(id, ''));
+            secondarySubRows = [];
+            renderSecondarySubPreview();
             dialog._syncEraseChips?.('blur');
             set('processBlurPreset', '');
             ['processBlurX', 'processBlurY', 'processBlurWidth', 'processBlurHeight',
@@ -3189,13 +3286,23 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             dialog._logoData = null;
             dialog._logoFilename = null;
             dialog._ocrRegion = null;
+            dialog._characterRoster = null;
+            renderCharacterRoster();
+            if (charRosterStatus) {
+                charRosterStatus.textContent = 'Bấm quét để AI xem trực tiếp video, tách nhân vật + giới tính + gợi ý giọng riêng.';
+            }
+            if (styleTplSelect) styleTplSelect.value = '';
+            if (styleTplApplyBtn) styleTplApplyBtn.hidden = true;
+            if (styleTplHint) {
+                styleTplHint.textContent = 'Chọn mẫu đã lưu ở trang Mẫu Video AI để áp ngay bố cục, màu sub bo góc, giọng đọc & logo.';
+            }
             updateLogoFields();
             pickMode = 'sub';
             syncPickButtons();
             setPickingEnabled(false);
             selectedRect = null;
             drawSelection();
-            outputSummary.refresh();
+            syncModeAndOutputFormat();
             if (presetSelect) presetSelect.value = '';
             dialog._presetDirtySections.clear();
             hasUserEditedSinceOpen = true;
@@ -3232,9 +3339,12 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     const autoExtractGlossaryBtn = dialog.querySelector('#processAutoExtractGlossaryBtn');
     const autoGlossaryStatus = dialog.querySelector('#processAutoGlossaryStatus');
     const glossaryTextarea = dialog.querySelector('#processGlossary');
-    if (autoExtractGlossaryBtn && !autoExtractGlossaryBtn.dataset.bound) {
-        autoExtractGlossaryBtn.dataset.bound = '1';
-        autoExtractGlossaryBtn.addEventListener('click', async () => {
+    if (autoGlossaryStatus) {
+        autoGlossaryStatus.textContent = 'Mẹo: Bấm "AI tự trích xuất Hán Việt" để xem & chỉnh tên nhân vật trước, hoặc để AI tự nhận diện từ toàn bộ lời thoại lúc xử lý.';
+    }
+    if (autoExtractGlossaryBtn) {
+        autoExtractGlossaryBtn.disabled = false;
+        autoExtractGlossaryBtn.onclick = async () => {
             const origHtml = autoExtractGlossaryBtn.innerHTML;
             autoExtractGlossaryBtn.disabled = true;
             autoExtractGlossaryBtn.textContent = '⏳ Đang nhận diện thoại…';
@@ -3253,6 +3363,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 };
                 const res = await requestJson('/api/glossary/auto-extract', {
                     method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload),
                 });
                 if (glossaryTextarea && typeof res?.glossary_text === 'string' && res.glossary_text.trim()) {
@@ -3270,7 +3381,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 autoExtractGlossaryBtn.disabled = false;
                 autoExtractGlossaryBtn.innerHTML = origHtml;
             }
-        });
+        };
     }
 
     // Preset & Auto-remember: tự lưu thao tác gần nhất và đồng bộ với Engine.
@@ -3279,6 +3390,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     const presetStatus = dialog.querySelector('#processPresetStatus');
     const updatePresetBtn = dialog.querySelector('#updateProcessPreset');
     const autoRememberCheckbox = dialog.querySelector('#processAutoRememberConfig');
+    if (presetNameInput) presetNameInput.value = '';
     let activePref = readActivePresetPref(localStorage);
     if (autoRememberCheckbox) {
         autoRememberCheckbox.checked = activePref.autoRemember;
@@ -3287,7 +3399,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     const collectPresetConfig = () => {
         const value = id => dialog.querySelector(`#${id}`)?.value || '';
         const fields = [
-            'processPreviewSeconds', 'processFontSize', 'processSourceLanguage', 'processTargetLanguage', 'processTranslationModel', 'processTranslationTone', 'processTranscriptSource', 'processOutputFormat',
+            'processPreviewSeconds', 'processFontSize', 'processSourceLanguage', 'processTargetLanguage', 'processTranslationModel', 'processTranslationTone', 'processTranscriptSource', 'processOutputFormat', 'processSrtLanguageMode',
             'processOcrLanguage', 'processOcrFps', 'processOcrConfidence', 'processOcrParallelism', 'processOcrSimilarity', 'processSubtitleStyle', 'processSubtitleBoxColor', 'processSubtitleYPct', 'processOriginalVolume',
             'processVoiceVolume', 'processTtsSpeed', 'processVoice',
             'processDuckingLevel', 'processVoiceEnhance', 'processVoicePitch', 'processTtsPronunciationDict',
@@ -3301,11 +3413,12 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             'processSecondarySubX', 'processSecondarySubY', 'processSecondarySubWidth', 'processSecondarySubHeight',
             'processSecondarySubStyle', 'processSecondarySubFontSize', 'processEraseMode', 'processGlossary',
             'processSecondaryVoice', 'processBgmMood', 'processOutroCtaText', 'processFloatingTagText',
+            'processAutoThumbPreset',
             'processCleanVideoMode', 'processCleanVideoScope', 'processCleanVideoModel',
         ];
         return {
             ...Object.fromEntries(fields.map(id => [id, value(id)])),
-            process_mode: mode,
+            process_mode: getActiveMode(),
             boost_gpu: Number(dialog.querySelector('#processBoostGpuLevel')?.value ?? 50) > 0,
             gpu_boost_level: Number(dialog.querySelector('#processBoostGpuLevel')?.value ?? 50),
             auto_brand_blur: !!dialog.querySelector('#processAutoBrandBlur')?.checked,
@@ -3322,6 +3435,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             trim_silence: !!dialog.querySelector('#processTrimSilence')?.checked,
             multi_voice: !!dialog.querySelector('#processMultiVoice')?.checked,
             outro_cta_enabled: !!dialog.querySelector('#processOutroCtaEnabled')?.checked,
+            auto_thumb_enabled: !!dialog.querySelector('#processAutoThumbEnabled')?.checked,
             auto_glossary: dialog.querySelector('#processAutoGlossary')?.checked !== false,
             secondary_sub_blur: dialog.querySelector('#processSecondarySubBlur')?.checked !== false,
             ocr_use_gpu: !!dialog.querySelector('#processOcrUseGpu')?.checked,
@@ -3337,10 +3451,16 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         };
     };
 
+    const normalizeConfigForLastSaved = (cfg) => ({
+        ...cfg,
+        processOutputFormat: 'video',
+        processTranscriptSource: 'audio',
+    });
+
     const persistLastConfigNow = async (syncRemote = true) => {
         if (!isCurrent() || autoRememberCheckbox?.checked === false) return;
         await writeLastConfig(localStorage, requestJson, {
-            config: collectPresetConfig(),
+            config: normalizeConfigForLastSaved(collectPresetConfig()),
             presetName: presetSelect?.value || '',
         }, { syncRemote });
     };
@@ -3359,7 +3479,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         'processSecondarySubX', 'processSecondarySubY', 'processSecondarySubWidth', 'processSecondarySubHeight',
     ]);
 
-    const applyPresetConfig = (preset, name = '', { statusText = '', markClean = true, restoreLogo = false, restoreRegions = false } = {}) => {
+    const applyPresetConfig = (preset, name = '', { statusText = '', markClean = true, restoreLogo = false, restoreRegions = false, preserveTransientDefaults = !name } = {}) => {
         if (!preset || typeof preset !== 'object') return;
         const allowLogoRestore = Boolean(restoreLogo || logoSessionEnabled);
         if (restoreLogo && (preset.processLogoMode && preset.processLogoMode !== 'none')) {
@@ -3372,7 +3492,10 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             }
             Object.entries(preset).forEach(([id, value]) => {
                 if (id === 'process_mode') return;
-                if (!name && id === 'processOriginalVolume' && preset.process_mode && preset.process_mode !== mode) {
+                if (preserveTransientDefaults && (id === 'processOutputFormat' || id === 'processTranscriptSource')) {
+                    return;
+                }
+                if (!name && id === 'processOriginalVolume' && preset.process_mode && preset.process_mode !== getActiveMode()) {
                     return;
                 }
                 if (!allowLogoRestore && (id.startsWith('processLogo') || id === 'logo_data' || id === 'logo_filename')) {
@@ -3411,6 +3534,24 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 } else if (id === 'vocal_separation') {
                     const el = dialog.querySelector('#processVocalSeparation');
                     if (el) el.checked = !!value;
+                } else if (id === 'audio_ducking') {
+                    const el = dialog.querySelector('#processAudioDucking');
+                    if (el) el.checked = value !== false;
+                } else if (id === 'voice_loudnorm') {
+                    const el = dialog.querySelector('#processVoiceLoudnorm');
+                    if (el) el.checked = !!value;
+                } else if (id === 'dubbing_length_sync') {
+                    const el = dialog.querySelector('#processDubbingLengthSync');
+                    if (el) el.checked = value !== false;
+                } else if (id === 'auto_character_vision') {
+                    const el = dialog.querySelector('#processAutoCharacterVision');
+                    if (el) el.checked = !!value;
+                } else if (id === 'subtitle_keyword_highlight') {
+                    const el = dialog.querySelector('#processSubtitleKeywordHighlight');
+                    if (el) el.checked = !!value;
+                } else if (id === 'bilingual_burn_in') {
+                    const el = dialog.querySelector('#processBilingualBurnIn');
+                    if (el) el.checked = !!value;
                 } else if (id === 'trim_silence') {
                     const el = dialog.querySelector('#processTrimSilence');
                     if (el) el.checked = !!value;
@@ -3420,12 +3561,25 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 } else if (id === 'outro_cta_enabled') {
                     const el = dialog.querySelector('#processOutroCtaEnabled');
                     if (el) el.checked = !!value;
+                } else if (id === 'auto_thumb_enabled') {
+                    const el = dialog.querySelector('#processAutoThumbEnabled');
+                    if (el) el.checked = !!value;
                 } else if (id === 'auto_glossary') {
                     const el = dialog.querySelector('#processAutoGlossary');
                     if (el) el.checked = value !== false;
                 } else if (id === 'source_subtitle_mode') {
                     const el = dialog.querySelector('#processSourceNoSub');
                     if (el) el.checked = value === 'none';
+                } else if (id === 'processSubtitleYPct') {
+                    const subYSel = dialog.querySelector('#processSubtitleYPct');
+                    const yStr = value === undefined || value === null ? '' : String(value);
+                    if (subYSel && yStr && ![...subYSel.options].some((o) => o.value === yStr)) {
+                        const opt = document.createElement('option');
+                        opt.value = yStr;
+                        opt.textContent = `Tùy chỉnh (${yStr}%)`;
+                        subYSel.appendChild(opt);
+                    }
+                    set('processSubtitleYPct', yStr);
                 } else if (id === 'logo_data') {
                     dialog._logoData = value || null;
                 } else if (id === 'logo_filename') {
@@ -3436,6 +3590,10 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                     set(id, value);
                 }
             });
+            if (preserveTransientDefaults) {
+                set('processOutputFormat', defaults.output_format || 'video');
+                set('processTranscriptSource', defaults.transcript_source || 'audio');
+            }
             syncTargetLanguageVoices(
                 preset.processTargetLanguage || targetLangSelect?.value || 'vi',
                 { preferredVoice: preset.processVoice },
@@ -3444,15 +3602,15 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             if (restoreRegions) {
                 (Array.isArray(preset.blur_intervals) ? preset.blur_intervals : []).forEach(addInterval);
             }
-            if (['sub', 'custom', 'logo'].includes(preset.active_pick_mode)) {
+            if (['sub', 'sub_novoice', 'custom', 'logo'].includes(preset.active_pick_mode)) {
                 pickMode = preset.active_pick_mode;
-                pickButtons.forEach(button => button.classList.toggle('active', button.dataset.pickMode === pickMode));
+                syncPickButtons();
             }
             logoMode.dispatchEvent(new Event('change'));
             if (dialog._logoData) probeLogoRatioFromData(dialog._logoData);
             syncLogoSavedBadge();
+            syncDuckingUi();
             syncOcrOptions();
-            syncOutputLabel();
             syncSelectionFromFields();
             syncLogoOverlay();
             if (markClean) {
@@ -3466,10 +3624,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                     ? `Đang dùng preset: ${name}`
                     : 'Đã khôi phục cấu hình thao tác gần nhất.';
             }
-            outputSummary.refresh();
-            dialog._renderSubtitleStylePreview?.();
             dialog._syncEraseChips?.();
             dialog._syncCleanVideoModelVisibility?.();
+            syncModeAndOutputFormat();
         } finally {
             dialog.dataset.presetApplying = '0';
         }
@@ -3501,13 +3658,19 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             applyPresetConfig(
                 useLastSnapshot ? initialLastSaved.config : presets[initialSelectedPreset],
                 initialSelectedPreset,
-                { statusText: `Đã tự khôi phục preset “${initialSelectedPreset}” từ lần trước.` },
+                {
+                    statusText: `Đã tự khôi phục preset “${initialSelectedPreset}” từ lần trước.`,
+                    preserveTransientDefaults: true,
+                },
             );
         } else if (initialLastSaved?.config) {
             applyPresetConfig(
                 initialLastSaved.config,
                 initialSelectedPreset,
-                { statusText: 'Đã tự khôi phục cấu hình thao tác gần nhất.' },
+                {
+                    statusText: 'Đã tự khôi phục cấu hình thao tác gần nhất.',
+                    preserveTransientDefaults: true,
+                },
             );
         } else {
             dialog.dataset.presetApplying = '0';
@@ -3522,28 +3685,50 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     const styleTplSelect = dialog.querySelector('#processStyleTemplateSelect');
     const styleTplApplyBtn = dialog.querySelector('#applyProcessStyleTemplate');
     const styleTplHint = dialog.querySelector('#processStyleTemplateHint');
-    let savedStyleTemplates = readStyleTemplatesLocal(localStorage);
+    if (styleTplSelect) styleTplSelect.value = '';
+    if (styleTplApplyBtn) styleTplApplyBtn.hidden = true;
+    if (styleTplHint) styleTplHint.textContent = 'Chọn mẫu đã lưu ở trang Mẫu Video AI để áp ngay bố cục, màu sub bo góc, giọng đọc & logo.';
+    let savedUserStyleTemplates = readStyleTemplatesLocal(localStorage);
+    let savedStyleTemplates = listAvailableStyleTemplates(savedUserStyleTemplates);
 
-    const refreshStyleTemplateSelect = (list = []) => {
-        savedStyleTemplates = Array.isArray(list) ? list : [];
+    const refreshStyleTemplateSelect = (userList = []) => {
+        savedUserStyleTemplates = Array.isArray(userList) ? userList : [];
+        savedStyleTemplates = listAvailableStyleTemplates(savedUserStyleTemplates);
         if (!styleTplSelect) return;
         const prev = styleTplSelect.value;
         styleTplSelect.replaceChildren();
         const placeholder = document.createElement('option');
         placeholder.value = '';
-        placeholder.textContent = savedStyleTemplates.length
-            ? `Chọn Mẫu Video AI đã lưu (${savedStyleTemplates.length})...`
-            : 'Chưa có Mẫu Video AI nào (tạo ở mục Mẫu Video AI)';
+        placeholder.textContent = `Chọn Mẫu Video AI (${savedStyleTemplates.length})...`;
         styleTplSelect.appendChild(placeholder);
-        savedStyleTemplates.forEach((tpl) => {
-            const opt = document.createElement('option');
-            opt.value = tpl.id;
-            const ratioLabel = tpl.config?.aspect_ratio === 'youtube'
-                ? '16:9'
-                : (tpl.config?.aspect_ratio || 'Gốc');
-            opt.textContent = `${tpl.name} · ${ratioLabel} · ${tpl.config?.subtitle_style || 'box'}`;
-            styleTplSelect.appendChild(opt);
-        });
+
+        const userTemplates = savedStyleTemplates.filter((t) => !t.is_builtin);
+        const builtinTemplates = savedStyleTemplates.filter((t) => t.is_builtin);
+        const appendTemplateOptions = (parent, items) => {
+            items.forEach((tpl) => {
+                const opt = document.createElement('option');
+                opt.value = tpl.id;
+                const ratioLabel = tpl.config?.aspect_ratio === 'youtube'
+                    ? '16:9'
+                    : (tpl.config?.aspect_ratio || 'Gốc');
+                opt.textContent = `${tpl.name} · ${ratioLabel} · ${tpl.config?.subtitle_style || 'box'}`;
+                parent.appendChild(opt);
+            });
+        };
+
+        if (userTemplates.length) {
+            const userGroup = document.createElement('optgroup');
+            userGroup.label = 'Mẫu của bạn';
+            appendTemplateOptions(userGroup, userTemplates);
+            styleTplSelect.appendChild(userGroup);
+        }
+        if (builtinTemplates.length) {
+            const builtinGroup = document.createElement('optgroup');
+            builtinGroup.label = 'Mẫu dựng sẵn (ReupAI)';
+            appendTemplateOptions(builtinGroup, builtinTemplates);
+            styleTplSelect.appendChild(builtinGroup);
+        }
+
         if (prev && savedStyleTemplates.some((t) => t.id === prev)) {
             styleTplSelect.value = prev;
         }
@@ -3558,6 +3743,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             set(id, value);
             dialog.querySelector(`#${id}`)?.dispatchEvent(new Event('change', { bubbles: true }));
         };
+        if (cfg.mode) setActiveMode(cfg.mode);
+        setAndNotify('processOutputFormat', 'video');
         setAndNotify('processAspectRatio', cfg.aspect_ratio ?? '');
         setAndNotify('processSubtitleStyle', cfg.subtitle_style || 'box');
         if (cfg.subtitle_box_color) {
@@ -3578,9 +3765,17 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 subYSel.dispatchEvent(new Event('change', { bubbles: true }));
             }
         }
-        if (cfg.font_size) setAndNotify('processFontSize', String(cfg.font_size));
+        if (cfg.font_size) {
+            setAndNotify('processFontSize', String(cfg.font_size));
+        } else {
+            setAndNotify('processFontSize', defaults.subtitle_font_size ? String(defaults.subtitle_font_size) : '');
+        }
         if (cfg.translation_model) setAndNotify('processTranslationModel', cfg.translation_model);
         if (cfg.blur_mode) setAndNotify('processEraseMode', cfg.blur_mode);
+        if (typeof cfg.boost_gpu === 'boolean') {
+            const currentLvl = Number(boostSlider?.value || 0);
+            applyBoostLevel(cfg.boost_gpu ? (currentLvl > 0 ? currentLvl : 75) : 0, { syncStorage: true, syncOcr: true });
+        }
         if (cfg.source_subtitle_mode) {
             const noSub = dialog.querySelector('#processSourceNoSub');
             if (noSub) {
@@ -3599,7 +3794,14 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 brand.dispatchEvent(new Event('change', { bubbles: true }));
             }
         }
-        if (cfg.voice) setAndNotify('processVoice', cfg.voice);
+        if (cfg.voice) {
+            const currentLang = targetLangSelect?.value || 'vi';
+            const nextLang = (currentLang !== 'vi' && !isVoiceCompatibleWithLanguage(cfg.voice, currentLang) && isVoiceCompatibleWithLanguage(cfg.voice, 'vi'))
+                ? 'vi'
+                : currentLang;
+            syncTargetLanguageVoices(nextLang, { preferredVoice: cfg.voice });
+            voiceSelect?.dispatchEvent(new Event('change', { bubbles: true }));
+        }
         if (cfg.tts_speed !== undefined) setAndNotify('processTtsSpeed', cfg.tts_speed);
         if (cfg.original_volume !== undefined) setAndNotify('processOriginalVolume', cfg.original_volume);
         if (cfg.voice_volume !== undefined) setAndNotify('processVoiceVolume', cfg.voice_volume);
@@ -3653,15 +3855,15 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             syncLogoSavedBadge();
             syncLogoOverlay();
         }
+        syncDuckingUi();
         syncSelectionFromFields();
         drawSelection();
-        dialog._renderSubtitleStylePreview?.();
-        outputSummary.refresh();
+        syncModeAndOutputFormat();
         dialog._scheduleSaveLastConfig?.();
         if (styleTplHint) styleTplHint.textContent = `Đã áp dụng Mẫu Video AI “${tpl.name}” vào video này!`;
     };
 
-    refreshStyleTemplateSelect(savedStyleTemplates);
+    refreshStyleTemplateSelect(savedUserStyleTemplates);
     if (styleTplSelect) {
         styleTplSelect.onchange = () => {
             const tpl = savedStyleTemplates.find((t) => t.id === styleTplSelect.value);
@@ -3681,7 +3883,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         const [{ presets: syncedPresets, updated }, syncedLast, syncedStyleTpls] = await Promise.all([
             syncPresetsFromEngine(localStorage, requestJson),
             activePref.autoRemember ? syncLastConfigFromEngine(localStorage, requestJson) : Promise.resolve(null),
-            syncStyleTemplatesFromEngine(localStorage, requestJson).catch(() => ({ templates: savedStyleTemplates })),
+            syncStyleTemplatesFromEngine(localStorage, requestJson).catch(() => ({ templates: savedUserStyleTemplates })),
         ]);
         if (!isCurrent()) return;
         if (Array.isArray(syncedStyleTpls?.templates)) {
@@ -3699,13 +3901,19 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             applyPresetConfig(
                 syncedLast.config,
                 resolvedName,
-                { statusText: 'Đã đồng bộ cấu hình gần nhất từ Local Engine.' },
+                {
+                    statusText: 'Đã đồng bộ cấu hình gần nhất từ Local Engine.',
+                    preserveTransientDefaults: true,
+                },
             );
         } else if (!initialSelectedPreset && resolvedName && presets[resolvedName]) {
             applyPresetConfig(
                 presets[resolvedName],
                 resolvedName,
-                { statusText: `Đã đồng bộ preset “${resolvedName}” từ Local Engine.` },
+                {
+                    statusText: `Đã đồng bộ preset “${resolvedName}” từ Local Engine.`,
+                    preserveTransientDefaults: true,
+                },
             );
         }
     })();
@@ -3736,7 +3944,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             void persistLastConfigNow(true);
             return;
         }
-        applyPresetConfig(presets[name], name, { restoreLogo: true, restoreRegions: true });
+        applyPresetConfig(presets[name], name, { restoreLogo: true, restoreRegions: true, preserveTransientDefaults: false });
         void persistLastConfigNow(true);
     };
 
@@ -3752,6 +3960,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             statusText: result.synced
                 ? `Đã lưu preset “${name}” lên máy & Engine.`
                 : `Đã lưu preset “${name}” trên trình duyệt.`,
+            preserveTransientDefaults: false,
+            restoreLogo: true,
+            restoreRegions: true,
         });
         void persistLastConfigNow(result.synced);
         if (clearNameInput) presetNameInput.value = '';
@@ -3799,7 +4010,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             await writePresets(localStorage, requestJson, presets);
         }
         await writeLastConfig(localStorage, requestJson, {
-            config: current,
+            config: normalizeConfigForLastSaved(current),
             presetName: name,
         });
         dialog._presetDirtySections.delete(section);
@@ -4047,7 +4258,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             const bodyPayload = {
                 message,
                 kind,
-                mode,
+                mode: getActiveMode(),
                 image_data: aiImageData,
                 target_image_data: targetImageData,
                 video_context: {
@@ -4146,7 +4357,6 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             original_volume: 'processOriginalVolume',
             voice_volume: 'processVoiceVolume',
             tts_speed: 'processTtsSpeed',
-            voice: 'processVoice',
             ducking_level: 'processDuckingLevel',
             voice_enhance: 'processVoiceEnhance',
         };
@@ -4155,6 +4365,14 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             set(id, aiSuggestion[key]);
             dialog.querySelector(`#${id}`)?.dispatchEvent(new Event('change', { bubbles: true }));
         });
+        if (aiSuggestion.voice) {
+            const currentLang = targetLangSelect?.value || 'vi';
+            const nextLang = (currentLang !== 'vi' && !isVoiceCompatibleWithLanguage(aiSuggestion.voice, currentLang) && isVoiceCompatibleWithLanguage(aiSuggestion.voice, 'vi'))
+                ? 'vi'
+                : currentLang;
+            syncTargetLanguageVoices(nextLang, { preferredVoice: aiSuggestion.voice });
+            voiceSelect?.dispatchEvent(new Event('change', { bubbles: true }));
+        }
         if (typeof aiSuggestion.audio_ducking === 'boolean') {
             const el = dialog.querySelector('#processAudioDucking');
             if (el) { el.checked = aiSuggestion.audio_ducking; el.dispatchEvent(new Event('change', { bubbles: true })); }
@@ -4254,10 +4472,10 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             set('processCustomBlurWidth', Math.max(16, Math.round((cb.width / 100) * vidW)));
             set('processCustomBlurHeight', Math.max(12, Math.round((cb.height / 100) * vidH)));
         }
+        syncDuckingUi();
         syncSelectionFromFields();
         drawSelection();
-        dialog._renderSubtitleStylePreview?.();
-        outputSummary.refresh();
+        syncModeAndOutputFormat();
         dialog._scheduleSaveLastConfig?.();
         aiAnswer.textContent += ' Đã áp dụng vùng mờ, vị trí logo, màu nền sub & cấu hình vào video; hãy kiểm tra lại trước khi xử lý.';
         aiApply.hidden = true;
@@ -4288,7 +4506,8 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     };
 
     const collectCopyrightCheckPayload = ({ includeFrame = false } = {}) => {
-        const origVol = Number(dialog.querySelector('#processOriginalVolume')?.value ?? 0.15);
+        const rawOrig = dialog.querySelector('#processOriginalVolume')?.value;
+        const parsedOrig = rawOrig === '' || rawOrig === undefined || rawOrig === null ? Number.NaN : Number(rawOrig);
         const hasBlurCoords = ['X', 'Y', 'Width', 'Height'].some(
             suffix => String(dialog.querySelector(`#processBlur${suffix}`)?.value || '').trim() !== '',
         );
@@ -4301,8 +4520,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             track: video.track || video.music_title || '',
             artist: video.artist || video.music_author || '',
             license: video.license || '',
-            mode,
-            original_volume: Number.isFinite(origVol) ? origVol : 0.15,
+            mode: getActiveMode(),
+            output_format: outputFormat?.value === 'srt' ? 'srt' : 'video',
+            original_volume: Number.isFinite(parsedOrig) ? parsedOrig : 0.15,
             music_url: dialog.querySelector('#processMusicUrl')?.value || '',
             auto_brand_blur: Boolean(dialog.querySelector('#processAutoBrandBlur')?.checked),
             has_blur_region: hasBlurCoords,
@@ -4349,32 +4569,43 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             });
         }
         if (copyrightFixBtn) {
-            copyrightFixBtn.hidden = report.overall_risk === 'low' && mode === 'voiceover';
+            const isSrt = outputFormat?.value === 'srt';
+            copyrightFixBtn.hidden = isSrt || (report.overall_risk === 'low' && getActiveMode() === 'voiceover');
         }
     };
 
     const refreshCopyrightEvaluation = () => {
-        const localReport = analyzeVideoCopyrightRisk(collectCopyrightCheckPayload());
-        if (latestAiCopyrightReport?.ai_scanned) {
+        const payload = collectCopyrightCheckPayload();
+        const localReport = analyzeVideoCopyrightRisk(payload);
+        if (payload.output_format !== 'srt' && latestAiCopyrightReport?.ai_scanned) {
+            const isVolumeOrModeWarning = (msg) => (
+                /Âm lượng gốc đang để khá cao|Chỉ Phụ đề \(Sub\)|giảm âm gốc|audio fingerprint/i.test(String(msg || ''))
+                || (localReport.music_risk === 'low' && /Nguy cơ cao dính bản quyền Âm nhạc/i.test(String(msg || '')))
+            );
+            const aiNotes = (Array.isArray(latestAiCopyrightReport.warnings) ? latestAiCopyrightReport.warnings : [])
+                .filter(w => w && !isVolumeOrModeWarning(w) && !localReport.warnings.includes(w))
+                .slice(0, 1);
             renderCopyrightReport({
                 ...localReport,
                 detected_music: latestAiCopyrightReport.detected_music || localReport.detected_music,
                 scan_note: latestAiCopyrightReport.scan_note || '',
                 warnings: [
-                    ...(Array.isArray(latestAiCopyrightReport.warnings) ? latestAiCopyrightReport.warnings.slice(0, 1) : []),
                     ...localReport.warnings,
+                    ...aiNotes,
                 ],
             });
         } else {
             renderCopyrightReport(localReport);
         }
     };
+    dialog._refreshCopyrightEvaluation = refreshCopyrightEvaluation;
 
     const secondarySubStatus = dialog.querySelector('#processSecondarySubStatus');
     const secondarySubPreviewList = dialog.querySelector('#processSecondarySubPreviewList');
     const autoSecondarySubBtn = dialog.querySelector('#processAutoSecondarySubBtn');
     const scanSecondarySubBtn = dialog.querySelector('#processScanSecondarySubBtn');
     const clearSecondarySubBtn = dialog.querySelector('#processClearSecondarySubBtn');
+    if (secondarySubStatus) secondarySubStatus.textContent = '';
 
     const readSecondarySubRegion = () => {
         const read = suffix => Number(dialog.querySelector(`#processSecondarySub${suffix}`)?.value || '');
@@ -4409,6 +4640,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             }),
         );
     };
+    renderSecondarySubPreview();
 
     const scanSecondarySubRegion = async () => {
         const secRegion = readSecondarySubRegion();
@@ -4621,17 +4853,12 @@ export async function openProcessConfig(video, card, mode, dependencies) {
 
     if (copyrightFixBtn) {
         copyrightFixBtn.onclick = () => {
-            mode = 'voiceover';
-            dialog.dataset.mode = 'voiceover';
-            const modeBadge = dialog.querySelector('#processConfigMode');
-            if (modeBadge) modeBadge.textContent = 'Voice + Vietsub';
-            const voiceField = dialog.querySelector('#processVoiceField');
-            if (voiceField) voiceField.style.display = '';
+            setActiveMode('voiceover');
+            set('processOutputFormat', 'video');
+            outputFormat?.dispatchEvent(new Event('change', { bubbles: true }));
             set('processOriginalVolume', 0.05);
-            dialog.querySelector('#processOriginalVolume')?.dispatchEvent(new Event('input', { bubbles: true }));
             dialog.querySelector('#processOriginalVolume')?.dispatchEvent(new Event('change', { bubbles: true }));
             set('processVoiceVolume', 1.15);
-            dialog.querySelector('#processVoiceVolume')?.dispatchEvent(new Event('input', { bubbles: true }));
             dialog.querySelector('#processVoiceVolume')?.dispatchEvent(new Event('change', { bubbles: true }));
             const brandBlur = dialog.querySelector('#processAutoBrandBlur');
             if (brandBlur) {
@@ -4653,8 +4880,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
                 eraseSel.value = 'delogo';
                 eraseSel.dispatchEvent(new Event('change', { bubbles: true }));
             }
-            outputSummary.refresh?.();
-            refreshCopyrightEvaluation();
+            syncModeAndOutputFormat();
             if (copyrightMusicNote) {
                 copyrightMusicNote.textContent = '· Đã bật Né Bản Quyền (Âm gốc 5% · Tách SFX · Delogo không mờ · Anti-Reuse).';
             }
@@ -4665,16 +4891,19 @@ export async function openProcessConfig(video, card, mode, dependencies) {
     const shortsQuickBtn = dialog.querySelector('#processShortsQuickBtn');
     if (shortsQuickBtn) {
         shortsQuickBtn.onclick = () => {
-            set('processAspectRatio', '9:16');
+            set('processOutputFormat', 'video');
+            set('processAspectRatio', 'shorts');
             set('processSubtitleStyle', 'bold');
             set('processEraseMode', 'delogo');
             const antiReuse = dialog.querySelector('#processAntiReuse');
-            if (antiReuse) antiReuse.checked = true;
-            ['processAspectRatio', 'processSubtitleStyle', 'processEraseMode'].forEach(id => {
+            if (antiReuse) {
+                antiReuse.checked = true;
+                antiReuse.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            ['processOutputFormat', 'processAspectRatio', 'processSubtitleStyle', 'processEraseMode'].forEach(id => {
                 dialog.querySelector(`#${id}`)?.dispatchEvent(new Event('change', { bubbles: true }));
             });
-            outputSummary.refresh?.();
-            refreshCopyrightEvaluation();
+            syncModeAndOutputFormat();
             dialog._scheduleSaveLastConfig?.();
             if (copyrightMusicNote) {
                 copyrightMusicNote.textContent = '· Đã áp dụng nhanh Preset Shorts 9:16 Viral (Chữ Bold · Delogo · Anti-Reuse).';
@@ -4682,9 +4911,9 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         };
     }
 
-    configForm.addEventListener('change', refreshCopyrightEvaluation);
-    configForm.addEventListener('input', refreshCopyrightEvaluation);
-    refreshCopyrightEvaluation();
+    configForm.addEventListener('change', refreshCopyrightEvaluation, { signal });
+    configForm.addEventListener('input', refreshCopyrightEvaluation, { signal });
+    syncModeAndOutputFormat();
 
     dialog.querySelector('form').onsubmit = async event => {
         event.preventDefault();
@@ -4830,7 +5059,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
         clearTimeout(lastConfigSaveTimer);
         if (autoRememberCheckbox?.checked !== false) {
             void writeLastConfig(localStorage, requestJson, {
-                config: collectPresetConfig(),
+                config: normalizeConfigForLastSaved(collectPresetConfig()),
                 presetName: presetSelect?.value || '',
             });
         }
@@ -4970,12 +5199,6 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             anti_reuse_mirror: !!dialog.querySelector('#processAntiReuseMirror')?.checked,
             anti_reuse_color: !!dialog.querySelector('#processAntiReuseColor')?.checked,
             vocal_separation: !!dialog.querySelector('#processVocalSeparation')?.checked,
-            audio_ducking: dialog.querySelector('#processAudioDucking')?.checked !== false,
-            voice_loudnorm: !!dialog.querySelector('#processVoiceLoudnorm')?.checked,
-            dubbing_length_sync: dialog.querySelector('#processDubbingLengthSync')?.checked !== false,
-            auto_character_vision: !!dialog.querySelector('#processAutoCharacterVision')?.checked,
-            subtitle_keyword_highlight: !!dialog.querySelector('#processSubtitleKeywordHighlight')?.checked,
-            bilingual_burn_in: !!dialog.querySelector('#processBilingualBurnIn')?.checked,
             trim_silence: !!dialog.querySelector('#processTrimSilence')?.checked,
             multi_voice: !!dialog.querySelector('#processMultiVoice')?.checked,
             secondary_voice: value('processSecondaryVoice') || 'Nam Minh',
@@ -5029,11 +5252,11 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             logo_text: value('processLogoText') || null,
             logo_data: logoData,
             logo_filename: logoFilename,
-            regenerate_voice: Boolean(video.has_voice_result && mode === 'voiceover'),
+            regenerate_voice: Boolean(video.has_voice_result && getActiveMode() === 'voiceover'),
         };
         if (!isCurrent()) return;
         dialog.close();
-        processVideo(video, card, config.output_format === 'srt' ? 'subtitle' : mode, config);
+        processVideo(video, card, config.output_format === 'srt' ? 'subtitle' : getActiveMode(), config);
         } finally {
             submitting = false;
             submitButton.disabled = false;
@@ -5041,8 +5264,7 @@ export async function openProcessConfig(video, card, mode, dependencies) {
             maybeAutoContinueReview();
         }
     };
-    outputSummary.refresh();
-    dialog._renderSubtitleStylePreview?.();
+    syncModeAndOutputFormat();
     dialog.showModal();
     resetScrollPositions();
 }

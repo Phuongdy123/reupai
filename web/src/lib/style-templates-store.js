@@ -188,9 +188,12 @@ export function normalizeTemplateRecord(raw = {}) {
   const src = isPlainObject(raw) ? raw : {};
   const now = Date.now();
   const id = String(src.id || "").trim() || `tpl_${now}_${Math.random().toString(36).slice(2, 7)}`;
+  const accentRaw = typeof src.accent === "string" ? src.accent.trim() : "";
   return {
     id,
     name: String(src.name || "Mẫu mới").trim().slice(0, 80) || "Mẫu mới",
+    accent: /^#[0-9a-f]{3,8}$/i.test(accentRaw) ? accentRaw.toLowerCase() : null,
+    is_builtin: Boolean(src.is_builtin),
     sample_thumbnail: typeof src.sample_thumbnail === "string" && src.sample_thumbnail.startsWith("data:image/")
       ? src.sample_thumbnail
       : null,
@@ -199,6 +202,34 @@ export function normalizeTemplateRecord(raw = {}) {
     updated_at: Number(src.updated_at) || now,
     config: normalizeTemplateConfig(src.config || {}),
   };
+}
+
+export function listAvailableStyleTemplates(userTemplates = []) {
+  const rawUserList = Array.isArray(userTemplates) ? userTemplates : [];
+  const normalizedUser = [];
+  const seenIds = new Set();
+
+  for (const item of rawUserList) {
+    if (!isPlainObject(item)) continue;
+    const normalized = normalizeTemplateRecord({ ...item, is_builtin: false });
+    if (seenIds.has(normalized.id)) continue;
+    seenIds.add(normalized.id);
+    normalizedUser.push(normalized);
+  }
+
+  const normalizedBuiltin = [];
+  for (const preset of BUILTIN_STYLE_PRESETS) {
+    const normalized = normalizeTemplateRecord({
+      ...preset,
+      is_builtin: true,
+      config: normalizeTemplateConfig(preset.config),
+    });
+    if (seenIds.has(normalized.id)) continue;
+    seenIds.add(normalized.id);
+    normalizedBuiltin.push(normalized);
+  }
+
+  return [...normalizedUser, ...normalizedBuiltin];
 }
 
 export function readStyleTemplatesLocal(storage) {

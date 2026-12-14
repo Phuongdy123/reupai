@@ -47,12 +47,46 @@ export function analyzeVideoCopyrightRisk({
     artist = '',
     license = '',
     mode = 'voiceover',
+    output_format = 'video',
     original_volume = 0.15,
     music_url = '',
     auto_brand_blur = false,
     has_blur_region = false,
     aspect_ratio = '',
 } = {}) {
+    const isSrtOnly = String(output_format || 'video').trim().toLowerCase() === 'srt';
+    if (isSrtOnly) {
+        return {
+            overall_risk: 'low',
+            overall_score: 5,
+            music_risk: 'low',
+            music_score: 5,
+            visual_risk: 'low',
+            visual_score: 5,
+            badge_label: riskLabelFromLevel('low'),
+            detected_music: track
+                ? `${track}${artist ? ` - ${artist}` : ''} (không xuất audio)`
+                : 'Không xuất audio/video (chỉ xuất file .srt)',
+            music_reasons: [
+                'Đang chọn chế độ Chỉ file SRT — không xuất âm thanh hay nhạc gốc nên không kích hoạt Content ID âm thanh.',
+            ],
+            visual_reasons: [
+                'Đang chọn chế độ Chỉ file SRT — không xuất video hình ảnh nên không kích hoạt Content ID hình ảnh.',
+            ],
+            warnings: [],
+            recommendations: [
+                'Chế độ Chỉ file SRT không xuất video/audio nên an toàn với YouTube Content ID.',
+            ],
+            ai_scanned: false,
+            safe_config_patch: {
+                mode: 'voiceover',
+                original_volume: 0.05,
+                voice_volume: 1.15,
+                auto_brand_blur: true,
+            },
+        };
+    }
+
     const combinedText = [title, description, track, artist].filter(Boolean).join('\n');
 
     let musicScore = 15;
@@ -102,8 +136,9 @@ export function analyzeVideoCopyrightRisk({
     }
 
     const isSubtitleOnly = String(mode || '').toLowerCase() === 'subtitle';
-    const parsedVol = Number(original_volume);
-    const origVol = Number.isFinite(parsedVol) ? parsedVol : (isSubtitleOnly ? 1.0 : 0.15);
+    const hasExplicitVol = original_volume !== '' && original_volume !== null && original_volume !== undefined;
+    const parsedVol = hasExplicitVol ? Number(original_volume) : NaN;
+    const origVol = Number.isFinite(parsedVol) ? Math.max(0, parsedVol) : (isSubtitleOnly ? 1.0 : 0.15);
 
     if (isSubtitleOnly) {
         musicScore += 36;

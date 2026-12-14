@@ -217,15 +217,97 @@ html[data-theme="light"] body.theme-xports #processConfigDialog :is(.process-reg
   color: var(--ds-text-secondary);
 }
 
-html[data-theme="light"] body.theme-xports #processConfigDialog label.process-check-option {
+html[data-theme="light"] body.theme-xports #processConfigDialog :is(label.process-checkbox, label.process-check-option) {
   background: var(--ds-surface);
   border-color: var(--ds-border);
   color: var(--ds-text);
 }
 
-html[data-theme="light"] body.theme-xports #processConfigDialog label.process-check-option:has(:checked) {
+html[data-theme="light"] body.theme-xports #processConfigDialog :is(label.process-checkbox, label.process-check-option):has(:checked) {
   background: var(--ds-accent-soft);
   border-color: var(--ds-accent-border);
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog :is(label.process-checkbox, label.process-check-option) small {
+  color: var(--ds-text-muted);
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog :is(label.process-checkbox, label.process-check-option) input[type="checkbox"] {
+  border-color: var(--ds-border-strong);
+  background: var(--ds-surface);
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog :is(label.process-checkbox, label.process-check-option) input[type="checkbox"]:checked {
+  border-color: var(--ds-accent);
+  background: var(--ds-accent);
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog :is(label.process-checkbox, label.process-check-option) input[type="checkbox"]:checked::after {
+  color: var(--ds-on-primary);
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog .process-group-box {
+  background: var(--ds-surface);
+  border-color: var(--ds-border);
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog .process-group-box-title {
+  color: var(--ds-text-muted);
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog .process-preset-bar > label:not(.process-checkbox):not(.process-check-option) {
+  color: var(--ds-text-secondary);
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog .process-preset-bar :is(input:not([type="checkbox"]), select) {
+  background: var(--ds-surface);
+  border-color: var(--ds-border-strong);
+  color: var(--ds-text);
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog .process-preset-bar .btn.secondary {
+  background: var(--ds-surface);
+  border-color: var(--ds-border-strong);
+  color: var(--ds-text);
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog .process-preset-bar .btn.primary {
+  background: var(--ds-primary);
+  border-color: var(--ds-primary);
+  color: var(--ds-on-primary);
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog .process-preset-bar small {
+  color: var(--ds-text-muted);
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog .process-preset-bar hr {
+  border-top-color: var(--ds-border) !important;
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog .process-character-roster-row {
+  background: var(--ds-surface);
+  border-color: var(--ds-border);
+  color: var(--ds-text);
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog .process-character-roster-row > :is(input, select) {
+  background: var(--ds-surface-sunken);
+  border-color: var(--ds-border-strong);
+  color: var(--ds-text);
+}
+
+html[data-theme="light"] body.theme-xports #processConfigDialog .process-inspector-tab[aria-selected="true"] {
+  background: var(--ds-surface);
+  border-color: var(--ds-border);
+  color: var(--ds-text);
+}
+
+@media (max-width: 640px) {
+  html[data-theme="light"] body.theme-xports #processConfigDialog .process-inspector-rail {
+    background: var(--ds-gray-6);
+    border-color: var(--ds-border);
+  }
 }
 
 html[data-theme="light"] body.theme-xports #processConfigDialog:not([data-preview-state="ready"]) .process-config-preview {
@@ -928,10 +1010,13 @@ html[data-theme="light"] body.theme-xports .tracked-channel-delete {
   color: #1e293b !important;
   border-color: rgba(15, 23, 42, 0.14) !important;
 }
-html[data-theme="light"] body.theme-xports #processConfigDialog .process-settings-card .process-config-grid textarea {
+html[data-theme="light"] body.theme-xports #processConfigDialog .process-settings-card .process-config-grid :is(input:not([type="checkbox"], [type="range"], [type="color"]), select, textarea) {
   background: #ffffff !important;
   color: #0f172a !important;
   border-color: rgba(15, 23, 42, 0.2) !important;
+}
+html[data-theme="light"] body.theme-xports #processConfigDialog .process-settings-card .process-config-grid output {
+  color: var(--ds-text);
 }
 html[data-theme="light"] body.theme-xports .process-subsection-title {
   border-top-color: rgba(15, 23, 42, 0.1) !important;

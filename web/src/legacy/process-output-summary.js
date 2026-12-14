@@ -35,7 +35,10 @@ export function bindProcessOutputSummary(dialog, { mode, signal }) {
         const hasSelectedRegion = Number.isFinite(width) && width > 0
             && Number.isFinite(height) && height > 0;
 
-        const baseMode = value('processOutputFormat') === 'srt' ? 'Chỉ SRT' : mode === 'subtitle' ? 'Vietsub' : 'Vietsub + Voice';
+        const activeMode = dialog.dataset.mode === 'subtitle'
+            ? 'subtitle'
+            : (dialog.dataset.mode === 'voiceover' ? 'voiceover' : (mode === 'subtitle' ? 'subtitle' : 'voiceover'));
+        const baseMode = value('processOutputFormat') === 'srt' ? 'Chỉ SRT' : activeMode === 'subtitle' ? 'Vietsub' : 'Vietsub + Voice';
         const extraTags = [];
         if (dialog.querySelector('#processAntiReuse')?.checked) extraTags.push('Anti-Reuse');
         if (dialog.querySelector('#processVocalSeparation')?.checked) extraTags.push('Giữ SFX');
@@ -61,7 +64,7 @@ export function bindProcessOutputSummary(dialog, { mode, signal }) {
                 : blurPreset ? selectedLabel('processBlurPreset', 'Theo vị trí đã chọn') : 'Tự nhận diện';
         write('blur', dialog.querySelector('#processSourceNoSub')?.checked ? regionLabel : `${eraseLabel} · ${regionLabel}`);
         summary.querySelectorAll('[data-output-summary-row="voice"]').forEach(row => {
-            const hidden = mode === 'subtitle' || value('processOutputFormat') === 'srt';
+            const hidden = activeMode === 'subtitle' || value('processOutputFormat') === 'srt';
             if (row.hidden !== hidden) row.hidden = hidden;
         });
     };

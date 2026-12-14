@@ -1,6 +1,6 @@
 // Loaded only when the user opens video processing settings.
-import { TARGET_LANGUAGE_OPTIONS, renderInstalledTargetLanguageOptionsHtml, renderVoiceOptionsHtml } from '../lib/tts-voices';
-import { copyrightIconSvg } from '../lib/copyright-checker';
+import { TARGET_LANGUAGE_OPTIONS, renderInstalledTargetLanguageOptionsHtml, renderVoiceOptionsHtml } from '../lib/tts-voices.js';
+import { copyrightIconSvg } from '../lib/copyright-checker.js';
 
 function renderTargetLanguageOptionsHtml() {
     return TARGET_LANGUAGE_OPTIONS.map(
@@ -250,7 +250,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                 <p>Vùng này dùng để làm mờ phụ đề gốc. Tọa độ tính theo pixel của video.</p>
                 <label class="process-check-option">
                     <input id="processSourceNoSub" type="checkbox">
-                    Video gốc không có chữ phụ đề
+                    <span>Video gốc không có chữ phụ đề</span>
                     <small>Bỏ qua quét chữ và vùng mờ tự động. Vẫn nhận diện lời thoại, dịch và tạo Voice/Vietsub.</small>
                 </label>
                 <div class="process-blur-grid">
@@ -324,7 +324,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                 </div>
                 <label class="process-check-option" style="margin-top:8px;">
                     <input id="processSecondarySubBlur" type="checkbox" checked>
-                    Làm mờ chữ gốc trong vùng trước khi chèn chữ dịch
+                    <span>Làm mờ chữ gốc trong vùng trước khi chèn chữ dịch</span>
                 </label>
                 <small id="processSecondarySubStatus" role="status"></small>
                 <div id="processSecondarySubPreviewList" class="process-secondary-sub-list" hidden></div>
@@ -425,7 +425,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     <div class="process-config-grid">
                         <label class="process-check-option">
                             <input id="processAutoBrandBlur" type="checkbox">
-                            Tự động xóa/làm mờ watermark
+                            <span>Tự động xóa/làm mờ watermark</span>
                             <small>Che ID hoặc chữ ở góc trên video.</small>
                         </label>
                         <div class="process-boost-slider-card" id="processBoostSliderCard" style="grid-column:1 / -1;">
@@ -695,12 +695,12 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     </label>
                     <label class="process-check-option">
                         <input id="processOcrUseGpu" type="checkbox">
-                        Ưu tiên tăng tốc GPU
+                        <span>Ưu tiên tăng tốc GPU</span>
                         <small>Nếu Engine không hỗ trợ GPU, tự chạy bằng CPU.</small>
                     </label>
                     <label class="process-check-option">
                         <input id="processOcrMergeSimilar" type="checkbox" checked>
-                        Gộp phụ đề OCR giống nhau
+                        <span>Gộp phụ đề OCR giống nhau</span>
                         <small>Giảm dòng trùng do cùng một câu xuất hiện ở nhiều khung hình.</small>
                     </label>
                     <label id="processOcrSimilarityField">Ngưỡng gộp câu giống nhau
@@ -763,7 +763,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                         <input id="processVoicePitch" type="range" min="-6" max="6" step="0.5" value="0">
                         <output data-for="processVoicePitch">0 st</output>
                     </label>
-                    <label class="process-checkbox" style="align-self:center;">
+                    <label class="process-checkbox" style="grid-column:1 / -1;">
                         <input id="processDubbingLengthSync" type="checkbox" checked>
                         <span><strong>Dịch khớp nhịp nói</strong> (tự cô đọng câu dài để giọng AI không bị tua nhanh)</span>
                     </label>
@@ -822,7 +822,6 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     <small id="processMusicHint">Không chọn nhạc: video giữ nguyên âm thanh hiện có. Link TikTok công khai được tách audio tự động.</small>
                 </details>
             </section>
-            </div>
 
 <section class="process-settings-card process-inspector-panel process-presets-settings-panel" id="processInspectorPresets" data-inspector-panel="presets" role="tabpanel" aria-labelledby="processInspectorTabPresets" tabindex="0" hidden><div class="process-section-heading"><span class="process-panel-icon" aria-hidden="true">${uiIcon('save', 18)}</span><strong>Cấu hình xử lý video</strong><small>Áp Mẫu Video AI đã lưu, tự nhớ thao tác gần nhất &amp; preset</small></div>
             <div class="process-preset-bar">
@@ -835,7 +834,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                 <button type="button" class="btn primary" id="applyProcessStyleTemplate" hidden>Áp dụng Mẫu Video AI</button>
                 <small id="processStyleTemplateHint">Chọn mẫu đã lưu ở trang Mẫu Video AI để áp ngay bố cục, màu sub bo góc, giọng đọc &amp; logo.</small>
                 <hr style="border:none;border-top:1px solid rgba(255,255,255,0.08);margin:8px 0;">
-                <label class="process-checkbox"><input id="processAutoRememberConfig" type="checkbox" checked> Tự động nhớ thao tác cấu hình gần nhất cho video sau</label>
+                <label class="process-checkbox"><input id="processAutoRememberConfig" type="checkbox" checked><span>Tự động nhớ thao tác cấu hình gần nhất cho video sau</span></label>
                 <div class="process-section-heading"><strong>Preset</strong><small>Lưu và dùng lại thiết lập yêu thích</small></div>
                 <label>Chọn cấu hình
                     <select id="processPresetSelect">
@@ -843,9 +842,11 @@ export function createProcessConfigDialog({ document, uiIcon }) {
                     </select>
                 </label>
                 <input id="processPresetName" aria-label="Tên cấu hình mới" placeholder="Tên cấu hình mới">
-                <button type="button" class="btn secondary" id="updateProcessPreset" hidden>Cập nhật preset đang chọn</button>
-                <button type="button" class="btn secondary" id="saveProcessPreset">Lưu thành preset mới</button>
-                <button type="button" class="btn secondary" id="deleteProcessPreset">Xóa</button>
+                <div class="process-preset-actions">
+                    <button type="button" class="btn secondary" id="updateProcessPreset" hidden>Cập nhật preset đang chọn</button>
+                    <button type="button" class="btn secondary" id="saveProcessPreset">Lưu thành preset mới</button>
+                    <button type="button" class="btn secondary" id="deleteProcessPreset">Xóa</button>
+                </div>
                 <small id="processPresetStatus">Tự động lưu thao tác gần nhất. Chọn preset sẽ áp dụng ngay.</small>
             </div>
 
@@ -856,33 +857,33 @@ export function createProcessConfigDialog({ document, uiIcon }) {
         <div class="process-subsection-title" style="border-top:none;padding-top:0;">Chống Reused Content &amp; Nhịp độ</div>
         <label class="process-check-option">
             <input id="processAntiReuse" type="checkbox">
-            Gói chống Reused Content
+            <span>Gói chống Reused Content</span>
             <small>Zoom nhẹ 1.04x + tốc độ 1.03x để né quét trùng lặp.</small>
         </label>
         <label class="process-check-option">
             <input id="processAntiReuseMirror" type="checkbox">
-            Lật gương video (Mirror)
+            <span>Lật gương video (Mirror)</span>
             <small>Lật ngang khung hình gốc (giữ phụ đề đúng chiều).</small>
         </label>
         <label class="process-check-option">
             <input id="processAntiReuseColor" type="checkbox">
-            Chỉnh màu nhẹ (Contrast/Sat)
+            <span>Chỉnh màu nhẹ (Contrast/Sat)</span>
             <small>Tăng nhẹ tương phản &amp; bão hòa đổi chữ ký hình.</small>
         </label>
         <label class="process-check-option">
             <input id="processTrimSilence" type="checkbox">
-            Cắt khoảng lặng thừa
+            <span>Cắt khoảng lặng thừa</span>
             <small>Tự động cắt bỏ đoạn im lặng &gt; 1.2 giây cho nhịp nhanh.</small>
         </label>
         <div class="process-subsection-title">Âm thanh nâng cao &amp; Nhạc nền sạch</div>
         <label class="process-check-option">
             <input id="processVocalSeparation" type="checkbox">
-            Tách giọng gốc giữ SFX/Nhạc
+            <span>Tách giọng gốc giữ SFX/Nhạc</span>
             <small>Xóa tiếng nói gốc, giữ lại hiệu ứng &amp; nhạc nền.</small>
         </label>
         <label class="process-check-option">
             <input id="processMultiVoice" type="checkbox">
-            Đọc 2 giọng (Hội thoại Nam/Nữ)
+            <span>Đọc 2 giọng (Hội thoại Nam/Nữ)</span>
             <small>Tự luân phiên 2 giọng đọc cho các câu đối thoại.</small>
         </label>
         <label>Giọng nhân vật 2
@@ -901,7 +902,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
         <div class="process-subsection-title">CTA cuối video &amp; Từ điển Series</div>
         <label class="process-check-option" style="grid-column:1 / -1;">
             <input id="processOutroCtaEnabled" type="checkbox">
-            Tự chèn CTA "Đăng ký kênh" (5 giây cuối)
+            <span>Tự chèn CTA &quot;Đăng ký kênh&quot; (5 giây cuối)</span>
             <small>Hiển thị banner kêu gọi đăng ký/xem tập tiếp ở 5s cuối.</small>
         </label>
         <label style="grid-column:1 / -1;">
@@ -910,7 +911,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
         </label>
         <label class="process-check-option" style="grid-column:1 / -1;">
             <input id="processAutoThumbEnabled" type="checkbox">
-            Tự tạo &amp; lưu Thumbnail 1280×720 theo bố cục nhanh (AI tự thay chữ CTR hot)
+            <span>Tự tạo &amp; lưu Thumbnail 1280×720 theo bố cục nhanh (AI tự thay chữ CTR hot)</span>
             <small>Tự cắt khung từ video thành phẩm, áp bố cục Thumbnail Studio đã chọn và tự thay chữ CTR hot.</small>
         </label>
         <label style="grid-column:1 / -1;">
@@ -926,7 +927,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
         </label>
         <label class="process-check-option" style="grid-column:1 / -1;">
             <input id="processAutoGlossary" type="checkbox" checked>
-            AI tự nhận diện nhân vật từ thoại &amp; đặt tên Hán Việt tự động
+            <span>AI tự nhận diện nhân vật từ thoại &amp; đặt tên Hán Việt tự động</span>
             <small>Tự động quét lời thoại video để nhận diện tên nhân vật, tông môn, thuật ngữ và chuyển sang tên Hán Việt thống nhất xuyên suốt tập phim.</small>
         </label>
         <div style="grid-column:1 / -1;display:flex;flex-direction:column;gap:6px;">
@@ -939,6 +940,7 @@ export function createProcessConfigDialog({ document, uiIcon }) {
         </div>
     </div>
 </section>
+            </div>
                 <div class="process-output-review">
                 <section class="process-output-summary" id="processOutputSummary" aria-labelledby="processOutputSummaryTitle">
                     <header><h4 id="processOutputSummaryTitle">Tóm tắt đầu ra</h4><span class="process-output-mode" data-output-summary="mode">Vietsub + Voice</span></header>
@@ -1049,14 +1051,16 @@ export function createProcessConfigDialog({ document, uiIcon }) {
     };
     const musicSlider = dialog.querySelector('#processMusicVolume');
     const musicPercent = dialog.querySelector('#processMusicVolumePercent');
-    musicSlider?.addEventListener('input', () => syncMusicVolume(musicSlider));
-    musicPercent?.addEventListener('input', () => syncMusicVolume(musicPercent));
+    ['input', 'change'].forEach(evt => {
+        musicSlider?.addEventListener(evt, () => syncMusicVolume(musicSlider));
+        musicPercent?.addEventListener(evt, () => syncMusicVolume(musicPercent));
+    });
 
     ['processOriginalVolume', 'processVoiceVolume', 'processTtsSpeed', 'processDuckingLevel', 'processVoicePitch'].forEach(id => {
         const input = dialog.querySelector(`#${id}`);
         const output = dialog.querySelector(`output[data-for="${id}"]`);
-        input?.addEventListener('input', () => {
-            if (!output) return;
+        const updateOutput = () => {
+            if (!output || !input) return;
             if (id === 'processTtsSpeed') {
                 output.textContent = `${Number(input.value).toFixed(2)}x`;
             } else if (id === 'processVoicePitch') {
@@ -1065,7 +1069,8 @@ export function createProcessConfigDialog({ document, uiIcon }) {
             } else {
                 output.textContent = `${Math.round(Number(input.value) * 100)}%`;
             }
-        });
+        };
+        ['input', 'change'].forEach(evt => input?.addEventListener(evt, updateOutput));
     });
     const ocrRangeFormats = {
         processOcrFps: value => `${Number(value).toLocaleString('vi-VN')} fps`,
@@ -1075,7 +1080,8 @@ export function createProcessConfigDialog({ document, uiIcon }) {
     Object.entries(ocrRangeFormats).forEach(([id, format]) => {
         const input = dialog.querySelector(`#${id}`);
         const output = dialog.querySelector(`output[data-for="${id}"]`);
-        input?.addEventListener('input', () => { if (output) output.textContent = format(input.value); });
+        const updateOutput = () => { if (output && input) output.textContent = format(input.value); };
+        ['input', 'change'].forEach(evt => input?.addEventListener(evt, updateOutput));
     });
     return dialog;
 }

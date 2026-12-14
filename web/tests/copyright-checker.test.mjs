@@ -99,3 +99,40 @@ test('checkVideoCopyrightWithEngine falls back to /api/assistant when Local Engi
     assert.equal(report.music_risk, 'high');
     assert.equal(report.scan_note, 'Đã quét sâu bằng AI Gemini.');
 });
+
+test('analyzeVideoCopyrightRisk treats output_format srt as low risk with no high-volume or subtitle-audio claim warnings', () => {
+    const report = analyzeVideoCopyrightRisk({
+        title: 'Official OST MV - Licensed to YouTube by Sony Music (SME)',
+        track: 'Idol',
+        artist: 'YOASOBI',
+        url: 'https://www.bilibili.com/video/BV1xx411c7mD',
+        mode: 'subtitle',
+        output_format: 'srt',
+        original_volume: 1.0,
+    });
+
+    assert.equal(report.overall_risk, 'low');
+    assert.equal(report.music_risk, 'low');
+    assert.equal(report.visual_risk, 'low');
+    assert.ok(!report.warnings.some((w) => /Âm lượng gốc đang để khá cao/i.test(w)));
+    assert.ok(!report.warnings.some((w) => /Chỉ Phụ đề/i.test(w)));
+});
+
+test('analyzeVideoCopyrightRisk clears high-volume warning when original_volume drops from 1.0 to 0.05', () => {
+    const highVolReport = analyzeVideoCopyrightRisk({
+        title: 'Review phim hay tập 1',
+        mode: 'voiceover',
+        output_format: 'video',
+        original_volume: 1.0,
+    });
+    assert.ok(highVolReport.warnings.some((w) => /Âm lượng gốc đang để khá cao \(100%\)/i.test(w)));
+
+    const lowVolReport = analyzeVideoCopyrightRisk({
+        title: 'Review phim hay tập 1',
+        mode: 'voiceover',
+        output_format: 'video',
+        original_volume: 0.05,
+    });
+    assert.ok(!lowVolReport.warnings.some((w) => /Âm lượng gốc đang để khá cao/i.test(w)));
+    assert.equal(lowVolReport.music_risk, 'low');
+});
