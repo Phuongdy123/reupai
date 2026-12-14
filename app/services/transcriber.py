@@ -4,6 +4,7 @@ import gc
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -367,6 +368,137 @@ def build_whisper_initial_prompt(
     return prompt[:280] if prompt else None
 
 
+_CJK_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]+")
+_WHISPER_HALLUCINATION_EXACT = {
+    "thank you for watching",
+    "thanks for watching",
+    "please subscribe",
+    "subscribe to my channel",
+    "like and subscribe",
+    "amara.org",
+    "subtitles by amara.org",
+    "music",
+    "[music]",
+    "(music)",
+    "[âm nhạc]",
+    "谢谢观看",
+    "感谢观看",
+    "请不吝点赞",
+    "欢迎订阅",
+    "字幕由",
+}
+_BGM_MEME_PATTERNS = (
+    "where did you come from",
+    "but it you come from",
+    "but it you go",
+    "cutting a dough",
+    "cotton eye joe",
+    "cotton-eye joe",
+    "long time ago",
+)
+
+
+def _is_hallucinated_or_music_segment(segment) -> bool:
+    """Filter obvious Whisper music/silence hallucinations while preserving real speech."""
+    txt = str(getattr(segment, "text", "") or "").strip()
+    if not txt:
+        return True
+    low = txt.lower().strip(" .!?,~♪♫[]()")
+    if not low or "♪" in txt or "♫" in txt:
+        return True
+    if low in _WHISPER_HALLUCINATION_EXACT or txt.lower() in _WHISPER_HALLUCINATION_EXACT:
+        return True
+    if any(marker in low for marker in ("amara.org", "请不吝点赞", "字幕由")):
+        return True
+
+    no_speech = getattr(segment, "no_speech_prob", None)
+    avg_logprob = getattr(segment, "avg_logprob", None)
+    compression = getattr(segment, "compression_ratio", None)
+    try:
+        duration = max(0.0, float(getattr(segment, "end", 0.0)) - float(getattr(segment, "start", 0.0)))
+    except (TypeError, ValueError):
+        duration = 0.0
+
+    if isinstance(no_speech, (int, float)):
+        if no_speech >= 0.90:
+            return True
+        if no_speech >= 0.75 and isinstance(avg_logprob, (int, float)) and avg_logprob <= -0.95:
+            return True
+    if isinstance(avg_logprob, (int, float)) and avg_logprob <= -1.45:
+        return True
+    if isinstance(compression, (int, float)) and compression >= 2.6:
+        return True
+
+    # Isolated 1-character CJK SFX bursts with short duration and low confidence
+    cjk_chars = _CJK_CHAR_RE.findall(txt)
+    if len(txt) == 1 and len(cjk_chars) == 1 and 0 < duration <= 0.65:
+        if (isinstance(avg_logprob, (int, float)) and avg_logprob <= -0.85) or (
+            isinstance(no_speech, (int, float)) and no_speech >= 0.55
+        ):
+            return True
+    return False
+
+
+def _filter_bgm_language_drift_segments(
+    results: list[dict],
+    detected_language: str | None = None,
+) -> list[dict]:
+    """Remove garbled English BGM/meme-song bursts inside predominantly CJK videos."""
+    if len(results) < 3:
+        return results
+
+    cjk_count = sum(1 for r in results if _CJK_CHAR_RE.search(str(r.get("text") or "")))
+    lang = str(detected_language or "").strip().lower()
+    is_cjk_video = lang in {"zh", "ja", "ko"} or (cjk_count >= 2 and cjk_count / len(results) >= 0.35)
+    if not is_cjk_video:
+        return results
+
+    def _is_ascii_english_line(text: str) -> bool:
+        return bool(_LATIN_WORD_RE.search(text)) and not _CJK_CHAR_RE.search(text)
+
+    # Count normalized repetitions among ASCII-only lines to spot looped BGM hooks
+    ascii_norm_counts: dict[str, int] = {}
+    for item in results:
+        t = str(item.get("text") or "").strip()
+        if _is_ascii_english_line(t):
+            norm = re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
+            if norm:
+                ascii_norm_counts[norm] = ascii_norm_counts.get(norm, 0) + 1
+
+    cleaned: list[dict] = []
+    i = 0
+    n = len(results)
+    while i < n:
+        t = str(results[i].get("text") or "").strip()
+        if not _is_ascii_english_line(t):
+            cleaned.append(results[i])
+            i += 1
+            continue
+
+        # Collect a contiguous run of ASCII-only lines
+        j = i
+        while j < n and _is_ascii_english_line(str(results[j].get("text") or "").strip()):
+            j += 1
+        run = results[i:j]
+        run_low = " ".join(str(x.get("text") or "").lower() for x in run)
+        has_meme_bgm = any(pat in run_low for pat in _BGM_MEME_PATTERNS)
+        has_repeated_hook = any(
+            ascii_norm_counts.get(re.sub(r"[^a-z0-9]+", " ", str(x.get("text") or "").lower()).strip(), 0) >= 2
+            for x in run
+        )
+        # Drop contiguous English BGM bleed-through clusters (>=2 lines with meme/repeated hook)
+        if len(run) >= 2 and (has_meme_bgm or has_repeated_hook):
+            print(f"[transcriber] Bo qua {len(run)} cau nhac nen/meme tieng Anh nhieu trong video {lang or 'CJK'}.")
+        elif len(run) == 1 and has_meme_bgm:
+            print(f"[transcriber] Bo qua 1 cau nhac nen tieng Anh nhieu: {t!r}")
+        else:
+            cleaned.extend(run)
+        i = j
+
+    return cleaned if cleaned else results
+
+
 def _run_transcription(
     model,
     audio,
@@ -386,9 +518,11 @@ def _run_transcription(
         "without_timestamps": False,
         "word_timestamps": True,
         "condition_on_previous_text": False,
+        "no_speech_threshold": 0.65,
+        "hallucination_silence_threshold": 2.0,
         "vad_filter": True,
         "vad_parameters": {
-            "threshold": 0.22,
+            "threshold": 0.30,
             "min_silence_duration_ms": 500,
             "speech_pad_ms": 250,
         },
@@ -397,40 +531,46 @@ def _run_transcription(
         options["language"] = language
     if initial_prompt and str(initial_prompt).strip():
         options["initial_prompt"] = str(initial_prompt).strip()[:280]
-    try:
+    for _ in range(4):
+        try:
+            segments, info = model.transcribe(audio, **options)
+            break
+        except Exception as error:
+            err_low = str(error).lower()
+            if "hallucination_silence_threshold" in err_low and "hallucination_silence_threshold" in options:
+                options.pop("hallucination_silence_threshold", None)
+            elif "no_speech_threshold" in err_low and "no_speech_threshold" in options:
+                options.pop("no_speech_threshold", None)
+            elif "initial_prompt" in err_low and "initial_prompt" in options:
+                options.pop("initial_prompt", None)
+            elif "word_timestamps" in err_low and "word_timestamps" in options:
+                options.pop("word_timestamps", None)
+            elif ("vad" in err_low or "onnx" in err_low) and "vad_filter" in options:
+                options.pop("vad_filter", None)
+                options.pop("vad_parameters", None)
+            else:
+                raise
+    else:
         segments, info = model.transcribe(audio, **options)
-    except Exception as error:
-        err_low = str(error).lower()
-        if "initial_prompt" in err_low:
-            options.pop("initial_prompt", None)
-            segments, info = model.transcribe(audio, **options)
-        elif "word_timestamps" in err_low:
-            options.pop("word_timestamps", None)
-            segments, info = model.transcribe(audio, **options)
-        elif "vad" in err_low or "onnx" in err_low:
-            options.pop("vad_filter", None)
-            options.pop("vad_parameters", None)
-            segments, info = model.transcribe(audio, **options)
-        else:
-            raise
     decoded = []
     prev_end = 0.0
     for segment in segments:
         txt = str(getattr(segment, "text", "") or "").strip()
-        if txt:
-            tight_start, tight_end = _tighten_segment_timestamps(
-                float(segment.start),
-                float(segment.end),
-                txt,
-                words=getattr(segment, "words", None),
-                prev_end=prev_end,
-            )
-            try:
-                segment.start = tight_start
-                segment.end = tight_end
-            except Exception:
-                pass
-            prev_end = tight_end
+        if not txt or _is_hallucinated_or_music_segment(segment):
+            continue
+        tight_start, tight_end = _tighten_segment_timestamps(
+            float(segment.start),
+            float(segment.end),
+            txt,
+            words=getattr(segment, "words", None),
+            prev_end=prev_end,
+        )
+        try:
+            segment.start = tight_start
+            segment.end = tight_end
+        except Exception:
+            pass
+        prev_end = tight_end
         decoded.append(segment)
         if on_segment and txt:
             on_segment({"start": float(segment.start), "end": float(segment.end), "text": txt})
@@ -588,7 +728,7 @@ def _transcribe_long_wav(
             del raw, pcm, audio
             if (core_start // chunk_frames) % 6 == 5:
                 gc.collect()
-    return results
+    return _filter_bgm_language_drift_segments(results, detected_language=language)
 
 
 # =========================
@@ -691,7 +831,7 @@ def transcribe(
                 "text": text
             })
 
-        return results
+        return _filter_bgm_language_drift_segments(results, detected_language=getattr(info, "language", None) or language)
     finally:
         if temp_audio is not None:
             try:
