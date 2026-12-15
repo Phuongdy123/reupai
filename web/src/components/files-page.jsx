@@ -74,8 +74,27 @@ export function FilesPage({ kind }) {
       setError(err?.message || "Chưa dừng được job.");
     }
   };
+  const parseItemTimestamp = (item) => {
+    const rawTs = Number(item?.updated_ts);
+    if (Number.isFinite(rawTs) && rawTs > 0) return rawTs * 1000;
+    const text = String(item?.updated_at || "").trim();
+    if (!text) return 0;
+    // Handle DD/MM/YYYY HH:MM(:SS) returned by file_mtime_text()
+    const vn = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+    if (vn) {
+      const [, dd, mm, yyyy, hh = "0", mi = "0", ss = "0"] = vn;
+      return new Date(Number(yyyy), Number(mm) - 1, Number(dd), Number(hh), Number(mi), Number(ss)).getTime() || 0;
+    }
+    const parsed = Date.parse(text);
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
   useEffect(() => { setPage(1); }, [mode, query]);
-  const filtered = useMemo(() => items.filter((item) => (!mode || item.mode === mode) && (!query.trim() || `${item.title || ""} ${item.video_id || ""} ${item.channel || ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))), [items, mode, query]);
+  const filtered = useMemo(
+    () => items
+      .filter((item) => (!mode || item.mode === mode) && (!query.trim() || `${item.title || ""} ${item.video_id || ""} ${item.channel || ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())))
+      .sort((a, b) => parseItemTimestamp(b) - parseItemTimestamp(a)),
+    [items, mode, query],
+  );
   const normalized = (item) => ({ ...item, file_path: isOutputs ? outputPath(item) : sourcePath(item), mode_label: isOutputs ? item.mode_label : "Video gốc" });
   const download = async (item) => {
     const value = normalized(item);

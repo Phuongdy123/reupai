@@ -2959,6 +2959,9 @@ def _scan_downloaded_library():
                     .st_size
                 ),
 
+            "updated_ts":
+                source_file.stat().st_mtime,
+
             "updated_at":
                 file_mtime_text(
                     source_file
@@ -2997,7 +3000,8 @@ def _scan_downloaded_library():
                     except (OSError, ValueError, TypeError):
                         job_meta = {}
 
-                size = source_file.stat().st_size
+                stat = source_file.stat()
+                size = stat.st_size
                 items.append({
                     "video_id": video_id,
                     "title": meta.get("title") or job_meta.get("title") or video_id,
@@ -3008,11 +3012,12 @@ def _scan_downloaded_library():
                     "path": str(source_file),
                     "size_bytes": size,
                     "size_text": human_size(size),
+                    "updated_ts": stat.st_mtime,
                     "updated_at": file_mtime_text(source_file),
                 })
                 seen_video_ids.add(video_id)
 
-    items.sort(key=lambda item: item["updated_at"], reverse=True)
+    items.sort(key=lambda item: float(item.get("updated_ts") or 0.0), reverse=True)
 
     return items
 
@@ -3092,11 +3097,8 @@ def _scan_outputs_library():
                 ):
                     continue
 
-                size = (
-                    path
-                    .stat()
-                    .st_size
-                )
+                stat = path.stat()
+                size = stat.st_size
 
                 items.append({
                     "asset_type": "subtitle" if mode == "srt" else "video",
@@ -3132,6 +3134,9 @@ def _scan_outputs_library():
                             size
                         ),
 
+                    "updated_ts":
+                        stat.st_mtime,
+
                     "updated_at":
                         file_mtime_text(
                             path
@@ -3152,10 +3157,7 @@ def _scan_outputs_library():
                 })
 
     items.sort(
-        key=lambda item:
-            item[
-                "updated_at"
-            ],
+        key=lambda item: float(item.get("updated_ts") or 0.0),
         reverse=True,
     )
 
