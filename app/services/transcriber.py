@@ -949,6 +949,76 @@ def save_srt(
     )
 
 
+def _parse_srt_time_seconds(timestamp: str) -> float | None:
+    match = re.match(r"^\s*(\d{1,3}):(\d{2}):(\d{2})[,.](\d{3})\s*$", str(timestamp or ""))
+    if not match:
+        return None
+    hours, minutes, secs, millis = (int(part) for part in match.groups())
+    if minutes >= 60 or secs >= 60:
+        return None
+    return round(hours * 3600.0 + minutes * 60.0 + secs + millis / 1000.0, 3)
+
+
+def read_srt(file_path: str | os.PathLike[str]) -> list[dict]:
+    """Read an SRT file into float-second segment dicts matching ``transcribe()``."""
+    path_str = os.fspath(file_path)
+    if not os.path.exists(path_str):
+        raise FileNotFoundError(f"Khong tim thay file: {path_str}")
+
+    with open(path_str, "r", encoding="utf-8-sig") as file:
+        content = file.read()
+
+    if not content.strip():
+        return []
+
+    blocks = re.split(r"\r?\n\s*\r?\n", content.strip())
+    time_pattern = re.compile(
+        r"(\d{1,3}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d{1,3}:\d{2}:\d{2}[,.]\d{3})"
+    )
+
+    results: list[dict] = []
+    auto_id = 1
+    for block in blocks:
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if len(lines) < 2:
+            continue
+
+        if lines[0].isdigit():
+            subtitle_id = int(lines[0])
+            time_index = 1
+        else:
+            subtitle_id = auto_id
+            time_index = 0
+
+        if time_index >= len(lines):
+            continue
+
+        match = time_pattern.search(lines[time_index])
+        if not match:
+            continue
+
+        start_sec = _parse_srt_time_seconds(match.group(1))
+        end_sec = _parse_srt_time_seconds(match.group(2))
+        if start_sec is None or end_sec is None or end_sec < start_sec:
+            continue
+
+        text = " ".join(lines[time_index + 1 :]).strip()
+        if not text:
+            continue
+
+        results.append(
+            {
+                "id": subtitle_id,
+                "start": start_sec,
+                "end": end_sec,
+                "text": text,
+            }
+        )
+        auto_id = max(auto_id + 1, subtitle_id + 1)
+
+    return results
+
+
 # =========================
 # MAIN
 # =========================

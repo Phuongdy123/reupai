@@ -17,6 +17,11 @@ from pathlib import Path
 
 from pydub import AudioSegment
 
+try:
+    from services import dubbing_context
+except ImportError:
+    from app.services import dubbing_context
+
 
 # FFmpeg/ffprobe run hundreds of times in a long voiceover job.  A detached
 # Windows child must not depend on a terminal pipe that may be closed while the
@@ -104,6 +109,8 @@ def prepare_tts_spoken_text(text: str, pronunciation_dict: str | None = None) ->
     spoken = str(text or "").strip()
     if not spoken:
         return spoken
+    if dubbing_context.is_non_speech_sfx_cue(spoken):
+        return ""
     raw_dict = TTS_PRONUNCIATION_DICT if pronunciation_dict is None else pronunciation_dict
     for src, dst in parse_pronunciation_dict(raw_dict):
         pattern = re.compile(rf"(?<!\w){re.escape(src)}(?!\w)", flags=re.IGNORECASE)
@@ -1024,6 +1031,30 @@ def generate_edge_fallback(
 # GENERATE ONE TTS CLIP
 # =========================================================
 
+def _write_silent_pcm_wav(
+    output_path: str | Path,
+    duration_ms: int = 100,
+    sample_rate: int = 44100,
+    channels: int = 2,
+) -> None:
+    """Write a valid silent 16-bit PCM WAV file atomically."""
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    nframes = max(1, int(round(sample_rate * max(1, int(duration_ms)) / 1000.0)))
+    silence = b"\x00" * (nframes * channels * 2)
+    tmp = out.with_name(f"{out.name}.tmp.wav")
+    try:
+        with wave.open(str(tmp), "wb") as wf:
+            wf.setnchannels(channels)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes(silence)
+        os.replace(tmp, out)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def generate_tts(
     text,
     output_path,
@@ -1031,6 +1062,9 @@ def generate_tts(
     voice_override=None,
 ):
     text = prepare_tts_spoken_text(text)
+    if not text:
+        _write_silent_pcm_wav(output_path, duration_ms=100)
+        return
     active_voice = resolve_auto_voice(voice_override) if voice_override else resolve_auto_voice(VOICE)
     provider = "edge" if active_voice in EDGE_VOICE_PROFILES else TTS_PROVIDER
     profile = EDGE_VOICE_PROFILES.get(active_voice)
@@ -1858,6 +1892,49 @@ def _assign_character_dubbing_plan(
     return plan
 
 
+def _load_matching_translation_debug(job_dir: Path | None, subtitles: list[dict]) -> dict[int, dict]:
+    """Load translation_debug.json only when it aligns 1:1 with subtitle IDs."""
+    if job_dir is None or not subtitles:
+        return {}
+    debug_path = job_dir / "translation_debug.json"
+    if not debug_path.is_file():
+        return {}
+    try:
+        data = json.loads(debug_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    if not isinstance(data, list) or len(data) != len(subtitles):
+        return {}
+    by_id: dict[int, dict] = {}
+    for row in data:
+        if not isinstance(row, dict) or "id" not in row:
+            return {}
+        try:
+            sid = int(row["id"])
+        except (TypeError, ValueError):
+            return {}
+        if sid in by_id:
+            return {}
+        by_id[sid] = row
+    expected_ids = {int(s["id"]) for s in subtitles}
+    if len(expected_ids) != len(subtitles) or set(by_id.keys()) != expected_ids:
+        return {}
+    return by_id
+
+
+def _single_cue_max_slot_seconds(subtitles: list[dict], idx: int) -> float | None:
+    if idx + 1 >= len(subtitles):
+        return None
+    cur_start_ms, _ = _subtitle_bounds_ms(subtitles[idx])
+    next_sub = subtitles[idx + 1]
+    if "start_ms" not in next_sub and "start" not in next_sub:
+        return None
+    next_start_ms = int(next_sub["start_ms"]) if "start_ms" in next_sub else srt_time_to_ms(next_sub["start"])
+    if next_start_ms > cur_start_ms:
+        return max(0.35, (next_start_ms - cur_start_ms - 40) / 1000.0)
+    return None
+
+
 def create_tts_clips(
     subtitles,
     reuse_fitted=False,
@@ -1915,10 +1992,108 @@ def create_tts_clips(
         line_voices = [(subtitle["text"], VOICE) for subtitle in subtitles]
         line_pitches = [None] * len(subtitles)
 
+    # Upfront SFX silent resolution and split-sentence continuation coalescing
+    # before parallel TTS synthesis / fitting queues run.
+    is_silent_sfx = [False] * total
+    is_coalesced_head = [False] * total
+    is_coalesced_silent = [False] * total
+    coalesced_target_seconds: dict[int, float] = {}
+    coalesced_max_slot_seconds: dict[int, float | None] = {}
+
+    for idx, subtitle in enumerate(subtitles):
+        line_text, _line_voice = line_voices[idx]
+        if prepare_tts_spoken_text(line_text) == "":
+            is_silent_sfx[idx] = True
+            raw_wav, _fitted_wav = _tts_file_paths(subtitle["id"], voice_slug)
+            _write_silent_pcm_wav(raw_wav, duration_ms=100)
+
+    debug_by_id = _load_matching_translation_debug(job_dir, subtitles)
+    if debug_by_id:
+        i = 0
+        while i < total:
+            if is_silent_sfx[i]:
+                i += 1
+                continue
+            sub_i = subtitles[i]
+            dbg_i = debug_by_id.get(int(sub_i["id"]))
+            if (
+                not dbg_i
+                or dbg_i.get("is_sfx")
+                or dbg_i.get("group_id") is None
+                or dbg_i.get("group_role") != "start"
+                or str(dbg_i.get("translated_text") or "").strip() != str(sub_i.get("text") or "").strip()
+            ):
+                i += 1
+                continue
+
+            gid = dbg_i["group_id"]
+            voice_i = line_voices[i][1]
+            group_indices = [i]
+            j = i + 1
+            while j < total:
+                if is_silent_sfx[j]:
+                    break
+                sub_j = subtitles[j]
+                dbg_j = debug_by_id.get(int(sub_j["id"]))
+                if (
+                    not dbg_j
+                    or dbg_j.get("is_sfx")
+                    or dbg_j.get("group_id") != gid
+                    or dbg_j.get("group_role") not in {"cont", "end"}
+                    or str(dbg_j.get("translated_text") or "").strip() != str(sub_j.get("text") or "").strip()
+                    or line_voices[j][1] != voice_i
+                ):
+                    break
+                _, prev_end_ms = _subtitle_bounds_ms(subtitles[j - 1])
+                cur_start_ms, _ = _subtitle_bounds_ms(sub_j)
+                if cur_start_ms - prev_end_ms > 200:
+                    break
+                group_indices.append(j)
+                if dbg_j.get("group_role") == "end":
+                    j += 1
+                    break
+                j += 1
+
+            if len(group_indices) >= 2:
+                head_idx = group_indices[0]
+                tail_end_idx = group_indices[-1]
+                joined_parts = [
+                    str(line_voices[k][0] or "").strip()
+                    for k in group_indices
+                    if str(line_voices[k][0] or "").strip()
+                ]
+                joined_text = re.sub(r"\s+([,.;:!?…])", r"\1", " ".join(joined_parts))
+                if joined_text:
+                    line_voices[head_idx] = (joined_text, voice_i)
+                    is_coalesced_head[head_idx] = True
+                    start_s_ms, _ = _subtitle_bounds_ms(subtitles[head_idx])
+                    _, end_e_ms = _subtitle_bounds_ms(subtitles[tail_end_idx])
+                    coalesced_target_seconds[head_idx] = max(0.1, (end_e_ms - start_s_ms) / 1000.0)
+                    next_after_start_ms = (
+                        _subtitle_bounds_ms(subtitles[tail_end_idx + 1])[0]
+                        if (tail_end_idx + 1) < total
+                        else None
+                    )
+                    coalesced_max_slot_seconds[head_idx] = (
+                        max(0.35, (next_after_start_ms - start_s_ms - 40) / 1000.0)
+                        if (next_after_start_ms is not None and next_after_start_ms > start_s_ms)
+                        else None
+                    )
+                    for k in group_indices[1:]:
+                        is_coalesced_silent[k] = True
+                        k_raw, k_fitted = _tts_file_paths(subtitles[k]["id"], voice_slug)
+                        _write_silent_pcm_wav(k_raw, duration_ms=20)
+                        _write_silent_pcm_wav(k_fitted, duration_ms=20)
+                i = tail_end_idx + 1
+            else:
+                i += 1
+
     # Run Edge-only secondary lines in parallel only when sec_voice is an Edge profile.
     if use_multi_voice and sec_voice in EDGE_VOICE_PROFILES:
         sec_pending = []
         for idx, subtitle in enumerate(subtitles):
+            if is_silent_sfx[idx] or is_coalesced_silent[idx]:
+                continue
             line_text, line_voice = line_voices[idx]
             if line_voice != sec_voice:
                 continue
@@ -1950,12 +2125,16 @@ def create_tts_clips(
         pending = []
         already_done = 0
         for index, subtitle in enumerate(subtitles, start=1):
+            idx = index - 1
+            if is_silent_sfx[idx] or is_coalesced_silent[idx]:
+                already_done += 1
+                continue
             subtitle_id = subtitle["id"]
             raw_wav, _ = _tts_file_paths(subtitle_id, voice_slug)
             if os.path.isfile(raw_wav) and os.path.getsize(raw_wav) > 44:
                 already_done += 1
             else:
-                line_text, line_voice = line_voices[index - 1]
+                line_text, line_voice = line_voices[idx]
                 pending.append((index, subtitle_id, line_text, raw_wav, line_voice))
         _generate_parallel_raw_tts(
             pending,
@@ -1967,6 +2146,9 @@ def create_tts_clips(
         pending_edge = []
         already_done = 0
         for idx, subtitle in enumerate(subtitles):
+            if is_silent_sfx[idx] or is_coalesced_silent[idx]:
+                already_done += 1
+                continue
             raw_wav, _ = _tts_file_paths(subtitle["id"], voice_slug)
             if os.path.isfile(raw_wav) and os.path.getsize(raw_wav) > 44:
                 already_done += 1
@@ -1998,23 +2180,49 @@ def create_tts_clips(
         id_counts = Counter(item["id"] for item in subtitles)
         fit_pending = []
         already_fitted = 0
-        for subtitle in subtitles:
+        for idx, subtitle in enumerate(subtitles):
             subtitle_id = subtitle["id"]
             if id_counts[subtitle_id] != 1:
+                continue
+            if is_silent_sfx[idx] or is_coalesced_silent[idx]:
+                already_fitted += 1
                 continue
             raw_wav, fitted_wav = _tts_file_paths(subtitle_id, voice_slug)
             if not (os.path.isfile(raw_wav) and os.path.getsize(raw_wav) > 44):
                 continue
-            if reuse_fitted and os.path.isfile(fitted_wav) and os.path.getsize(fitted_wav) > 44:
+            if (
+                reuse_fitted
+                and not is_coalesced_head[idx]
+                and os.path.isfile(fitted_wav)
+                and os.path.getsize(fitted_wav) > 44
+            ):
                 already_fitted += 1
                 continue
-            fit_pending.append((subtitle_id, raw_wav, fitted_wav, subtitle["duration_ms"] / 1000.0))
+            tgt_s = (
+                coalesced_target_seconds[idx]
+                if is_coalesced_head[idx]
+                else (subtitle["duration_ms"] / 1000.0)
+            )
+            max_slot_s = (
+                coalesced_max_slot_seconds[idx]
+                if is_coalesced_head[idx]
+                else _single_cue_max_slot_seconds(subtitles, idx)
+            )
+            cue_pitch = line_pitches[idx] if idx < len(line_pitches) else None
+            fit_pending.append((subtitle_id, raw_wav, fitted_wav, tgt_s, max_slot_s, cue_pitch))
         if len(fit_pending) > 1:
             workers = min(10, max(4, os.cpu_count() or 6), len(fit_pending))
             with ThreadPoolExecutor(max_workers=workers) as executor:
                 futures = {
-                    executor.submit(fit_audio, r_wav, f_wav, tgt_s): sid
-                    for sid, r_wav, f_wav, tgt_s in fit_pending
+                    executor.submit(
+                        fit_audio,
+                        r_wav,
+                        f_wav,
+                        tgt_s,
+                        max_slot_seconds=max_slot_s,
+                        pitch_override=cue_pitch,
+                    ): sid
+                    for sid, r_wav, f_wav, tgt_s, max_slot_s, cue_pitch in fit_pending
                 }
                 fit_done = already_fitted
                 for future in as_completed(futures):
@@ -2028,6 +2236,7 @@ def create_tts_clips(
         subtitles,
         start=1,
     ):
+        idx = index - 1
         subtitle_id = (
             subtitle[
                 "id"
@@ -2035,129 +2244,145 @@ def create_tts_clips(
         )
         should_log = verbose_log or index == 1 or index == total or index % 50 == 0
 
-        line_voice = line_voices[index - 1][1]
+        line_voice = line_voices[idx][1]
         if should_log:
             print(f"\n==============================\nTTS {index}/{total} - ID {subtitle_id} ({line_voice})")
 
         raw_wav, fitted_wav = _tts_file_paths(subtitle_id, voice_slug)
 
-        raw_existed = os.path.isfile(raw_wav) and os.path.getsize(raw_wav) > 44
-        if not raw_existed:
-            if should_log:
-                print("Dang tao voice...")
-            line_text = line_voices[index - 1][0]
-            generate_tts(
-                line_text,
-                raw_wav,
-                voice_override=line_voice,
-            )
-
-        target_seconds = (
-            subtitle[
-                "duration_ms"
-            ]
-            / 1000.0
-        )
-        next_sub_start_ms = (
-            int(subtitles[index]["start_ms"])
-            if index < len(subtitles) and "start_ms" in subtitles[index]
-            else None
-        )
-        max_slot_seconds = (
-            max(0.35, (next_sub_start_ms - int(subtitle["start_ms"]) - 40) / 1000.0)
-            if next_sub_start_ms is not None and next_sub_start_ms > int(subtitle["start_ms"])
-            else None
-        )
-
-        fit_info = fit_cache.get(subtitle_id)
-        if fit_info is None and reuse_fitted and raw_existed and os.path.isfile(fitted_wav) and os.path.getsize(fitted_wav) > 44:
-            try:
-                original_duration = get_audio_duration(raw_wav)
-                final_duration = get_audio_duration(fitted_wav)
-                if max_slot_seconds is None or final_duration <= max_slot_seconds + 0.05:
-                    fit_info = {
-                        "original_duration": original_duration,
-                        "final_duration": final_duration,
-                        "speed": BASE_TTS_SPEED,
-                        "overflow_seconds": max(0.0, final_duration - max(target_seconds, 0.0)),
-                    }
-            except (OSError, subprocess.CalledProcessError, ValueError):
-                fit_info = None
-        if fit_info is None:
-            cue_pitch = line_pitches[index - 1] if (index - 1) < len(line_pitches) else None
-            fit_info = fit_audio(
-                raw_wav,
-                fitted_wav,
-                target_seconds,
-                max_slot_seconds=max_slot_seconds,
-                pitch_override=cue_pitch,
-            )
-
-        speed = fit_info["speed"]
-        if should_log:
-            print(
-                f"Slot: {target_seconds:.2f}s | TTS: {fit_info['original_duration']:.2f}s "
-                f"| Final: {fit_info['final_duration']:.2f}s | Speed: {speed:.2f}x"
-            )
-
-        warning = None
-
-        overflow_seconds = float(
-            fit_info.get(
-                "overflow_seconds",
-                0.0,
-            )
-        )
-
-        if overflow_seconds > 0.05:
-            warning = (
-                f"Cau thoai dai hon slot {overflow_seconds:.2f}s. "
-                "Giu nguyen toc do 1.10x, khong tu tang toc."
-            )
-            if should_log:
-                print("CANH BAO: " + warning)
-
-        manifest.append(
-            {
-                **subtitle,
-
-                "tts_provider":
-                    _effective_tts_provider(),
-
-                "tts_voice":
-                    line_voice,
-
-                "tts_backend":
-                    (
-                        VIENEU_BACKEND
-                        if _effective_tts_provider()
-                        == "vieneu"
-                        else "edge"
-                    ),
-
-                "raw_audio":
-                    raw_wav,
-
-                "audio_file":
-                    fitted_wav,
-
-                "original_audio_duration":
-                    fit_info[
-                        "original_duration"
-                    ],
-
-                "final_audio_duration":
-                    fit_info[
-                        "final_duration"
-                    ],
-
-                "speed":
-                    speed,
-
-                "warning":
-                    warning,
+        if is_silent_sfx[idx] or is_coalesced_silent[idx]:
+            dur_ms = 100 if is_silent_sfx[idx] else 20
+            _write_silent_pcm_wav(raw_wav, duration_ms=dur_ms)
+            _write_silent_pcm_wav(fitted_wav, duration_ms=dur_ms)
+            dur_s = dur_ms / 1000.0
+            fit_info = {
+                "original_duration": dur_s,
+                "final_duration": dur_s,
+                "speed": 1.0,
+                "overflow_seconds": 0.0,
             }
-        )
+            speed = 1.0
+            warning = None
+        else:
+            raw_existed = os.path.isfile(raw_wav) and os.path.getsize(raw_wav) > 44
+            if not raw_existed:
+                if should_log:
+                    print("Dang tao voice...")
+                line_text = line_voices[idx][0]
+                generate_tts(
+                    line_text,
+                    raw_wav,
+                    voice_override=line_voice,
+                )
+
+            target_seconds = (
+                coalesced_target_seconds[idx]
+                if is_coalesced_head[idx]
+                else (subtitle["duration_ms"] / 1000.0)
+            )
+            max_slot_seconds = (
+                coalesced_max_slot_seconds[idx]
+                if is_coalesced_head[idx]
+                else _single_cue_max_slot_seconds(subtitles, idx)
+            )
+
+            fit_info = fit_cache.get(subtitle_id)
+            if (
+                fit_info is None
+                and reuse_fitted
+                and not is_coalesced_head[idx]
+                and raw_existed
+                and os.path.isfile(fitted_wav)
+                and os.path.getsize(fitted_wav) > 44
+            ):
+                try:
+                    original_duration = get_audio_duration(raw_wav)
+                    final_duration = get_audio_duration(fitted_wav)
+                    if max_slot_seconds is None or final_duration <= max_slot_seconds + 0.05:
+                        fit_info = {
+                            "original_duration": original_duration,
+                            "final_duration": final_duration,
+                            "speed": BASE_TTS_SPEED,
+                            "overflow_seconds": max(0.0, final_duration - max(target_seconds, 0.0)),
+                        }
+                except (OSError, subprocess.CalledProcessError, ValueError):
+                    fit_info = None
+            if fit_info is None:
+                cue_pitch = line_pitches[idx] if idx < len(line_pitches) else None
+                fit_info = fit_audio(
+                    raw_wav,
+                    fitted_wav,
+                    target_seconds,
+                    max_slot_seconds=max_slot_seconds,
+                    pitch_override=cue_pitch,
+                )
+
+            speed = fit_info["speed"]
+            if should_log:
+                print(
+                    f"Slot: {target_seconds:.2f}s | TTS: {fit_info['original_duration']:.2f}s "
+                    f"| Final: {fit_info['final_duration']:.2f}s | Speed: {speed:.2f}x"
+                )
+
+            warning = None
+
+            overflow_seconds = float(
+                fit_info.get(
+                    "overflow_seconds",
+                    0.0,
+                )
+            )
+
+            if overflow_seconds > 0.05:
+                warning = (
+                    f"Cau thoai dai hon slot {overflow_seconds:.2f}s. "
+                    "Giu nguyen toc do 1.10x, khong tu tang toc."
+                )
+                if should_log:
+                    print("CANH BAO: " + warning)
+
+        entry = {
+            **subtitle,
+
+            "tts_provider":
+                _effective_tts_provider(),
+
+            "tts_voice":
+                line_voice,
+
+            "tts_backend":
+                (
+                    VIENEU_BACKEND
+                    if _effective_tts_provider()
+                    == "vieneu"
+                    else "edge"
+                ),
+
+            "raw_audio":
+                raw_wav,
+
+            "audio_file":
+                fitted_wav,
+
+            "original_audio_duration":
+                fit_info[
+                    "original_duration"
+                ],
+
+            "final_audio_duration":
+                fit_info[
+                    "final_duration"
+                ],
+
+            "speed":
+                speed,
+
+            "warning":
+                warning,
+        }
+        if is_coalesced_silent[idx]:
+            entry["coalesced_silent"] = True
+        manifest.append(entry)
 
         # Fitted WAV files are independently reusable after interruption.
         # Persist the growing manifest in batches to avoid quadratic writes
@@ -2241,7 +2466,10 @@ def build_voice_timeline(
     block_ms = window_ms * windows_per_block
     window_count = max(1, (duration_ms + window_ms - 1) // window_ms) if duration_ms else 1
     window_clips = [[] for _ in range(window_count)]
-    ordered_manifest = sorted(manifest, key=lambda x: int(x.get("start_ms") or 0))
+    ordered_manifest = sorted(
+        (item for item in manifest if not item.get("coalesced_silent")),
+        key=lambda x: int(x.get("start_ms") or 0),
+    )
     for idx, item in enumerate(ordered_manifest):
         audio_path = str(item["audio_file"])
         start_ms = max(0, int(item["start_ms"]))

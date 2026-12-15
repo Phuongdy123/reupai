@@ -19,6 +19,10 @@ from services.gemini_oauth import (
     get_project_id,
     status as google_oauth_status,
 )
+try:
+    from services import dubbing_context
+except ImportError:
+    from app.services import dubbing_context
 
 
 # =========================================================
@@ -86,7 +90,7 @@ PROGRESS_CALLBACK = None
 OAUTH_CREDENTIALS = get_credentials() if not API_KEY else None
 
 TONE_PRESET_PROMPTS = {
-    "faithful": "CHẾ ĐỘ SÁT NGHĨA CHUẨN 100% (NHƯ GOOGLE DỊCH NHƯNG ĐÚNG NGỮ PHÁP TIẾNG VIỆT): Dịch trung thực, chính xác tuyệt đối từng vế và đủ mọi ý của câu gốc. TUYỆT ĐỐI KHÔNG phóng tác, KHÔNG thêm bớt từ lóng/cảm thán/chi tiết không có trong bản gốc, KHÔNG tự ý đổi ý câu. Chỉ sửa chữ khi chắc chắn Whisper nghe nhầm đồng âm, sau đó dịch sát nghĩa của từ đúng đó bằng tiếng Việt phổ thông rõ ràng.",
+    "faithful": "CHẾ ĐỘ SÁT NGHĨA CHUẨN 100% (TỰ NHIÊN NHƯ LỜI THOẠI NGƯỜI VIỆT BẢN XỨ, KHÔNG DỊCH TỪNG CHỮ KIỂU MÁY): Dịch trung thực, chính xác tuyệt đối ý nghĩa ngữ cảnh của câu gốc bằng khẩu ngữ tiếng Việt tự nhiên, trôi chảy, thuận miệng khi lồng tiếng. TUYỆT ĐỐI KHÔNG phóng tác, KHÔNG thêm bớt chi tiết không có trong mạch thoại; tự suy luận sửa lỗi nghe nhầm đồng âm/lẫn chữ của Whisper trước khi dịch.",
     "auto": "Tự nhận diện theo tiêu đề/ngữ cảnh video, ưu tiên bám sát nghĩa gốc và dùng văn phong tiếng Việt tự nhiên.",
     "comedy": "VĂN PHONG HÀI HƯỚC / MEME / KÝ TÚC XÁ: Dùng khẩu ngữ đời thường, tự nhiên, dí dỏm ('mày/tao', 'ông/tôi') nhưng vẫn bám sát ý gốc.",
     "drama": "VĂN PHONG TỔNG TÀI / NGÔN TÌNH / KỊCH TÍNH: Dùng đại từ đúng ngôi thứ ('anh/em', 'tổng giám đốc', 'cô', 'tôi'), câu thoại gãy gọn, giàu cảm xúc.",
@@ -850,6 +854,18 @@ def build_prompt(
         }
         if item.get("pitch_hz") is not None:
             entry["pitch_hz"] = item["pitch_hz"]
+        if item.get("duration_sec") is not None:
+            entry["duration_sec"] = item["duration_sec"]
+        if item.get("target_syllables") is not None:
+            entry["target_syllables"] = item["target_syllables"]
+        group_role = item.get("group_role")
+        if item.get("group_id") is not None and group_role not in (None, "solo"):
+            entry["group_id"] = item["group_id"]
+            entry["group_role"] = group_role
+            if group_role == "start" and item.get("full_utterance"):
+                entry["full_utterance"] = item["full_utterance"]
+        if item.get("asr_signals"):
+            entry["asr_signals"] = list(item["asr_signals"])
         data.append(entry)
 
     context = (
@@ -907,12 +923,12 @@ A. SỬA LỖI NGHE NHẦM ĐỒNG ÂM CỦA WHISPER (ASR HOMOPHONE REPAIR):
      * Cụm từ cố định & meme/hoạt hình: "撇了你一夜" -> "瞥了你一眼" ("liếc nhìn cậu một cái", TUYỆT ĐỐI không dịch "cả đêm"); "伸出元首" -> "伸出援手" ("giúp đỡ"); "长相初衷" -> "长相出众" ("ngoại hình nổi bật"); "深厚的优异" -> "深厚的友谊" ("tình bạn sâu sắc"); "心挥意冷" -> "心灰意冷" ("nguội lạnh"); "恶欲相向" -> "恶语相向" ("buông lời cay nghiệt"); "气喘虚虚" -> "气喘吁吁" ("thở hồng hộc"); "不过一切" -> "不顾一切" ("bất chấp tất cả"); "捡的外卖" khi gọi đồ -> "点的外卖" ("đồ ăn đặt"); "豆角的味道" -> "臭脚的味道" ("mùi hôi chân"); "祝大明" -> "救大命" ("trời ơi cứu mạng!"); "生女下班" -> "仙女下凡" ("Tiên nữ hạ phàm"); "早辦/小巴" khi gọi nhân vật Chiikawa -> "小八" ("Tiểu Bát") hoặc "怎么办" ("Phải làm sao đây") tùy mạch câu; "金色" -> "Màu vàng kim / Ánh kim"; "琴鼓/情谷" -> "情蛊" ("Tình Cổ", không dịch "Cầm Cổ"); "迷琴骨" -> "迷情蛊" ("Mê Tình Cổ"); "骨虫" -> "蛊虫" ("Cổ Trùng"); "苗江" -> "苗疆" ("Miêu Cương").
      * Lời nhạc nền / meme tiếng Anh bị Whisper nghe nhầm lẫn vào video tiếng Trung (vd: "But it you come from", "Cutting a dough" từ nhạc Cotton Eye Joe): KHÔNG dịch máy móc vô nghĩa kiểu "Cắt một miếng bột"; hãy nhận diện đúng ngữ cảnh nhạc nền và dịch gọn tự nhiên hoặc giữ cue nhạc ngắn phù hợp.
      * Tên riêng/thuật ngữ bị lệch chữ theo âm đọc (vd: "龙小满 / 龙小曼 / 龙小们", "灭建国 / 密箭国", "下蛊 / 下骨 / 下股 / 下谷", "情蛊 / 琴鼓 / 情谷"): BẮT BUỘC nhận ra là cùng 1 tên/thuật ngữ và dịch thống nhất 100%!
-   - BẮT BUỘC đọc tiêu đề + hồ sơ cốt truyện + ngữ cảnh trước/sau trước khi dịch từng câu. Nếu câu gốc có chữ Hán vô lý so với ngữ cảnh, suy luận âm đọc gốc (pinyin) hợp lý rồi dịch đúng nghĩa thật, đồng thời gắn `"suspect_asr": true` cho ID đó; TUYỆT ĐỐI KHÔNG dịch máy móc theo chữ bị nghe sai!
+   - BẮT BUỘC đọc tiêu đề + hồ sơ cốt truyện + ngữ cảnh trước/sau trước khi dịch từng câu. Nếu câu gốc có chữ Hán vô lý so với ngữ cảnh hoặc có `asr_signals` (`mixed_script_artifact`, `numeric_homophone_candidate`, `abnormal_duration_span`, `broken_syntax_candidate`), hãy tái dựng lại câu gốc hợp lý theo âm đọc (pinyin) và ngữ cảnh cảnh quay trước khi dịch; TUYỆT ĐỐI KHÔNG chép lại từ nhiễu tiếng Anh, con số vô nghĩa hay dịch máy móc theo chữ bị nghe sai! Có thể gắn `"suspect_asr": true` và `"repaired_source": "câu gốc đã suy luận sửa"` cho ID đó.
 B. DỊCH CHUẨN SÁT NGHĨA & TỰ NHIÊN (CHUẨN VIETSUB / LỒNG TIẾNG):
    - {tone_instruction}
    - Từ điển Việt hóa mặc định (tránh dịch sai nghĩa): {BUILTIN_VI_NATURAL_GLOSSARY}
-   - Dịch đủ ý, đúng cấu trúc câu tiếng Việt tự nhiên; KHÔNG thêm thắt tình tiết, KHÔNG chêm tiếng lóng hoặc lời bình không tồn tại trong câu gốc; TRÁNH dịch từng chữ cứng kiểu Trung-Việt (vd: "这些菜太客气了吧" -> "Làm nhiều món thế, khách sáo quá rồi đấy!", không dịch "Mấy món này khách sáo quá"), TRÁNH lặp từ dư thừa (vd: không viết "tôi mới khó khăn lắm mới..." -> viết "khó khăn lắm tôi mới..."), và KHÔNG phiên âm cơ học tiếng gõ/hiệu ứng âm thanh ("东东东东东"/"咚咚咚" -> tiếng gõ hoặc bỏ qua nếu chỉ là nhịp nền).
-   - CẤM LẶP VẾ GIỮA 2 ID LIÊN TIẾP: Khi 1 câu bị Whisper cắt làm 2 ID liên tiếp (vd ID 11 "我就要把这只情蛊" và ID 12 "从嘴巴里塞进去"), mỗi ID CHỈ dịch đúng phần chữ có trong ID đó để ghép nối tự nhiên, TUYỆT ĐỐI KHÔNG dịch lấn trước vế của ID sau vào ID trước (tránh lặp lại cùng một cụm từ ở 2 câu liền nhau!).
+   - Dịch đủ ý theo ngữ cảnh hội thoại, dùng khẩu ngữ tiếng Việt tự nhiên (hội thoại đời thường dùng từ ngữ/tiểu từ giao tiếp hợp vai vế, tránh cấu trúc cứng chữ Hán-Việt hay dịch từng chữ kiểu máy); KHÔNG thêm thắt tình tiết, KHÔNG chêm tiếng lóng hoặc lời bình không tồn tại trong câu gốc; TRÁNH lặp từ dư thừa (vd: không viết "tôi mới khó khăn lắm mới..." -> viết "khó khăn lắm tôi mới..."), và tôn trọng nhịp `target_syllables` (nếu có) để giọng lồng tiếng vừa vặn, không bị vội.
+   - ĐỒNG BỘ CÂU BỊ TÁCH (`group_id` với `start`/`cont`/`end`): Khi các ID liên tiếp có cùng `group_id`, hãy đọc `full_utterance` ở câu `start` và dịch trọn vẹn thành MỘT câu tiếng Việt hoàn chỉnh, tự nhiên trước; sau đó chia đều các vế sang từng ID theo ranh giới cụm từ tự nhiên sao cho nối lại trôi chảy thành 1 câu mượt mà — TUYỆT ĐỐI KHÔNG đặt dấu chấm kết thúc sớm hay tự bịa thêm tân ngữ/động từ ở vế `start`/`cont`, và CẤM LẶP VẾ/LẶP TỪ ở ranh giới giữa 2 ID liên tiếp (vd ID 11 "我就要把这只情蛊" và ID 12 "从嘴巴里塞进去", mỗi ID chỉ giữ đúng phần nghĩa của mình để ghép nối tự nhiên).
    - Thán từ ngắn ("哇", "啊", "喂", "哦") dịch gọn và đúng sắc thái gốc ("Oa", "Á", "Này", "Ồ"), không thêm câu dài dòng.
 """
         if effective_target == "vi"
@@ -1837,9 +1853,9 @@ def load_checkpoint(
             if orig in by_text:
                 recovered.append({
                     "id": int(sub["id"]),
-                    "start": sub["start"],
-                    "end": sub["end"],
-                    "original_text": sub["text"],
+                    "start": sub.get("start", ""),
+                    "end": sub.get("end", ""),
+                    "original_text": sub.get("text", ""),
                     "translated_text": by_text[orig],
                 })
         if recovered:
@@ -2144,64 +2160,30 @@ def _dedupe_adjacent_overlap(translated: list[dict]) -> int:
     return fixed
 
 
-def _qa_polish_suspect_lines(
-    translated: list[dict],
-    *,
-    translation_model: str | None = None,
-    target_language: str = "vi",
-) -> int:
-    """Run a single compact AI QA micro-review ONLY on flagged/suspect lines (max 15 lines).
-    Returns number of updated lines; never raises.
-    """
-    eff_target = str(target_language or TARGET_LANGUAGE or "vi").strip().lower()
-    if _is_offline_mode() or (not OAUTH_CREDENTIALS and client is None and not _get_groq_api_key()):
-        return 0
-    if len(translated) < 2:
-        return 0
+_QA_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_QA_STUTTER_RE = re.compile(
+    r"\b(mới|lại|cũng|vẫn|đã|sẽ|đang)\s+\S+(?:\s+\S+){0,3}\s+\1\b|\b(mới|đã|là|của)\s+\1\b",
+    re.IGNORECASE,
+)
+_QA_CALQUE_RE = re.compile(
+    r"(?:\b(?:tổng cộng|toàn bộ|tất cả)\s+(?:cậu|anh|em|bạn|tôi|ông|bà|họ)\b"
+    r"|\bai\s+.{1,25}\s+bao nhiêu\s+(?:thế|vậy)\b"
+    r"|\b(?:món|cái|thứ|đồ)\s+\S+\s+này\s+khách sáo\b)",
+    re.IGNORECASE,
+)
 
-    suspect_indices: list[int] = []
-    for idx, item in enumerate(translated):
-        orig = str(item.get("original_text") or "")
-        tr = str(item.get("translated_text") or "")
-        if item.get("suspect_asr") or _SUSPECT_ASR_SOURCE_RE.search(orig):
-            suspect_indices.append(idx)
-        elif eff_target == "vi" and orig and tr and len(tr) > max(90, len(orig) * 6):
-            suspect_indices.append(idx)
-    if not suspect_indices:
-        return 0
 
-    chosen = suspect_indices[:15]
-    review_items = []
-    for idx in chosen:
-        cur = translated[idx]
-        prev_line = translated[idx - 1]["translated_text"] if idx > 0 else ""
-        next_line = translated[idx + 1]["translated_text"] if idx + 1 < len(translated) else ""
-        review_items.append({
-            "id": int(cur["id"]),
-            "prev": prev_line,
-            "orig": str(cur.get("original_text") or ""),
-            "draft": str(cur.get("translated_text") or ""),
-            "next": next_line,
-        })
+def _has_suspicious_vi_qa_pattern(orig: str, tr: str) -> bool:
+    if orig and tr and len(tr) > max(90, len(orig) * 6):
+        return True
+    if orig and tr and len(_QA_CJK_RE.findall(orig)) >= 5 and len(tr.split()) <= 1:
+        return True
+    if tr and (_QA_STUTTER_RE.search(tr) or _QA_CALQUE_RE.search(tr)):
+        return True
+    return False
 
-    target_name = TARGET_LANGUAGE_NAMES.get(eff_target, "tiếng Việt")
-    brief_ctx = f"\nHỒ SƠ CỐT TRUYỆN & XƯNG HÔ:\n{STORY_BRIEF}\n" if STORY_BRIEF else ""
-    gloss_ctx = f"\nTỪ ĐIỂN BẮT BUỘC:\n{GLOSSARY_TEXT}\n" if GLOSSARY_TEXT else ""
-    qa_prompt = f"""Bạn là biên tập viên hậu kiểm phụ đề phim chuyên nghiệp ({target_name}).
-Dưới đây là một số câu nghi ngờ bị Whisper nghe nhầm chữ Hán đồng âm hoặc dịch chưa tự nhiên/lệch xưng hô.
-{brief_ctx}{gloss_ctx}
-NHIỆM VỤ:
-- Đọc câu trước (`prev`), câu gốc (`orig`), bản dịch nháp (`draft`) và câu sau (`next`) của từng ID.
-- Sửa lại `draft` cho chuẩn nghĩa thật theo ngữ cảnh (sửa lỗi Whisper nghe nhầm đồng âm như 撇了你一夜 -> 瞥了你一眼 = liếc nhìn cậu một cái), tự nhiên, đúng giới tính & xưng hô.
-- Nếu câu `draft` đã chuẩn rồi, giữ nguyên `draft`.
-- Chỉ trả JSON hợp lệ, không Markdown, không giải thích.
 
-DỮ LIỆU:
-{json.dumps(review_items, ensure_ascii=False)}
-
-OUTPUT JSON:
-{{"polished": [{{"id": 1, "text": "Bản dịch chuẩn nhất"}}]}}""".strip()
-
+def _call_qa_llm(qa_prompt: str, translation_model: str | None = None) -> str:
     raw_text = ""
     selected_models = (
         list(dict.fromkeys([translation_model, *GEMINI_MODELS]))
@@ -2228,50 +2210,191 @@ OUTPUT JSON:
             else:
                 continue
             if raw_text and raw_text.strip():
-                break
+                return raw_text
         except Exception:
             continue
-    if not raw_text and _get_groq_api_key():
+    if _get_groq_api_key():
         try:
-            raw_text = _groq_generate_content(qa_prompt)
+            return _groq_generate_content(qa_prompt)
         except Exception:
-            return 0
-    if not raw_text:
+            return ""
+    return ""
+
+
+def _qa_review_dubbing_dialogue(
+    translated: list[dict],
+    *,
+    translation_model: str | None = None,
+    target_language: str = "vi",
+) -> int:
+    """Contextual dubbing QA review for split groups, ASR suspect lines, calques, and short dialogues.
+    Returns number of updated lines; never raises.
+    """
+    eff_target = str(target_language or TARGET_LANGUAGE or "vi").strip().lower()
+    if _is_offline_mode() or (not OAUTH_CREDENTIALS and client is None and not _get_groq_api_key()):
+        return 0
+    if len(translated) < 2:
         return 0
 
-    try:
-        cleaned = raw_text.strip()
-        if cleaned.startswith("```"):
-            cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
-            cleaned = re.sub(r"\s*```$", "", cleaned)
-        parsed = json.loads(cleaned)
-        items = parsed.get("polished") if isinstance(parsed, dict) else parsed
-        if not isinstance(items, list):
-            return 0
-        cjk_re = re.compile(r"[\u4e00-\u9fff]")
-        valid_ids = {int(translated[idx]["id"]): idx for idx in chosen}
-        updated = 0
-        for row in items:
-            if not isinstance(row, dict) or "id" not in row or "text" not in row:
-                continue
-            sid = int(row["id"])
-            if sid not in valid_ids:
-                continue
-            new_txt = _polish_translated_line(
-                str(row["text"]),
-                original_text=str(translated[valid_ids[sid]].get("original_text") or ""),
-                target_language=eff_target,
-            )
-            if not new_txt:
-                continue
-            if eff_target not in ("zh", "ja") and cjk_re.search(new_txt):
-                continue
-            if new_txt != translated[valid_ids[sid]]["translated_text"]:
-                translated[valid_ids[sid]]["translated_text"] = new_txt
-                updated += 1
-        return updated
-    except Exception:
+    non_sfx_indices = [
+        idx for idx, item in enumerate(translated)
+        if not item.get("is_sfx")
+    ]
+    if not non_sfx_indices:
         return 0
+
+    if eff_target == "vi" and len(non_sfx_indices) <= 50:
+        selected_indices = list(non_sfx_indices)
+    else:
+        flagged_indices: set[int] = set()
+        flagged_group_ids: set = set()
+        for idx in non_sfx_indices:
+            item = translated[idx]
+            orig = str(item.get("original_text") or "")
+            tr = str(item.get("translated_text") or "")
+            is_split = item.get("group_role") not in (None, "solo")
+            if (
+                is_split
+                or item.get("asr_signals")
+                or item.get("suspect_asr")
+                or _SUSPECT_ASR_SOURCE_RE.search(orig)
+                or (eff_target == "vi" and _has_suspicious_vi_qa_pattern(orig, tr))
+            ):
+                flagged_indices.add(idx)
+                if item.get("group_id") is not None:
+                    flagged_group_ids.add(item["group_id"])
+        selected_indices = [
+            idx for idx in non_sfx_indices
+            if idx in flagged_indices or translated[idx].get("group_id") in flagged_group_ids
+        ]
+
+    if not selected_indices:
+        return 0
+
+    qa_queue = []
+    for idx in selected_indices:
+        cur = translated[idx]
+        qa_queue.append({
+            "_translated_idx": idx,
+            "id": int(cur["id"]),
+            "group_id": cur.get("group_id"),
+            "group_role": cur.get("group_role", "solo"),
+            "asr_signals": list(cur.get("asr_signals") or []),
+        })
+
+    qa_chunks = dubbing_context.slice_batches_preserving_groups(qa_queue, batch_size=40)
+    target_name = TARGET_LANGUAGE_NAMES.get(eff_target, "tiếng Việt")
+    brief_ctx = f"\nHỒ SƠ CỐT TRUYỆN & XƯNG HÔ:\n{STORY_BRIEF}\n" if STORY_BRIEF else ""
+    gloss_ctx = f"\nTỪ ĐIỂN BẮT BUỘC:\n{GLOSSARY_TEXT}\n" if GLOSSARY_TEXT else ""
+    updated = 0
+
+    for chunk in qa_chunks:
+        review_items = []
+        valid_ids: dict[int, int] = {}
+        for q_item in chunk:
+            idx = int(q_item["_translated_idx"])
+            cur = translated[idx]
+            sid = int(cur["id"])
+            valid_ids[sid] = idx
+            prev_line = translated[idx - 1]["translated_text"] if idx > 0 else ""
+            next_line = translated[idx + 1]["translated_text"] if idx + 1 < len(translated) else ""
+            row = {
+                "id": sid,
+                "prev": prev_line,
+                "orig": str(cur.get("original_text") or ""),
+                "draft": str(cur.get("translated_text") or ""),
+                "next": next_line,
+            }
+            if cur.get("group_role") and cur.get("group_role") != "solo":
+                row["group_id"] = cur.get("group_id")
+                row["group_role"] = cur.get("group_role")
+            if cur.get("asr_signals"):
+                row["asr_signals"] = list(cur["asr_signals"])
+            review_items.append(row)
+
+        qa_prompt = f"""Bạn là biên tập viên hậu kiểm phụ đề lồng tiếng chuyên nghiệp ({target_name}).
+Hãy rà soát kỹ từng câu dựa trên mạch thoại (`prev` / `orig` / `draft` / `next`) để đảm bảo bản dịch chính xác theo ngữ cảnh và tự nhiên như lời nói thật.
+{brief_ctx}{gloss_ctx}
+NHIỆM VỤ HẬU KIỂM:
+1. Kiểm tra độ chính xác ngữ cảnh & sửa lỗi Whisper nghe nhầm: phát hiện từ đồng âm/gần âm vô lý, chữ Latinh lẫn vào thoại (`mixed_script_artifact`), con số vô lý (`numeric_homophone_candidate`), hoặc cấu trúc gãy (`broken_syntax_candidate`), suy luận lại nghĩa thật theo ngữ cảnh rồi sửa `draft`.
+2. Kiểm tra tính liền mạch của các câu bị tách (`group_id` với `group_role` = `start`/`cont`/`end`): các vế trong cùng `group_id` khi nối lại phải thành một câu hoàn chỉnh tự nhiên, không bị lặp từ ở điểm nối, không kết thúc bằng dấu chấm sớm hay tự bịa động từ/tân ngữ ở vế `start`/`cont`.
+3. Chuẩn hóa khẩu ngữ tiếng Việt để lồng tiếng: loại bỏ cách dịch từng chữ cứng nhắc/kiểu máy, lặp từ dư thừa, giữ nhất quán xưng hô & giới tính nhân vật.
+4. Nếu câu `draft` đã chuẩn xác và tự nhiên rồi, giữ nguyên `draft`.
+5. Chỉ trả JSON hợp lệ, không Markdown, không giải thích.
+
+DỮ LIỆU:
+{json.dumps(review_items, ensure_ascii=False)}
+
+OUTPUT JSON:
+{{"polished": [{{"id": 1, "text": "Bản dịch chuẩn nhất"}}]}}""".strip()
+
+        raw_text = _call_qa_llm(qa_prompt, translation_model=translation_model)
+        if not raw_text:
+            continue
+
+        try:
+            cleaned = raw_text.strip()
+            if cleaned.startswith("```"):
+                cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+                cleaned = re.sub(r"\s*```$", "", cleaned)
+            parsed = json.loads(cleaned)
+            items = parsed.get("polished") if isinstance(parsed, dict) else parsed
+            if not isinstance(items, list):
+                continue
+            for row in items:
+                if not isinstance(row, dict) or "id" not in row or "text" not in row:
+                    continue
+                sid = int(row["id"])
+                if sid not in valid_ids:
+                    continue
+                t_idx = valid_ids[sid]
+                new_txt = _polish_translated_line(
+                    str(row["text"]),
+                    original_text=str(translated[t_idx].get("original_text") or ""),
+                    target_language=eff_target,
+                )
+                if not new_txt:
+                    continue
+                if eff_target not in ("zh", "ja") and _QA_CJK_RE.search(new_txt):
+                    continue
+                rep_src = str(row.get("repaired_source") or "").strip()
+                if rep_src:
+                    translated[t_idx]["repaired_source"] = rep_src
+                if new_txt != translated[t_idx]["translated_text"]:
+                    translated[t_idx]["translated_text"] = new_txt
+                    updated += 1
+        except Exception:
+            continue
+
+    return updated
+
+
+def _qa_polish_suspect_lines(
+    translated: list[dict],
+    *,
+    translation_model: str | None = None,
+    target_language: str = "vi",
+) -> int:
+    """Contextual dubbing QA pass delegating to _qa_review_dubbing_dialogue.
+    Returns number of updated lines; never raises.
+    """
+    return _qa_review_dubbing_dialogue(
+        translated,
+        translation_model=translation_model,
+        target_language=target_language,
+    )
+
+
+def _enrich_entry_with_analysis(entry: dict, meta: dict | None) -> None:
+    if not meta:
+        return
+    entry.setdefault("group_id", meta.get("group_id"))
+    entry.setdefault("group_role", meta.get("group_role", "solo"))
+    entry.setdefault("is_sfx", bool(meta.get("is_sfx", False)))
+    if "asr_signals" not in entry:
+        entry["asr_signals"] = list(meta.get("asr_signals") or [])
+    if meta.get("full_utterance") and meta.get("group_role") not in (None, "solo"):
+        entry.setdefault("full_utterance", meta["full_utterance"])
 
 
 def translate_all(
@@ -2280,7 +2403,11 @@ def translate_all(
     translation_model=None,
     target_language=None,
     translation_tone=None,
+    auto_context: bool = False,
 ):
+    global STORY_BRIEF, LAST_STORY_BRIEF, DETECTED_GENRE, LAST_DETECTED_GENRE, GLOSSARY_TEXT
+
+    effective_target = str(target_language or TARGET_LANGUAGE or "vi").strip().lower() or "vi"
     if source_hash is None:
         if os.path.exists(
             INPUT_SRT
@@ -2306,275 +2433,385 @@ def translate_all(
                 .hexdigest()
             )
 
-    translated = (
-        load_checkpoint(
-            source_hash,
-            subtitles=subtitles,
-            target_language=target_language,
-        )
-    )
+    orig_story_brief = STORY_BRIEF
+    orig_last_story_brief = LAST_STORY_BRIEF
+    orig_detected_genre = DETECTED_GENRE
+    orig_last_detected_genre = LAST_DETECTED_GENRE
+    orig_glossary_text = GLOSSARY_TEXT
+    restore_context_globals = False
 
-    translated.sort(
-        key=lambda item:
+    try:
+        has_online_llm = (
+            not _is_offline_mode()
+            and bool(OAUTH_CREDENTIALS or client is not None or _get_groq_api_key())
+        )
+        if auto_context and not STORY_BRIEF and len(subtitles) >= 4 and has_online_llm:
+            restore_context_globals = True
+            try:
+                auto_entries = extract_auto_glossary(
+                    subtitles,
+                    source_language=SOURCE_LANGUAGE,
+                    target_language=effective_target,
+                    translation_model=translation_model,
+                    title=VIDEO_TITLE,
+                    existing_glossary=GLOSSARY_TEXT,
+                )
+                if LAST_STORY_BRIEF:
+                    STORY_BRIEF = LAST_STORY_BRIEF
+                if LAST_DETECTED_GENRE and not DETECTED_GENRE:
+                    DETECTED_GENRE = LAST_DETECTED_GENRE
+                if auto_entries:
+                    GLOSSARY_TEXT = merge_glossary_entries(GLOSSARY_TEXT, auto_entries)
+            except Exception as ctx_err:
+                print(f"[AUTO CONTEXT WARN] {ctx_err}")
+
+        analyzed_subtitles = dubbing_context.analyze_and_group_cues(
+            subtitles,
+            target_language=effective_target,
+        )
+        analyzed_by_id = {int(item["id"]): item for item in analyzed_subtitles}
+
+        translated = (
+            load_checkpoint(
+                source_hash,
+                subtitles=subtitles,
+                target_language=target_language,
+            )
+        )
+
+        translated.sort(
+            key=lambda item:
+                int(
+                    item["id"]
+                )
+        )
+        for item in translated:
+            _enrich_entry_with_analysis(item, analyzed_by_id.get(int(item["id"])))
+
+        completed_ids = {
             int(
                 item["id"]
             )
-    )
+            for item in translated
+        }
 
-    completed_ids = {
-        int(
-            item["id"]
-        )
-        for item in translated
-    }
+        remaining = [
+            item
+            for item in analyzed_subtitles
+            if int(
+                item["id"]
+            )
+            not in completed_ids
+        ]
 
-    remaining = [
-        item
-        for item in subtitles
-        if int(
-            item["id"]
-        )
-        not in completed_ids
-    ]
+        sfx_remaining = [item for item in remaining if item.get("is_sfx")]
+        dialogue_remaining = [item for item in remaining if not item.get("is_sfx")]
 
-    total = len(
-        subtitles
-    )
-
-    print(
-        f"\nTong subtitle: {total}"
-    )
-
-    print(
-        f"Da dich: {len(translated)}"
-    )
-
-    print(
-        f"Con lai: {len(remaining)}"
-    )
-
-    if not remaining:
-        _save_speaker_roles(translated)
-        return translated
-
-    try:
-        audio_candidate = Path(OUTPUT_SRT).resolve().parent / "source_16k.wav"
-        if audio_candidate.is_file():
-            from services import tts as _tts_pitch
-
-            pitches = _tts_pitch.estimate_subtitle_pitches(remaining, audio_candidate)
-            for item in remaining:
-                hz = pitches.get(int(item["id"]))
-                if hz is not None:
-                    item["pitch_hz"] = hz
-    except Exception:
-        pass
-
-    effective_batch_size = min(BATCH_SIZE, 40) if _is_stability_mode() else BATCH_SIZE
-    total_batches = (
-        len(remaining)
-        + effective_batch_size
-        - 1
-    ) // effective_batch_size
-
-    # Controlled 2-worker parallel pair dispatch on long videos (>= 120 remaining lines) once global story/glossary is locked
-    use_parallel_pairs = (
-        len(remaining) >= 120
-        and total_batches >= 3
-        and not _is_offline_mode()
-        and (bool(STORY_BRIEF) or bool(GLOSSARY_TEXT))
-        and os.getenv("REUP_TRANSLATION_PARALLEL", "1").strip().lower() not in {"0", "false", "no", "off"}
-    )
-    start_indices = list(range(0, len(remaining), effective_batch_size))
-    idx_pos = 0
-    while idx_pos < len(start_indices):
-        if use_parallel_pairs and idx_pos + 1 < len(start_indices):
-            pair_starts = [start_indices[idx_pos], start_indices[idx_pos + 1]]
-            idx_pos += 2
-        else:
-            pair_starts = [start_indices[idx_pos]]
-            idx_pos += 1
-
-        previous = translated[-10:]
-        base_context = "\n".join(
-            f"{item['id']}"
-            + (f" [{item['speaker']}]" if item.get("speaker") in {"male", "female"} else "")
-            + f": {item['translated_text']}"
-            for item in previous
+        total = len(
+            subtitles
         )
 
-        batch_jobs = []
-        for slot, start_index in enumerate(pair_starts):
-            batch = remaining[start_index : start_index + effective_batch_size]
-            batch_number = (start_index // effective_batch_size) + 1
-            print("\n==============================")
-            print(f"BATCH {batch_number}/{total_batches}")
-            print(f"ID {batch[0]['id']} -> {batch[-1]['id']}")
-            print("==============================")
-            prev_ctx = base_context
-            if slot == 1:
-                prev_raw = remaining[max(0, start_index - 6) : start_index]
-                prev_ctx = "\n".join(f"{u['id']}: {u['text']}" for u in prev_raw) or base_context
-            upcoming = remaining[start_index + effective_batch_size : start_index + effective_batch_size + 4]
-            next_ctx = "\n".join(f"{u['id']}: {u['text']}" for u in upcoming)
-            batch_jobs.append((batch, batch_number, prev_ctx, next_ctx))
-
-        try:
-            if len(batch_jobs) == 2:
-                from concurrent.futures import ThreadPoolExecutor
-
-                def _run_slot(slot_idx: int, job_tuple):
-                    if slot_idx == 1:
-                        time.sleep(0.35)
-                    b, _, pctx, nctx = job_tuple
-                    return translate_batch(
-                        b,
-                        pctx,
-                        translation_model=translation_model,
-                        target_language=target_language,
-                        translation_tone=translation_tone,
-                        next_context=nctx,
-                    )
-
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    futs = [pool.submit(_run_slot, s, j) for s, j in enumerate(batch_jobs)]
-                    pair_results = [f.result() for f in futs]
-            else:
-                b, _, pctx, nctx = batch_jobs[0]
-                pair_results = [
-                    translate_batch(
-                        b,
-                        pctx,
-                        translation_model=translation_model,
-                        target_language=target_language,
-                        translation_tone=translation_tone,
-                        next_context=nctx,
-                    )
-                ]
-        except Exception:
-            # Giu lai tat ca batch da dich truoc do.
-            save_checkpoint(translated, source_hash)
-            raise
-
-        for (batch, batch_number, _, _), translations in zip(batch_jobs, pair_results):
-            translation_map = {
-                int(item["id"]): str(item["text"]).strip()
-                for item in translations
-            }
-            speaker_map = {
-                int(item["id"]): str(item.get("speaker") or "").strip().lower()
-                for item in translations
-                if str(item.get("speaker") or "").strip().lower() in {"male", "female"}
-            }
-            speaker_name_map = {
-                int(item["id"]): _clean_speaker_label(item.get("speaker_name") or "")
-                for item in translations
-                if "speaker_name" in item
-            }
-            suspect_map = {
-                int(item["id"]): bool(item.get("suspect_asr"))
-                for item in translations
-                if item.get("suspect_asr")
-            }
-
-            for original in batch:
-                subtitle_id = int(original["id"])
-                vietnamese = _polish_translated_line(
-                    translation_map[subtitle_id],
-                    original_text=str(original.get("text") or ""),
-                    target_language=target_language or TARGET_LANGUAGE,
-                )
-                entry = {
-                    "id": subtitle_id,
-                    "start": original["start"],
-                    "end": original["end"],
-                    "original_text": original["text"],
-                    "translated_text": vietnamese,
-                }
-                if subtitle_id in speaker_map:
-                    entry["speaker"] = speaker_map[subtitle_id]
-                if subtitle_id in speaker_name_map:
-                    entry["speaker_name"] = speaker_name_map[subtitle_id]
-                if subtitle_id in suspect_map:
-                    entry["suspect_asr"] = True
-                translated.append(entry)
-
-        translated.sort(key=lambda item: int(item["id"]))
-
-        # Save sau moi batch/cap batch de co the resume.
-        save_checkpoint(
-            translated,
-            source_hash,
-            target_language=target_language,
+        print(
+            f"\nTong subtitle: {total}"
         )
-        if callable(PROGRESS_CALLBACK):
+
+        print(
+            f"Da dich: {len(translated)}"
+        )
+
+        print(
+            f"Con lai: {len(remaining)}"
+        )
+
+        if not remaining:
+            _save_speaker_roles(translated)
+            return translated
+
+        sfx_label = "[Tiếng động]" if effective_target == "vi" else "[SFX]"
+        sfx_entries = []
+        for sfx_item in sfx_remaining:
+            sfx_entry = {
+                "id": int(sfx_item["id"]),
+                "start": sfx_item.get("start", ""),
+                "end": sfx_item.get("end", ""),
+                "original_text": sfx_item.get("text", ""),
+                "translated_text": sfx_label,
+                "speaker": "",
+                "speaker_name": "",
+                "is_sfx": True,
+                "group_id": sfx_item.get("group_id"),
+                "group_role": sfx_item.get("group_role", "solo"),
+                "asr_signals": list(sfx_item.get("asr_signals") or []),
+            }
+            sfx_entries.append(sfx_entry)
+
+        if dialogue_remaining:
             try:
-                PROGRESS_CALLBACK(len(translated), total)
+                audio_candidate = Path(OUTPUT_SRT).resolve().parent / "source_16k.wav"
+                if audio_candidate.is_file():
+                    from services import tts as _tts_pitch
+
+                    pitches = _tts_pitch.estimate_subtitle_pitches(dialogue_remaining, audio_candidate)
+                    for item in dialogue_remaining:
+                        hz = pitches.get(int(item["id"]))
+                        if hz is not None:
+                            item["pitch_hz"] = hz
             except Exception:
                 pass
 
-        print(f"Tien do: {len(translated)}/{total}")
+            effective_batch_size = min(BATCH_SIZE, 40) if _is_stability_mode() else BATCH_SIZE
+            batches = dubbing_context.slice_batches_preserving_groups(
+                dialogue_remaining,
+                effective_batch_size,
+            )
+            total_batches = len(batches)
 
-        if batch_jobs[-1][1] % 20 == 0:
-            gc.collect()
-        time.sleep(0.08)
+            batch_windows = []
+            cursor = 0
+            for batch_num, batch in enumerate(batches, start=1):
+                end_cursor = cursor + len(batch)
+                batch_windows.append((batch, batch_num, cursor, end_cursor))
+                cursor = end_cursor
 
-    # Second-pass guard: retry any empty line or line still containing CJK characters
-    effective_target = str(target_language or TARGET_LANGUAGE or "vi").strip().lower()
-    if effective_target not in ("zh", "ja"):
-        cjk_re = re.compile(r"[\u4e00-\u9fff]")
-        broken = [
-            {
-                "id": int(item["id"]),
-                "start": item["start"],
-                "end": item["end"],
-                "text": item["original_text"],
-            }
-            for item in translated
-            if not str(item.get("translated_text") or "").strip()
-            or cjk_re.search(str(item.get("translated_text") or ""))
-        ]
-        if broken:
-            print(f"[TRANSLATE REPAIR] Retrying {len(broken)} untranslated/CJK line(s)...")
-            try:
-                repaired = translate_batch(
-                    broken[:25],
-                    "",
-                    translation_model=translation_model,
+            # Controlled 2-worker parallel pair dispatch on long videos (>= 120 remaining lines) once global story/glossary is locked
+            use_parallel_pairs = (
+                len(dialogue_remaining) >= 120
+                and total_batches >= 3
+                and not _is_offline_mode()
+                and (bool(STORY_BRIEF) or bool(GLOSSARY_TEXT))
+                and os.getenv("REUP_TRANSLATION_PARALLEL", "1").strip().lower() not in {"0", "false", "no", "off"}
+            )
+            idx_pos = 0
+            while idx_pos < len(batch_windows):
+                if use_parallel_pairs and idx_pos + 1 < len(batch_windows):
+                    selected_windows = [batch_windows[idx_pos], batch_windows[idx_pos + 1]]
+                    idx_pos += 2
+                else:
+                    selected_windows = [batch_windows[idx_pos]]
+                    idx_pos += 1
+
+                previous = translated[-10:]
+                base_context = "\n".join(
+                    f"{item['id']}"
+                    + (f" [{item['speaker']}]" if item.get("speaker") in {"male", "female"} else "")
+                    + f": {item['translated_text']}"
+                    for item in previous
+                )
+
+                batch_jobs = []
+                for slot, (batch, batch_number, slice_start, slice_end) in enumerate(selected_windows):
+                    print("\n==============================")
+                    print(f"BATCH {batch_number}/{total_batches}")
+                    print(f"ID {batch[0]['id']} -> {batch[-1]['id']}")
+                    print("==============================")
+                    prev_ctx = base_context
+                    if slot == 1:
+                        prev_raw = dialogue_remaining[max(0, slice_start - 6) : slice_start]
+                        prev_ctx = "\n".join(f"{u['id']}: {u['text']}" for u in prev_raw) or base_context
+                    upcoming = dialogue_remaining[slice_end : slice_end + 4]
+                    next_ctx = "\n".join(f"{u['id']}: {u['text']}" for u in upcoming)
+                    batch_jobs.append((batch, batch_number, prev_ctx, next_ctx))
+
+                try:
+                    if len(batch_jobs) == 2:
+                        from concurrent.futures import ThreadPoolExecutor
+
+                        def _run_slot(slot_idx: int, job_tuple):
+                            if slot_idx == 1:
+                                time.sleep(0.35)
+                            b, _, pctx, nctx = job_tuple
+                            return translate_batch(
+                                b,
+                                pctx,
+                                translation_model=translation_model,
+                                target_language=target_language,
+                                translation_tone=translation_tone,
+                                next_context=nctx,
+                            )
+
+                        with ThreadPoolExecutor(max_workers=2) as pool:
+                            futs = [pool.submit(_run_slot, s, j) for s, j in enumerate(batch_jobs)]
+                            pair_results = [f.result() for f in futs]
+                    else:
+                        b, _, pctx, nctx = batch_jobs[0]
+                        pair_results = [
+                            translate_batch(
+                                b,
+                                pctx,
+                                translation_model=translation_model,
+                                target_language=target_language,
+                                translation_tone=translation_tone,
+                                next_context=nctx,
+                            )
+                        ]
+                except Exception:
+                    # Giu lai tat ca batch da dich truoc do.
+                    save_checkpoint(translated, source_hash, target_language=target_language)
+                    raise
+
+                for (batch, batch_number, _, _), translations in zip(batch_jobs, pair_results):
+                    translation_map = {
+                        int(item["id"]): str(item["text"]).strip()
+                        for item in translations
+                    }
+                    speaker_map = {
+                        int(item["id"]): str(item.get("speaker") or "").strip().lower()
+                        for item in translations
+                        if str(item.get("speaker") or "").strip().lower() in {"male", "female"}
+                    }
+                    speaker_name_map = {
+                        int(item["id"]): _clean_speaker_label(item.get("speaker_name") or "")
+                        for item in translations
+                        if "speaker_name" in item
+                    }
+                    suspect_map = {
+                        int(item["id"]): bool(item.get("suspect_asr"))
+                        for item in translations
+                        if item.get("suspect_asr")
+                    }
+                    repaired_source_map = {
+                        int(item["id"]): str(item.get("repaired_source") or "").strip()
+                        for item in translations
+                        if str(item.get("repaired_source") or "").strip()
+                    }
+
+                    for original in batch:
+                        subtitle_id = int(original["id"])
+                        vietnamese = _polish_translated_line(
+                            translation_map[subtitle_id],
+                            original_text=str(original.get("text") or ""),
+                            target_language=target_language or TARGET_LANGUAGE,
+                        )
+                        entry = {
+                            "id": subtitle_id,
+                            "start": original.get("start", ""),
+                            "end": original.get("end", ""),
+                            "original_text": original["text"],
+                            "translated_text": vietnamese,
+                            "group_id": original.get("group_id"),
+                            "group_role": original.get("group_role", "solo"),
+                            "is_sfx": False,
+                            "asr_signals": list(original.get("asr_signals") or []),
+                        }
+                        if original.get("full_utterance") and original.get("group_role") not in (None, "solo"):
+                            entry["full_utterance"] = original["full_utterance"]
+                        if subtitle_id in repaired_source_map:
+                            entry["repaired_source"] = repaired_source_map[subtitle_id]
+                        if subtitle_id in speaker_map:
+                            entry["speaker"] = speaker_map[subtitle_id]
+                        if subtitle_id in speaker_name_map:
+                            entry["speaker_name"] = speaker_name_map[subtitle_id]
+                        if subtitle_id in suspect_map:
+                            entry["suspect_asr"] = True
+                        translated.append(entry)
+
+                translated.sort(key=lambda item: int(item["id"]))
+
+                # Save sau moi batch/cap batch de co the resume.
+                save_checkpoint(
+                    translated,
+                    source_hash,
                     target_language=target_language,
                 )
-                repaired_map = {int(r["id"]): str(r["text"]).strip() for r in repaired if str(r.get("text") or "").strip()}
-                for item in translated:
-                    sid = int(item["id"])
-                    if sid in repaired_map and not cjk_re.search(repaired_map[sid]):
-                        item["translated_text"] = repaired_map[sid]
-                save_checkpoint(translated, source_hash)
-            except Exception as repair_err:
-                print(f"[TRANSLATE REPAIR WARN] {repair_err}")
+                if callable(PROGRESS_CALLBACK):
+                    try:
+                        PROGRESS_CALLBACK(len(translated), total)
+                    except Exception:
+                        pass
 
-    # Third-pass micro-QA: polish only flagged Whisper-homophone/suspect lines (0 calls if clean)
-    try:
-        polished_count = _qa_polish_suspect_lines(
-            translated,
-            translation_model=translation_model,
-            target_language=effective_target,
-        )
-        if polished_count:
-            print(f"[TRANSLATE QA] Da hau kiem va chuan hoa {polished_count} cau nghi ngo.")
-            save_checkpoint(translated, source_hash, target_language=target_language)
-    except Exception as qa_err:
-        print(f"[TRANSLATE QA WARN] {qa_err}")
+                print(f"Tien do: {len(translated)}/{total}")
 
-    try:
-        deduped = _dedupe_adjacent_overlap(translated)
-        if deduped:
-            print(f"[TRANSLATE QA] Da loai bo {deduped} ve lap giua 2 cau lien tiep.")
-            save_checkpoint(translated, source_hash, target_language=target_language)
-    except Exception:
-        pass
+                if batch_jobs[-1][1] % 20 == 0:
+                    gc.collect()
+                time.sleep(0.08)
 
-    _save_speaker_roles(translated)
-    return translated
+        if sfx_entries:
+            translated.extend(sfx_entries)
+            translated.sort(key=lambda item: int(item["id"]))
+            save_checkpoint(
+                translated,
+                source_hash,
+                target_language=target_language,
+            )
+
+        # Second-pass guard: retry any empty line or line still containing CJK characters
+        if effective_target not in ("zh", "ja"):
+            cjk_re = re.compile(r"[\u4e00-\u9fff]")
+            broken = [
+                {
+                    "id": int(item["id"]),
+                    "start": item.get("start", ""),
+                    "end": item.get("end", ""),
+                    "text": item["original_text"],
+                    **({"group_id": item["group_id"], "group_role": item.get("group_role", "solo")} if item.get("group_id") is not None else {}),
+                    **({"asr_signals": list(item["asr_signals"])} if item.get("asr_signals") else {}),
+                }
+                for item in translated
+                if not item.get("is_sfx")
+                and (
+                    not str(item.get("translated_text") or "").strip()
+                    or cjk_re.search(str(item.get("translated_text") or ""))
+                )
+            ]
+            if broken:
+                print(f"[TRANSLATE REPAIR] Retrying {len(broken)} untranslated/CJK line(s)...")
+                try:
+                    repaired = translate_batch(
+                        broken[:25],
+                        "",
+                        translation_model=translation_model,
+                        target_language=target_language,
+                    )
+                    repaired_map = {int(r["id"]): str(r["text"]).strip() for r in repaired if str(r.get("text") or "").strip()}
+                    repaired_src_map = {
+                        int(r["id"]): str(r.get("repaired_source") or "").strip()
+                        for r in repaired
+                        if str(r.get("repaired_source") or "").strip()
+                    }
+                    for item in translated:
+                        sid = int(item["id"])
+                        if sid in repaired_map and not cjk_re.search(repaired_map[sid]):
+                            item["translated_text"] = repaired_map[sid]
+                            if sid in repaired_src_map:
+                                item["repaired_source"] = repaired_src_map[sid]
+                    save_checkpoint(translated, source_hash, target_language=target_language)
+                except Exception as repair_err:
+                    print(f"[TRANSLATE REPAIR WARN] {repair_err}")
+
+        # Third-pass contextual QA: review split groups, ASR signals, calques, and short dialogues
+        try:
+            polished_count = _qa_polish_suspect_lines(
+                translated,
+                translation_model=translation_model,
+                target_language=effective_target,
+            )
+            if polished_count:
+                print(f"[TRANSLATE QA] Da hau kiem va chuan hoa {polished_count} cau nghi ngo.")
+                save_checkpoint(translated, source_hash, target_language=target_language)
+        except Exception as qa_err:
+            print(f"[TRANSLATE QA WARN] {qa_err}")
+
+        try:
+            continuity_fixed = dubbing_context.polish_split_group_continuity(translated)
+            deduped = _dedupe_adjacent_overlap(translated)
+            if continuity_fixed or deduped:
+                print(
+                    f"[TRANSLATE QA] Da chuan hoa lien mach {continuity_fixed} doan, "
+                    f"loai bo {deduped} ve lap."
+                )
+                save_checkpoint(translated, source_hash, target_language=target_language)
+        except Exception:
+            pass
+
+        _save_speaker_roles(translated)
+        return translated
+    finally:
+        if restore_context_globals:
+            STORY_BRIEF = orig_story_brief
+            LAST_STORY_BRIEF = orig_last_story_brief
+            DETECTED_GENRE = orig_detected_genre
+            LAST_DETECTED_GENRE = orig_last_detected_genre
+            GLOSSARY_TEXT = orig_glossary_text
 
 
 # =========================================================
@@ -2611,8 +2848,8 @@ def save_srt(
             )
 
             file.write(
-                f"{item['start']} --> "
-                f"{item['end']}\n"
+                f"{item.get('start', '')} --> "
+                f"{item.get('end', '')}\n"
             )
 
             file.write(
