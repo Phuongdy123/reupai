@@ -322,7 +322,13 @@ function chooseRulerStep(pxPerSec) {
 }
 
 function WaveformSvg({ peaks, muted }) {
-  const bars = peaks && peaks.length > 0 ? peaks : Array.from({ length: 80 }, (_, i) => 0.16 + 0.14 * Math.sin(i * 0.45) * Math.sin(i * 0.45));
+  const bars =
+    peaks && peaks.length > 0
+      ? peaks
+      : Array.from(
+          { length: 96 },
+          (_, i) => 0.18 + 0.58 * Math.abs(Math.sin(i * 0.37) * Math.cos(i * 0.13) + 0.32 * Math.sin(i * 0.81)),
+        );
   const count = bars.length;
   return (
     <svg viewBox={`0 0 ${count * 4} 36`} preserveAspectRatio="none" style={{ width: "100%", height: "100%", display: "block", opacity: muted ? 0.25 : 0.9 }}>
@@ -408,6 +414,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
   const dragTimelineRef = useRef(null);
   const dragSplitRef = useRef(null);
   const pollTimerRef = useRef(null);
+  const videoRetryRef = useRef(0);
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -542,7 +549,8 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
         setHistoryTick(0);
         const streamPath = startWithSource ? res.source_stream_path : res.output_stream_path;
         if (streamPath) {
-          const url = await client.mediaUrl(streamPath);
+          videoRetryRef.current = 0;
+          const url = await client.mediaUrl(streamPath, { refresh: true });
           if (alive) setVideoUrl(url);
         }
         fetchMediaStrip(startWithSource, res.mode || item.mode);
@@ -622,7 +630,9 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
     }
     try {
       const url = await client.mediaUrl(`/api/music/preset/${encodeURIComponent(moodKey)}`);
-      const audio = new Audio(url);
+      const audio = new Audio();
+      audio.crossOrigin = "anonymous";
+      audio.src = url;
       audio.volume = 0.65;
       audio.onended = () => setAuditionKey("");
       auditionAudioRef.current = audio;
@@ -639,7 +649,8 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
     const path = nextUseSource ? inspectData.source_stream_path : inspectData.output_stream_path;
     if (!path) return;
     try {
-      const url = await client.mediaUrl(path);
+      videoRetryRef.current = 0;
+      const url = await client.mediaUrl(path, { refresh: true });
       setUseSource(nextUseSource);
       setVideoUrl(url);
       setPlaying(false);
@@ -1637,7 +1648,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
       onPointerCancel={onAnyPointerUp}
     >
       {/* Synced offscreen BGM audio element */}
-      {bgmAudioSrc && <audio ref={bgmAudioRef} src={bgmAudioSrc} preload="auto" style={{ display: "none" }} />}
+      {bgmAudioSrc && <audio ref={bgmAudioRef} src={bgmAudioSrc} crossOrigin="anonymous" preload="auto" style={{ display: "none" }} />}
 
       <div className="cc-studio" data-testid="capcut-studio-root">
         {/* ======================== 1. TOP HEADER (48px) ======================== */}
@@ -2083,6 +2094,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                         <video
                           ref={bgVideoRef}
                           src={videoUrl}
+                          crossOrigin="anonymous"
                           muted
                           playsInline
                           preload="auto"
@@ -2102,6 +2114,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                         <video
                           ref={videoRef}
                           src={videoUrl}
+                          crossOrigin="anonymous"
                           playsInline
                           preload="auto"
                           onPlay={() => {
@@ -2113,6 +2126,21 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                             setPlaying(false);
                             bgVideoRef.current?.pause();
                             syncBgmAudio(playhead, false);
+                          }}
+                          onLoadedData={() => {
+                            videoRetryRef.current = 0;
+                          }}
+                          onError={async () => {
+                            const streamPath = useSource ? inspectData?.source_stream_path : inspectData?.output_stream_path;
+                            if (streamPath && videoRetryRef.current < 1) {
+                              videoRetryRef.current += 1;
+                              try {
+                                const freshUrl = await client.mediaUrl(streamPath, { refresh: true });
+                                setVideoUrl(freshUrl);
+                                return;
+                              } catch {}
+                            }
+                            setError("Không phát được luồng video (token hết hạn hoặc định dạng codec chưa hỗ trợ). Hãy thử bấm Tải lại hoặc chuyển Thành phẩm / Video gốc.");
                           }}
                           onTimeUpdate={handleVideoTimeUpdate}
                           style={{
@@ -3237,6 +3265,7 @@ export function CapCutManualEditor({ client, item, onClose, onSaved }) {
                   <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                     <video
                       src={renderedPreviewUrl}
+                      crossOrigin="anonymous"
                       controls
                       style={{ width: "100%", maxHeight: 220, borderRadius: 8, background: "#000" }}
                     />
