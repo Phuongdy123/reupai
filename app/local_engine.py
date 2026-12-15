@@ -123,7 +123,7 @@ from services.library_api import (
 from services.windows_distribution import distribution_info
 
 
-ENGINE_VERSION = "0.2.78"
+ENGINE_VERSION = "0.2.79"
 ENGINE_CAPABILITIES = {
     "verified_updates": not distribution_info()["managedUpdates"],
     "store_updates": distribution_info()["channel"] == "msix",
@@ -4200,6 +4200,30 @@ def studio_manual_edit_inspect(payload: dict[str, Any], _: bool = Depends(requir
         "subtitles": subtitles,
         "bgm_presets": list_bgm_presets(),
     }
+
+
+@app.post("/api/studio/manual-edit/media-strip")
+def studio_manual_edit_media_strip(payload: dict[str, Any], _: bool = Depends(require_token)):
+    from services.manual_editor import extract_media_strip
+
+    vid = validate_video_id(str(payload.get("video_id") or "").strip())
+    ch = validate_channel(str(payload.get("channel") or "default").strip() or "default")
+    raw_mode = str(payload.get("mode") or "voiceover").strip().lower()
+    norm_mode = "voiceover" if raw_mode in {"voiceover", "voice"} else "subtitle"
+    use_source = bool(payload.get("use_source", False))
+
+    result_path = find_result_file(ch, vid, norm_mode) or find_result_file(ch, vid, "subtitle" if norm_mode == "voiceover" else "voiceover")
+    source_path = local_source_for_process(ch, vid)
+
+    chosen = Path(source_path) if (use_source and source_path and Path(source_path).is_file()) else (
+        Path(result_path) if (result_path and Path(result_path).is_file()) else (
+            Path(source_path) if (source_path and Path(source_path).is_file()) else None
+        )
+    )
+    if chosen is None:
+        return {"ok": True, "duration": 0.0, "frames": [], "peaks": [], "has_audio": False, "cached": False}
+
+    return extract_media_strip(chosen)
 
 
 @app.post("/api/studio/manual-edit/render")

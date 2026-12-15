@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -215,17 +218,37 @@ def write_ass_overlays(text_items: list[dict[str, Any]], width: int, height: int
         bold = 1 if item.get("bold", True) else 0
         italic = 1 if item.get("italic", False) else 0
         font_name = re.sub(r"[^A-Za-z0-9 \-]", "", str(item.get("font_family") or "Arial"))[:40] or "Arial"
+        anim = str(item.get("animation") or "none").strip().lower()
+        dur_ms = max(100, int(round((end - start) * 1000)))
+
+        pos_tag = f"\\pos({x_px},{y_px})"
+        anim_tags = ""
+        if anim == "fade":
+            fade_ms = max(60, min(260, int(round(dur_ms * 0.35))))
+            anim_tags = f"\\fad({fade_ms},{fade_ms})"
+        elif anim == "pop":
+            t1 = min(180, max(60, dur_ms // 4))
+            t2 = min(280, max(t1 + 40, dur_ms // 3))
+            anim_tags = f"\\fscx60\\fscy60\\t(0,{t1},\\fscx108\\fscy108)\\t({t1},{t2},\\fscx100\\fscy100)"
+        elif anim == "slide_up":
+            y_offset = max(24, int(round(height * 0.045)))
+            y_start = min(height, y_px + y_offset)
+            move_ms = min(260, max(80, dur_ms // 3))
+            fade_in_ms = min(180, move_ms)
+            fade_out_ms = min(150, max(60, dur_ms // 4))
+            pos_tag = f"\\move({x_px},{y_start},{x_px},{y_px},0,{move_ms})"
+            anim_tags = f"\\fad({fade_in_ms},{fade_out_ms})"
 
         if bg_opacity > 0.05:
             style = "BoxText"
             box_color = _css_hex_to_ass_bgr(str(item.get("bg_color") or "#000000"), bg_opacity)
             pad = max(4, min(20, int(round(float(item.get("outline_width") or 6) + 4))))
-            tags = f"{{\\an5\\pos({x_px},{y_px})\\fn{font_name}\\fs{fs}\\b{bold}\\i{italic}\\1c{color}\\3c{box_color}\\4c{box_color}\\bord{pad}\\shad0}}"
+            tags = f"{{\\an5{pos_tag}\\fn{font_name}\\fs{fs}\\b{bold}\\i{italic}\\1c{color}\\3c{box_color}\\4c{box_color}\\bord{pad}\\shad0{anim_tags}}}"
         else:
             style = "OutlineText"
             outline_color = _css_hex_to_ass_bgr(str(item.get("outline_color") or "#000000"), 1.0)
             bord = max(0.0, min(12.0, float(item.get("outline_width") if item.get("outline_width") is not None else 2.5)))
-            tags = f"{{\\an5\\pos({x_px},{y_px})\\fn{font_name}\\fs{fs}\\b{bold}\\i{italic}\\1c{color}\\3c{outline_color}\\bord{bord:.1f}\\shad1.2}}"
+            tags = f"{{\\an5{pos_tag}\\fn{font_name}\\fs{fs}\\b{bold}\\i{italic}\\1c{color}\\3c{outline_color}\\bord{bord:.1f}\\shad1.2{anim_tags}}}"
 
         txt = _escape_ass_text(str(item.get("text") or ""))
         lines.append(
@@ -290,6 +313,153 @@ def _color_preset_filter(preset: str) -> list[str]:
     return []
 
 
+ALLOWED_XFADE_TRANSITIONS = frozenset({"fade", "dissolve", "wipeleft", "wiperight", "slideleft"})
+
+
+def extract_media_strip(
+    video_path: Path,
+    *,
+    max_frames: int = 14,
+    peak_count: int = 160,
+    timeout_sec: float = 5.0,
+) -> dict[str, Any]:
+    """Extract lightweight JPEG filmstrip thumbnails and normalized RMS audio peaks with disk cache."""
+    path = Path(video_path)
+    if not path.is_file():
+        return {"ok": False, "duration": 0.0, "frames": [], "peaks": [], "has_audio": False, "cached": False}
+
+    frame_target = max(6, min(20, int(max_frames or 14)))
+    peak_target = max(32, min(320, int(peak_count or 160)))
+    timeout_val = max(1.0, min(15.0, float(timeout_sec or 5.0)))
+
+    stat = path.stat()
+    cache_key = hashlib.sha256(
+        f"{path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}|{frame_target}|{peak_target}".encode("utf-8", errors="ignore")
+    ).hexdigest()[:24]
+    cache_dir = get_temp_dir() / "manual_edit_strips"
+    cache_file = cache_dir / f"{cache_key}.json"
+    if cache_file.is_file():
+        try:
+            cached_data = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(cached_data, dict) and isinstance(cached_data.get("frames"), list):
+                return {**cached_data, "ok": True, "cached": True}
+        except Exception:
+            pass
+
+    probe = probe_video_info(path)
+    duration = max(0.1, float(probe.get("duration") or 0.0))
+    has_audio = bool(probe.get("has_audio", False))
+    ffmpeg = _find_binary("ffmpeg")
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+    # 1. Extract filmstrip JPEGs (120px wide)
+    frames: list[str] = []
+    work_dir = Path(tempfile.mkdtemp(prefix="reup_strip_"))
+    try:
+        fps_rate = max(0.02, min(10.0, frame_target / duration))
+        out_pattern = str(work_dir / "f_%03d.jpg")
+        cmd_frames = [
+            ffmpeg,
+            "-y",
+            "-hide_banner",
+            "-loglevel", "error",
+            "-i", str(path),
+            "-vf", f"fps={fps_rate:.6f},scale=120:-2",
+            "-frames:v", str(frame_target),
+            "-q:v", "6",
+            out_pattern,
+        ]
+        subprocess.run(
+            cmd_frames,
+            capture_output=True,
+            timeout=timeout_val,
+            check=False,
+            creationflags=creationflags,
+        )
+        for img_file in sorted(work_dir.glob("f_*.jpg"))[:frame_target]:
+            try:
+                blob = img_file.read_bytes()
+                if blob:
+                    b64 = base64.b64encode(blob).decode("ascii")
+                    frames.append(f"data:image/jpeg;base64,{b64}")
+            except Exception:
+                pass
+    except Exception:
+        frames = []
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+    # 2. Extract normalized RMS audio peaks (0..1)
+    peaks: list[float] = []
+    if has_audio:
+        try:
+            cmd_audio = [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel", "error",
+                "-i", str(path),
+                "-vn",
+                "-ac", "1",
+                "-ar", "8000",
+                "-f", "s16le",
+                "pipe:1",
+            ]
+            proc = subprocess.run(
+                cmd_audio,
+                capture_output=True,
+                timeout=timeout_val,
+                check=False,
+                creationflags=creationflags,
+            )
+            pcm = proc.stdout or b""
+            sample_count = len(pcm) // 2
+            if sample_count > 0:
+                bucket_size = max(1, sample_count // peak_target)
+                raw_rms: list[float] = []
+                # Downsample stride within large buckets so long videos stay ultra-fast
+                stride = max(1, bucket_size // 128)
+                for b_idx in range(peak_target):
+                    start_s = b_idx * bucket_size
+                    end_s = sample_count if b_idx == peak_target - 1 else min(sample_count, start_s + bucket_size)
+                    if start_s >= sample_count:
+                        raw_rms.append(0.0)
+                        continue
+                    acc = 0.0
+                    cnt = 0
+                    for s_i in range(start_s, end_s, stride):
+                        (val,) = struct.unpack_from("<h", pcm, s_i * 2)
+                        acc += float(val * val)
+                        cnt += 1
+                    rms = math.sqrt(acc / cnt) / 32768.0 if cnt > 0 else 0.0
+                    raw_rms.append(rms)
+                max_rms = max(raw_rms) if raw_rms else 0.0
+                if max_rms > 1e-5:
+                    scale = 1.0 / max(max_rms, 0.12)
+                    peaks = [round(max(0.0, min(1.0, v * scale)), 3) for v in raw_rms]
+                else:
+                    peaks = [0.0] * len(raw_rms)
+        except Exception:
+            peaks = []
+
+    result = {
+        "ok": True,
+        "duration": round(duration, 3),
+        "frames": frames,
+        "peaks": peaks,
+        "has_audio": has_audio,
+        "cached": False,
+    }
+    if frames or peaks:
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            tmp_cache = cache_file.with_suffix(".tmp")
+            tmp_cache.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp_cache, cache_file)
+        except Exception:
+            pass
+    return result
+
+
 def build_manual_edit_ffmpeg_cmd(
     input_path: Path,
     output_path: Path,
@@ -310,17 +480,26 @@ def build_manual_edit_ffmpeg_cmd(
 
     # 1. Normalize kept timeline segments
     raw_segments = project.get("segments") or []
-    segments: list[dict[str, float]] = []
+    segments: list[dict[str, Any]] = []
     for seg in raw_segments:
         if not isinstance(seg, dict) or seg.get("deleted"):
             continue
         st = max(0.0, min(src_dur, float(seg.get("start") or 0.0)))
         en = max(0.0, min(src_dur, float(seg.get("end") or src_dur)))
         sp = max(0.25, min(4.0, float(seg.get("speed") or 1.0)))
+        raw_trans = str(seg.get("transition") or "none").strip().lower()
+        trans = raw_trans if raw_trans in ALLOWED_XFADE_TRANSITIONS else "none"
+        trans_dur = max(0.2, min(1.5, float(seg.get("transition_duration") or 0.5)))
         if en - st >= 0.08:
-            segments.append({"start": st, "end": en, "speed": sp})
+            segments.append({
+                "start": st,
+                "end": en,
+                "speed": sp,
+                "transition": trans,
+                "transition_duration": trans_dur,
+            })
     if not segments:
-        segments = [{"start": 0.0, "end": src_dur, "speed": 1.0}]
+        segments = [{"start": 0.0, "end": src_dur, "speed": 1.0, "transition": "none", "transition_duration": 0.5}]
 
     total_out_dur = sum((s["end"] - s["start"]) / s["speed"] for s in segments)
     total_out_dur = max(0.1, round(total_out_dur, 3))
@@ -379,7 +558,10 @@ def build_manual_edit_ffmpeg_cmd(
 
     fc: list[str] = []
 
-    # Step A: Segment trim / speed / concat
+    # Step A: Segment trim / speed / concat (or xfade/acrossfade when transitions are set)
+    has_transitions = len(segments) > 1 and any(
+        seg.get("transition") in ALLOWED_XFADE_TRANSITIONS for seg in segments[:-1]
+    )
     is_full_untouched = (
         len(segments) == 1
         and segments[0]["start"] <= 0.05
@@ -393,6 +575,61 @@ def build_manual_edit_ffmpeg_cmd(
         else:
             fc.append(f"anullsrc=channel_layout=stereo:sample_rate=44100,atrim=0:{total_out_dur:.3f}[asilent]")
             a_cur = "[asilent]"
+    elif has_transitions:
+        req_fps = int(project.get("fps") or 0)
+        xfade_fps = max(15, min(60, req_fps if req_fps > 0 else int(round(float(probe_info.get("fps") or 30.0)))))
+        seg_durs: list[float] = []
+        for idx, seg in enumerate(segments):
+            st, en, sp = seg["start"], seg["end"], seg["speed"]
+            seg_out_dur = max(0.05, (en - st) / sp)
+            seg_durs.append(seg_out_dur)
+            fc.append(
+                f"[0:v]trim=start={st:.3f}:end={en:.3f},setpts=(PTS-STARTPTS)/{sp:.4f},"
+                f"fps={xfade_fps},settb=AVTB,format=yuv420p,setsar=1[vseg{idx}]"
+            )
+            if has_audio:
+                atempo = _build_atempo_chain(sp)
+                fc.append(
+                    f"[0:a]atrim=start={st:.3f}:end={en:.3f},asetpts=PTS-STARTPTS,{atempo},"
+                    f"aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[aseg{idx}]"
+                )
+            else:
+                fc.append(
+                    f"anullsrc=channel_layout=stereo:sample_rate=44100,atrim=0:{seg_out_dur:.3f},"
+                    f"asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[aseg{idx}]"
+                )
+        v_chain = "[vseg0]"
+        a_chain = "[aseg0]"
+        running_dur = seg_durs[0]
+        for idx in range(1, len(segments)):
+            prev_seg = segments[idx - 1]
+            trans = prev_seg.get("transition") or "none"
+            req_d = float(prev_seg.get("transition_duration") or 0.5)
+            max_safe_d = min(seg_durs[idx - 1], seg_durs[idx]) * 0.5
+            max_safe_d = min(max_safe_d, running_dur * 0.45)
+            d = min(req_d, max_safe_d)
+            if trans in ALLOWED_XFADE_TRANSITIONS and d >= 0.08:
+                offset = max(0.0, running_dur - d)
+                fc.append(
+                    f"{v_chain}[vseg{idx}]xfade=transition={trans}:duration={d:.3f}:offset={offset:.3f},settb=AVTB[vxf{idx}]"
+                )
+                fc.append(
+                    f"{a_chain}[aseg{idx}]acrossfade=d={d:.3f}:c1=tri:c2=tri[axf{idx}]"
+                )
+                running_dur = running_dur + seg_durs[idx] - d
+            else:
+                fc.append(
+                    f"{v_chain}[vseg{idx}]concat=n=2:v=1:a=0,settb=AVTB[vxf{idx}]"
+                )
+                fc.append(
+                    f"{a_chain}[aseg{idx}]concat=n=2:v=0:a=1,asetpts=PTS-STARTPTS[axf{idx}]"
+                )
+                running_dur = running_dur + seg_durs[idx]
+            v_chain = f"[vxf{idx}]"
+            a_chain = f"[axf{idx}]"
+        v_cur = v_chain
+        a_cur = a_chain
+        total_out_dur = max(0.1, round(running_dur, 3))
     else:
         concat_inputs: list[str] = []
         for idx, seg in enumerate(segments):
