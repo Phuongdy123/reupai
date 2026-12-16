@@ -2253,8 +2253,16 @@ def _qa_review_dubbing_dialogue(
             orig = str(item.get("original_text") or "")
             tr = str(item.get("translated_text") or "")
             is_split = item.get("group_role") not in (None, "solo")
+            target_syl = item.get("target_syllables")
+            is_overlong = (
+                eff_target == "vi"
+                and isinstance(target_syl, (int, float))
+                and target_syl > 0
+                and len(tr.split()) > max(int(target_syl) + 4, int(round(float(target_syl) * 1.65)))
+            )
             if (
                 is_split
+                or is_overlong
                 or item.get("asr_signals")
                 or item.get("suspect_asr")
                 or _SUSPECT_ASR_SOURCE_RE.search(orig)
@@ -2310,6 +2318,8 @@ def _qa_review_dubbing_dialogue(
                 row["group_role"] = cur.get("group_role")
             if cur.get("asr_signals"):
                 row["asr_signals"] = list(cur["asr_signals"])
+            if cur.get("target_syllables"):
+                row["target_syllables"] = int(cur["target_syllables"])
             review_items.append(row)
 
         qa_prompt = f"""Bạn là biên tập viên hậu kiểm phụ đề lồng tiếng chuyên nghiệp ({target_name}).
@@ -2319,8 +2329,9 @@ NHIỆM VỤ HẬU KIỂM:
 1. Kiểm tra độ chính xác ngữ cảnh & sửa lỗi Whisper nghe nhầm: phát hiện từ đồng âm/gần âm vô lý, chữ Latinh lẫn vào thoại (`mixed_script_artifact`), con số vô lý (`numeric_homophone_candidate`), hoặc cấu trúc gãy (`broken_syntax_candidate`), suy luận lại nghĩa thật theo ngữ cảnh rồi sửa `draft`.
 2. Kiểm tra tính liền mạch của các câu bị tách (`group_id` với `group_role` = `start`/`cont`/`end`): các vế trong cùng `group_id` khi nối lại phải thành một câu hoàn chỉnh tự nhiên, không bị lặp từ ở điểm nối, không kết thúc bằng dấu chấm sớm hay tự bịa động từ/tân ngữ ở vế `start`/`cont`.
 3. Chuẩn hóa khẩu ngữ tiếng Việt để lồng tiếng: loại bỏ cách dịch từng chữ cứng nhắc/kiểu máy, lặp từ dư thừa, giữ nhất quán xưng hô & giới tính nhân vật.
-4. Nếu câu `draft` đã chuẩn xác và tự nhiên rồi, giữ nguyên `draft`.
-5. Chỉ trả JSON hợp lệ, không Markdown, không giải thích.
+4. Nếu câu có `target_syllables` và `draft` quá dài (vượt xa `target_syllables`, dễ làm voice lồng tiếng bị trễ nhịp/cắt cụt so với chữ trên màn hình), hãy rút gọn `draft` cho súc tích tự nhiên mà vẫn giữ đủ ý chính.
+5. Nếu câu `draft` đã chuẩn xác, gọn khớp nhịp và tự nhiên rồi, giữ nguyên `draft`.
+6. Chỉ trả JSON hợp lệ, không Markdown, không giải thích.
 
 DỮ LIỆU:
 {json.dumps(review_items, ensure_ascii=False)}

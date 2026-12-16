@@ -1248,6 +1248,115 @@ def build_atempo_filter(
 # FIT AUDIO TO SUBTITLE SLOT
 # =========================================================
 
+def _trim_pcm_silence(
+    frames,
+    framerate: int,
+    *,
+    lead_pad_ms: float = 15.0,
+    tail_pad_ms: float = 45.0,
+    threshold_ratio: float = 0.015,
+):
+    """Trim leading and trailing TTS dead silence so voice starts right when the subtitle appears."""
+    import numpy as np
+
+    total = frames.shape[0]
+    if total <= 0 or framerate <= 0:
+        return frames
+    amp = np.max(np.abs(frames), axis=1) if frames.ndim == 2 else np.abs(frames)
+    peak = float(np.max(amp))
+    if peak < 120.0:
+        # Deliberately silent / SFX placeholder clip — keep untouched.
+        return frames
+    threshold = max(180.0, peak * float(threshold_ratio))
+    active = np.flatnonzero(amp >= threshold)
+    if active.size == 0:
+        return frames
+
+    lead_pad = int(round((lead_pad_ms / 1000.0) * framerate))
+    tail_pad = int(round((tail_pad_ms / 1000.0) * framerate))
+    start_idx = max(0, int(active[0]) - lead_pad)
+    end_idx = min(total, int(active[-1]) + 1 + tail_pad)
+    if end_idx - start_idx < max(1, int(0.04 * framerate)):
+        return frames
+    if start_idx == 0 and end_idx == total:
+        return frames
+
+    trimmed = frames[start_idx:end_idx].copy()
+    fade_samples = min(int(round(0.005 * framerate)), trimmed.shape[0] // 4)
+    if fade_samples > 1:
+        if start_idx > 0:
+            ramp_in = np.linspace(0.0, 1.0, num=fade_samples, dtype=np.float32)[:, None]
+            trimmed[:fade_samples] *= ramp_in
+        if end_idx < total:
+            ramp_out = np.linspace(1.0, 0.0, num=fade_samples, dtype=np.float32)[:, None]
+            trimmed[-fade_samples:] *= ramp_out
+    return trimmed
+
+
+def _measure_active_wav_duration(input_file: str) -> float | None:
+    """Measure WAV speech duration after trimming dead leading/trailing silence."""
+    if not str(input_file).lower().endswith(".wav"):
+        return None
+    try:
+        with wave.open(str(input_file), "rb") as src:
+            nchannels = src.getnchannels()
+            sampwidth = src.getsampwidth()
+            framerate = src.getframerate()
+            comptype = src.getcomptype()
+            nframes = src.getnframes()
+            if comptype != "NONE" or sampwidth != 2 or framerate <= 0 or nframes <= 0 or nchannels not in (1, 2):
+                return None
+            raw_bytes = src.readframes(nframes)
+        import numpy as np
+
+        samples = np.frombuffer(raw_bytes, dtype="<i2")
+        if samples.size == 0:
+            return None
+        frames = samples.reshape(-1, nchannels).astype(np.float32)
+        trimmed = _trim_pcm_silence(frames, framerate)
+        return trimmed.shape[0] / float(framerate)
+    except Exception:
+        return None
+
+
+def _trim_wav_file_in_place(wav_path: str) -> float | None:
+    """Trim leading/trailing silence from an already-rendered 16-bit PCM WAV file."""
+    try:
+        with wave.open(str(wav_path), "rb") as src:
+            nchannels = src.getnchannels()
+            sampwidth = src.getsampwidth()
+            framerate = src.getframerate()
+            comptype = src.getcomptype()
+            nframes = src.getnframes()
+            if comptype != "NONE" or sampwidth != 2 or framerate <= 0 or nframes <= 0 or nchannels not in (1, 2):
+                return None
+            raw_bytes = src.readframes(nframes)
+        import numpy as np
+
+        samples = np.frombuffer(raw_bytes, dtype="<i2")
+        if samples.size == 0:
+            return None
+        frames = samples.reshape(-1, nchannels).astype(np.float32)
+        trimmed = _trim_pcm_silence(frames, framerate)
+        if trimmed.shape[0] == frames.shape[0]:
+            return frames.shape[0] / float(framerate)
+        pcm_out = np.clip(np.rint(trimmed), -32768, 32767).astype("<i2")
+        partial = str(wav_path) + ".trim.wav"
+        with wave.open(partial, "wb") as dst:
+            dst.setnchannels(nchannels)
+            dst.setsampwidth(2)
+            dst.setframerate(framerate)
+            dst.writeframes(pcm_out.tobytes())
+        os.replace(partial, str(wav_path))
+        return pcm_out.shape[0] / float(framerate)
+    except Exception:
+        try:
+            os.remove(str(wav_path) + ".trim.wav")
+        except OSError:
+            pass
+        return None
+
+
 def _fast_pcm_wav_to_44k_stereo(input_file: str, output_file: str) -> tuple[float, float] | None:
     """Convert uncompressed 16-bit PCM WAV to 44.1kHz stereo WAV in memory without spawning ffmpeg."""
     if not str(input_file).lower().endswith(".wav"):
@@ -1262,11 +1371,6 @@ def _fast_pcm_wav_to_44k_stereo(input_file: str, output_file: str) -> tuple[floa
             if comptype != "NONE" or sampwidth != 2 or framerate <= 0 or nframes <= 0 or nchannels not in (1, 2):
                 return None
             orig_duration = nframes / float(framerate)
-            partial = str(output_file) + ".partial.wav"
-            if nchannels == 2 and framerate == 44100:
-                shutil.copyfile(str(input_file), partial)
-                os.replace(partial, str(output_file))
-                return orig_duration, orig_duration
             raw_bytes = src.readframes(nframes)
         import numpy as np
 
@@ -1277,6 +1381,8 @@ def _fast_pcm_wav_to_44k_stereo(input_file: str, output_file: str) -> tuple[floa
             frames = samples.reshape(-1, 2).astype(np.float32)
         else:
             frames = samples.astype(np.float32)[:, None]
+
+        frames = _trim_pcm_silence(frames, framerate)
 
         if framerate != 44100:
             out_len = max(1, int(round(frames.shape[0] * (44100.0 / float(framerate)))))
@@ -1318,14 +1424,15 @@ def fit_audio(
     pitch_override=None,
 ):
     original_duration = get_audio_duration(input_file)
+    active_duration = _measure_active_wav_duration(str(input_file)) or original_duration
     speed_ratio = float(BASE_TTS_SPEED)
 
-    # Gently speed up only when this cue would otherwise spill into the next subtitle cue
+    # Gently speed up only when active speech would otherwise spill into the next subtitle cue
     # so the previous sentence finishes cleanly before the next subtitle jumps (zero overlap).
-    if max_slot_seconds is not None and float(max_slot_seconds) >= 0.35 and original_duration > 0:
-        projected = original_duration / max(0.5, speed_ratio)
+    if max_slot_seconds is not None and float(max_slot_seconds) >= 0.35 and active_duration > 0:
+        projected = active_duration / max(0.5, speed_ratio)
         if projected > float(max_slot_seconds):
-            needed = original_duration / float(max_slot_seconds)
+            needed = active_duration / float(max_slot_seconds)
             speed_ratio = min(1.45, max(speed_ratio, needed))
 
     pitch_st = normalize_voice_pitch(
@@ -1408,10 +1515,8 @@ def fit_audio(
                 ) from error
             time.sleep(0.5 * (attempt + 1))
 
-    final_duration = (
-        get_audio_duration(
-            output_file
-        )
+    final_duration = _trim_wav_file_in_place(str(output_file)) or get_audio_duration(
+        output_file
     )
 
     overflow_seconds = max(
