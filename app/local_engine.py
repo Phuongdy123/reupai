@@ -3313,31 +3313,52 @@ def studio_auto_pipeline_list(_: bool = Depends(require_token)):
 @app.post("/api/outputs/auto-thumbnail")
 def api_auto_generate_output_thumbnail(payload: dict[str, Any], _: bool = Depends(require_token)):
     """Generate a 1280x720 CTR Thumbnail from a rendered output video using a Thumbnail Studio layout."""
-    from services.thumbnail_generator import generate_hook_thumbnail, save_output_thumbnail_from_data_url
+    from services.thumbnail_generator import generate_ctr_copy, generate_hook_thumbnail, save_output_thumbnail_from_data_url
 
     vid = str(payload.get("video_id") or "").strip()
     channel = str(payload.get("channel") or "default").strip() or "default"
     mode = str(payload.get("mode") or "voiceover").strip() or "voiceover"
-    hook_text = str(payload.get("hook_text") or payload.get("title") or "").strip()
+    hook_text = str(payload.get("hook_text") or "").strip()
     sub_text = str(payload.get("sub_text") or "").strip()
-    template = payload.get("template") if isinstance(payload.get("template"), dict) else None
+    ep_badge = str(payload.get("episode_badge") or "").strip()
+    raw_title = str(payload.get("title") or payload.get("source_title") or "").strip()
+    template = dict(payload["template"]) if isinstance(payload.get("template"), dict) else {}
     if not vid:
         raise HTTPException(status_code=400, detail="Thiếu video_id.")
     res_file = find_result_file(channel, vid, mode) or find_result_file(channel, vid, "subtitle") or find_result_file(channel, vid, "voiceover")
     if not res_file or not Path(res_file).is_file():
         raise HTTPException(status_code=404, detail="Không tìm thấy video thành phẩm để cắt khung hình.")
+
+    ctr_data: dict[str, Any] | None = None
+    if not hook_text or bool(payload.get("auto_ctr")):
+        real_title = _resolve_real_source_title(vid, raw_title)
+        detected_ep = ep_badge or _extract_episode_badge(real_title)
+        ctr_data = generate_ctr_copy(real_title, episode_hint=detected_ep)
+        if not hook_text:
+            hook_text = str(ctr_data.get("line1") or raw_title or vid).strip()
+        if not sub_text:
+            sub_text = str(ctr_data.get("line2") or ctr_data.get("hook_3s") or "").strip()
+        if not ep_badge:
+            ep_badge = str(ctr_data.get("episode_badge") or "").strip()
+        if not template.get("badge") and ctr_data.get("badge"):
+            template["badge"] = str(ctr_data["badge"])
+
     data_url = generate_hook_thumbnail(
         Path(res_file),
         hook_text[:44],
         timestamp_seconds=float(payload.get("timestamp_seconds") or 8.0),
-        template=template,
+        template=template or None,
         sub_text=sub_text[:48],
+        episode_badge=ep_badge,
     )
     try:
         save_output_thumbnail_from_data_url(Path(res_file), data_url)
     except Exception:
         pass
-    return {"ok": True, "data_url": data_url}
+    out: dict[str, Any] = {"ok": True, "data_url": data_url}
+    if ctr_data:
+        out["ctr"] = ctr_data
+    return out
 
 
 @app.post("/api/outputs/thumbnail")
@@ -3970,124 +3991,21 @@ def api_studio_analyze_characters(payload: dict[str, Any], _: bool = Depends(req
 @app.post("/api/studio/ctr-titles")
 def studio_generate_ctr_titles(payload: dict[str, Any], _: bool = Depends(require_token)):
     """Generate natural, source-grounded Vietnamese CTR thumbnail copy + titles + episode badge."""
-    from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FutureTimeout
-    from services.ai_recap_studio import _extract_json_block, generate_recap_script
+    from services.thumbnail_generator import generate_ctr_copy
 
     video_id = str(payload.get("video_id") or "").strip()
     raw_title = str(payload.get("source_title") or payload.get("title") or "").strip()
     episode_hint = str(payload.get("episode_hint") or "").strip()
     real_title = _resolve_real_source_title(video_id, raw_title)
     detected_ep = episode_hint or _extract_episode_badge(real_title)
-
-    # Fast dedicated AI call grounded strictly in the real source title
-    ai_data: dict[str, Any] | None = None
-    prompt = (
-        "Bạn là biên tập viên YouTube Việt Nam chuyên đặt tiêu đề & chữ Thumbnail CTR cực cuốn, tự nhiên như người Việt nói (TUYỆT ĐỐI không dịch word-by-word kiểu máy móc/ngố, TUYỆT ĐỐI không bịa nội dung khác với tên gốc).\n"
-        f"Tên gốc của video nguồn: {real_title}\n"
-        + (f"Gợi ý số tập: {detected_ep}\n" if detected_ep else "")
-        + "Nhiệm vụ: Tham chiếu CHÍNH XÁC ý nghĩa từ tên gốc trên rồi biên tập lại thành chữ Thumbnail tiếng Việt hấp dẫn, gọn gàng, đúng ngữ cảnh:\n"
-        "Trả về DUY NHẤT 1 JSON hợp lệ (không markdown, không giải thích):\n"
-        "{\n"
-        '  "line1": "DÒNG CHỮ CHÍNH IN HOA, 4-6 từ tiếng Việt cực bắt mắt, tối đa 32 ký tự, nguyên từ không bị cắt nửa chữ",\n'
-        '  "line2": "Dòng phụ tiếng Việt tự nhiên bổ nghĩa cho dòng chính, 5-9 từ, tối đa 44 ký tự, nguyên từ",\n'
-        '  "badge": "Nhãn góc trên trái 1-2 từ (VD: REVIEW, ANIME, PHIM HAY, DRAMA, TỔNG HỢP)",\n'
-        '  "episode_badge": "Nhãn số tập góc trên phải nếu tên gốc có số tập/phần/full (VD: TẬP 1, TẬP 1-5, FULL TẬP), nếu video lẻ không có số tập thì để chuỗi rỗng",\n'
-        '  "titles": ["3 tiêu đề YouTube tiếng Việt tự nhiên sát tên gốc, mỗi tiêu đề <= 75 ký tự"],\n'
-        '  "hook_3s": "1 câu hook mở đầu tự nhiên <= 44 ký tự"\n'
-        "}"
-    )
-
-    def _call_fast_ctr_ai() -> dict[str, Any] | None:
-        from services import translator
-
-        # 1) Try Groq first (ultra-fast ~1s) if configured
-        if translator._get_groq_api_key():
-            try:
-                txt = translator._groq_generate_content(prompt)
-                parsed = _extract_json_block(txt)
-                if parsed and (parsed.get("line1") or parsed.get("titles")):
-                    return parsed
-            except Exception:
-                pass
-        # 2) Try Gemini OAuth or API Key
-        if translator.OAUTH_CREDENTIALS or translator.client is not None:
-            candidates = ["gemini-2.5-flash-lite", "gemini-2.5-flash", *getattr(translator, "GEMINI_MODELS", [])]
-            for model_name in dict.fromkeys(candidates):
-                if not model_name or translator._is_model_exhausted(model_name):
-                    continue
-                try:
-                    txt = (
-                        translator._oauth_generate_content(model_name, prompt)
-                        if translator.OAUTH_CREDENTIALS
-                        else translator.client.models.generate_content(
-                            model=model_name,
-                            contents=prompt,
-                            config=translator.types.GenerateContentConfig(
-                                temperature=0.55,
-                                response_mime_type="application/json",
-                            ),
-                        ).text
-                    )
-                    parsed = _extract_json_block(str(txt or ""))
-                    if parsed and (parsed.get("line1") or parsed.get("titles")):
-                        return parsed
-                except Exception:
-                    continue
-        return None
-
-    try:
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            fut = pool.submit(_call_fast_ctr_ai)
-            ai_data = fut.result(timeout=14.0)
-    except (_FutureTimeout, Exception):
-        ai_data = None
-
-    if ai_data:
-        line1 = _trim_at_word(str(ai_data.get("line1") or "").upper(), 34)
-        line2 = _trim_at_word(str(ai_data.get("line2") or ""), 46)
-        badge = _trim_at_word(str(ai_data.get("badge") or "").upper(), 14)
-        ep_badge = _trim_at_word(str(ai_data.get("episode_badge") or detected_ep).upper(), 16)
-        titles = [str(t).strip() for t in (ai_data.get("titles") or []) if str(t).strip()][:3]
-        if not titles and line1:
-            titles = [f"{line1} — {line2}".strip(" —")]
-        return {
-            "ok": True,
-            "source_title": real_title,
-            "line1": line1 or _trim_at_word(real_title.upper(), 34),
-            "line2": line2 or _trim_at_word(str(ai_data.get("hook_3s") or ""), 46),
-            "badge": badge,
-            "episode_badge": ep_badge,
-            "titles": titles or [_trim_at_word(real_title, 75)],
-            "hook_3s": line2 or _trim_at_word(str(ai_data.get("hook_3s") or ""), 46),
-            "seo_description": f"{real_title} — {line1} {line2}".strip(),
-            "hashtags": ["#reviewphim", "#phimhay", "#tomtatphim", "#reupai"],
-        }
-
-    # Graceful fallback if offline / no AI key
-    source_text = str(payload.get("source_text") or payload.get("instructions") or real_title).strip()
+    instructions = str(payload.get("source_text") or payload.get("instructions") or "").strip()
     style = str(payload.get("style") or "dramatic").strip()
-    res = generate_recap_script(
-        title=real_title,
-        source_text=source_text,
+    return generate_ctr_copy(
+        real_title,
+        episode_hint=detected_ep,
+        instructions=instructions,
         style=style,
-        target_minutes=2,
-        language="vi",
     )
-    titles = [str(t).strip() for t in (res.get("titles") or []) if str(t).strip()][:3] or [_trim_at_word(real_title, 75)]
-    line1 = _trim_at_word(titles[0].upper(), 34)
-    line2 = _trim_at_word(str(res.get("hook_3s") or (titles[1] if len(titles) > 1 else "")), 46)
-    return {
-        "ok": True,
-        "source_title": real_title,
-        "line1": line1,
-        "line2": line2,
-        "badge": "",
-        "episode_badge": detected_ep,
-        "titles": titles,
-        "hook_3s": line2,
-        "seo_description": str(res.get("seo_description") or ""),
-        "hashtags": [str(h) for h in (res.get("hashtags") or []) if str(h).strip()],
-    }
 
 
 @app.post("/api/studio/shorts-theme/ai-generate")

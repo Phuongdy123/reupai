@@ -204,6 +204,7 @@ export function YoutubePublishDialog({ client, item, connection, platformTabs, o
       try {
         const customLay = savedThumbLayouts.find((x) => x.id === thumbPreset);
         const tpl = customLay ? { ...customLay, enabled: true } : { enabled: true, preset: thumbPreset };
+        if (!tpl.badge && ctrRes?.badge) tpl.badge = ctrRes.badge;
         const thRes = await client.json("/api/outputs/auto-thumbnail", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -211,8 +212,10 @@ export function YoutubePublishDialog({ client, item, connection, platformTabs, o
             video_id: item.video_id,
             channel: item.channel || "default",
             mode: item.mode || "voiceover",
-            hook_text: nextTitle.slice(0, 40),
-            sub_text: String(ctrRes?.hook_3s || "").slice(0, 46),
+            title: nextTitle,
+            hook_text: String(ctrRes?.line1 || nextTitle).slice(0, 34),
+            sub_text: String(ctrRes?.line2 || ctrRes?.hook_3s || "").slice(0, 46),
+            episode_badge: String(ctrRes?.episode_badge || ""),
             template: tpl,
           }),
         });

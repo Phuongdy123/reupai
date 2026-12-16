@@ -111,6 +111,7 @@ export function OutputYoutubeActions({ item, hasChanges = false }) {
       let finalTitle = title.trim() || item.title || item.video_id;
       let finalDesc = description.trim();
       let finalTags = (ctrSeo?.hashtags || []).map((h) => String(h).replace(/^#/, "")).filter(Boolean);
+      let activeCtr = ctrSeo;
 
       // Auto-generate CTR title & SEO if description is still empty
       if (!finalDesc) {
@@ -120,6 +121,7 @@ export function OutputYoutubeActions({ item, hasChanges = false }) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ title: finalTitle, video_id: item.video_id, channel: item.channel || "default" }),
           });
+          activeCtr = res || activeCtr;
           if (res?.titles?.[0] && (!title.trim() || title.trim() === (item.title || "").trim())) {
             finalTitle = String(res.titles[0]).slice(0, 100);
             setTitle(finalTitle);
@@ -140,12 +142,36 @@ export function OutputYoutubeActions({ item, hasChanges = false }) {
       };
       const results = [];
 
-      // 1. YouTube
+      // 1. YouTube (tự cắt khung & vẽ Thumbnail CTR 1280x720 theo bố cục Thumbnail Studio)
       if (selectedPlatforms.includes("youtube")) {
         if (!ytReady) {
           results.push({ platform: "YouTube", ok: false, detail: "Chưa kết nối kênh YouTube." });
         } else {
-          setFastStatus("Đang đăng lên YouTube…");
+          setFastStatus("Đang tạo Thumbnail CTR & đăng lên YouTube…");
+          let autoThumbDataUrl = null;
+          try {
+            let tpl = { enabled: true, preset: "review" };
+            try {
+              const savedRaw = window.localStorage.getItem("reupai:thumb-layouts-v1");
+              const savedList = savedRaw ? JSON.parse(savedRaw) : [];
+              if (Array.isArray(savedList) && savedList[0]) tpl = { ...savedList[0], enabled: true };
+            } catch {}
+            if (!tpl.badge && activeCtr?.badge) tpl.badge = activeCtr.badge;
+            const thRes = await youtube.client.json("/api/outputs/auto-thumbnail", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                ...vidIdentity,
+                title: finalTitle,
+                hook_text: String(activeCtr?.line1 || "").slice(0, 34),
+                sub_text: String(activeCtr?.line2 || activeCtr?.hook_3s || "").slice(0, 46),
+                episode_badge: String(activeCtr?.episode_badge || ""),
+                auto_ctr: !activeCtr?.line1,
+                template: tpl,
+              }),
+            });
+            if (thRes?.data_url) autoThumbDataUrl = thRes.data_url;
+          } catch {}
           try {
             const publishAtIso = scheduleAt ? new Date(scheduleAt).toISOString() : null;
             const ytRes = await youtubeRequest(youtube.client, "uploads", {
@@ -158,7 +184,7 @@ export function OutputYoutubeActions({ item, hasChanges = false }) {
                 title: finalTitle.slice(0, 100),
                 description: finalDesc,
                 tags: finalTags,
-                thumbnail: null,
+                thumbnail: autoThumbDataUrl,
                 privacy: publishAtIso ? "private" : privacy,
                 made_for_kids: false,
                 confirmed: true,

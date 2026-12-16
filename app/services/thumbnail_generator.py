@@ -117,6 +117,138 @@ def _load_bold_font(size: int):
     return ImageFont.load_default()
 
 
+def _trim_at_word(text: str, limit: int) -> str:
+    clean = " ".join(str(text or "").split()).strip()
+    if len(clean) <= limit:
+        return clean
+    clipped = clean[:limit].rsplit(" ", 1)[0].strip()
+    return clipped or clean[:limit].strip()
+
+
+def generate_ctr_copy(
+    source_title: str,
+    *,
+    episode_hint: str = "",
+    instructions: str = "",
+    style: str = "dramatic",
+    timeout_seconds: float = 14.0,
+) -> dict[str, Any]:
+    """Generate source-grounded Vietnamese CTR thumbnail copy, titles, badge & SEO tags."""
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FutureTimeout
+    from services.ai_recap_studio import _extract_json_block, generate_recap_script
+
+    real_title = " ".join(str(source_title or "").split()).strip() or "Video ReupAI"
+    detected_ep = str(episode_hint or "").strip()
+    extra_note = str(instructions or "").strip()
+
+    prompt = (
+        "Bạn là biên tập viên YouTube Việt Nam chuyên đặt tiêu đề & chữ Thumbnail CTR cực cuốn, tự nhiên như người Việt nói (TUYỆT ĐỐI không dịch word-by-word kiểu máy móc/ngố, TUYỆT ĐỐI không bịa nội dung khác với tên gốc).\n"
+        f"Tên gốc của video nguồn: {real_title}\n"
+        + (f"Gợi ý số tập: {detected_ep}\n" if detected_ep else "")
+        + (f"Yêu cầu thêm từ người dùng: {extra_note}\n" if extra_note else "")
+        + "Nhiệm vụ: Tham chiếu CHÍNH XÁC ý nghĩa từ tên gốc trên rồi biên tập lại thành chữ Thumbnail tiếng Việt hấp dẫn, gọn gàng, đúng ngữ cảnh:\n"
+        "Trả về DUY NHẤT 1 JSON hợp lệ (không markdown, không giải thích):\n"
+        "{\n"
+        '  "line1": "DÒNG CHỮ CHÍNH IN HOA, 4-6 từ tiếng Việt cực bắt mắt, tối đa 32 ký tự, nguyên từ không bị cắt nửa chữ",\n'
+        '  "line2": "Dòng phụ tiếng Việt tự nhiên bổ nghĩa cho dòng chính, 5-9 từ, tối đa 44 ký tự, nguyên từ",\n'
+        '  "badge": "Nhãn góc trên trái 1-2 từ (VD: REVIEW, ANIME, PHIM HAY, DRAMA, TỔNG HỢP)",\n'
+        '  "episode_badge": "Nhãn số tập góc trên phải nếu tên gốc có số tập/phần/full (VD: TẬP 1, TẬP 1-5, FULL TẬP), nếu video lẻ không có số tập thì để chuỗi rỗng",\n'
+        '  "titles": ["3 tiêu đề YouTube tiếng Việt tự nhiên sát tên gốc, mỗi tiêu đề <= 75 ký tự"],\n'
+        '  "hook_3s": "1 câu hook mở đầu tự nhiên <= 44 ký tự"\n'
+        "}"
+    )
+
+    def _call_fast_ctr_ai() -> dict[str, Any] | None:
+        from services import translator
+
+        if translator._get_groq_api_key():
+            try:
+                txt = translator._groq_generate_content(prompt)
+                parsed = _extract_json_block(txt)
+                if parsed and (parsed.get("line1") or parsed.get("titles")):
+                    return parsed
+            except Exception:
+                pass
+        if translator.OAUTH_CREDENTIALS or translator.client is not None:
+            candidates = ["gemini-2.5-flash-lite", "gemini-2.5-flash", *getattr(translator, "GEMINI_MODELS", [])]
+            for model_name in dict.fromkeys(candidates):
+                if not model_name or translator._is_model_exhausted(model_name):
+                    continue
+                try:
+                    txt = (
+                        translator._oauth_generate_content(model_name, prompt)
+                        if translator.OAUTH_CREDENTIALS
+                        else translator.client.models.generate_content(
+                            model=model_name,
+                            contents=prompt,
+                            config=translator.types.GenerateContentConfig(
+                                temperature=0.55,
+                                response_mime_type="application/json",
+                            ),
+                        ).text
+                    )
+                    parsed = _extract_json_block(str(txt or ""))
+                    if parsed and (parsed.get("line1") or parsed.get("titles")):
+                        return parsed
+                except Exception:
+                    continue
+        return None
+
+    ai_data: dict[str, Any] | None = None
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(_call_fast_ctr_ai)
+            ai_data = fut.result(timeout=max(4.0, float(timeout_seconds)))
+    except (_FutureTimeout, Exception):
+        ai_data = None
+
+    if ai_data:
+        line1 = _trim_at_word(str(ai_data.get("line1") or "").upper(), 34)
+        line2 = _trim_at_word(str(ai_data.get("line2") or ""), 46)
+        badge = _trim_at_word(str(ai_data.get("badge") or "").upper(), 14)
+        ep_badge = _trim_at_word(str(ai_data.get("episode_badge") or detected_ep).upper(), 16)
+        titles = [str(t).strip() for t in (ai_data.get("titles") or []) if str(t).strip()][:3]
+        if not titles and line1:
+            titles = [f"{line1} — {line2}".strip(" —")]
+        return {
+            "ok": True,
+            "source_title": real_title,
+            "line1": line1 or _trim_at_word(real_title.upper(), 34),
+            "line2": line2 or _trim_at_word(str(ai_data.get("hook_3s") or ""), 46),
+            "badge": badge,
+            "episode_badge": ep_badge,
+            "titles": titles or [_trim_at_word(real_title, 75)],
+            "hook_3s": line2 or _trim_at_word(str(ai_data.get("hook_3s") or ""), 46),
+            "seo_description": f"{real_title} — {line1} {line2}".strip(),
+            "hashtags": ["#reviewphim", "#phimhay", "#tomtatphim", "#reupai"],
+        }
+
+    # Graceful fallback if offline / no AI key
+    source_text = extra_note or real_title
+    res = generate_recap_script(
+        title=real_title,
+        source_text=source_text,
+        style=style or "dramatic",
+        target_minutes=2,
+        language="vi",
+    )
+    titles = [str(t).strip() for t in (res.get("titles") or []) if str(t).strip()][:3] or [_trim_at_word(real_title, 75)]
+    line1 = _trim_at_word(titles[0].upper(), 34)
+    line2 = _trim_at_word(str(res.get("hook_3s") or (titles[1] if len(titles) > 1 else "")), 46)
+    return {
+        "ok": True,
+        "source_title": real_title,
+        "line1": line1,
+        "line2": line2,
+        "badge": "",
+        "episode_badge": detected_ep,
+        "titles": titles,
+        "hook_3s": line2,
+        "seo_description": str(res.get("seo_description") or ""),
+        "hashtags": [str(h) for h in (res.get("hashtags") or []) if str(h).strip()],
+    }
+
+
 def save_output_thumbnail_from_data_url(output_video: Path, data_url: str) -> Path:
     """Save a JPEG/PNG data URL right next to a rendered output video."""
     raw = str(data_url or "").strip()

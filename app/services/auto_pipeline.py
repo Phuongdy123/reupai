@@ -76,15 +76,19 @@ def _set_stage(run_id: str, stage_key: str, status: str, detail: str = "", progr
 def _generate_seo_for_video(title: str) -> dict[str, Any]:
     clean = (title or "Video ReupAI").strip()
     try:
-        from services.ai_recap_studio import generate_recap_script
+        from services.thumbnail_generator import generate_ctr_copy
 
-        res = generate_recap_script(title=clean, source_text=clean, style="dramatic", target_minutes=2, language="vi")
+        res = generate_ctr_copy(clean)
         return {
-            "hook_3s": res.get("hook_3s") or clean[:42],
+            "hook_3s": res.get("hook_3s") or res.get("line2") or clean[:42],
             "titles": res.get("titles") or [clean],
             "description": res.get("seo_description") or f"{clean} — Vietsub & Lồng tiếng bởi ReupAI.",
             "hashtags": res.get("hashtags") or ["#reupai", "#vietsub", "#shorts"],
-            "thumbnail_hook": (res.get("thumbnail_text") or {}).get("line1") or clean[:28].upper(),
+            "thumbnail_hook": res.get("line1") or clean[:32].upper(),
+            "line1": res.get("line1") or clean[:32].upper(),
+            "line2": res.get("line2") or res.get("hook_3s") or "",
+            "badge": res.get("badge") or "",
+            "episode_badge": res.get("episode_badge") or "",
         }
     except Exception:
         return {
@@ -93,6 +97,10 @@ def _generate_seo_for_video(title: str) -> dict[str, Any]:
             "description": f"{clean} — Vietsub & Lồng tiếng AI chất lượng cao.",
             "hashtags": ["#reupai", "#vietsub", "#longtieng", "#shorts"],
             "thumbnail_hook": clean[:28].upper(),
+            "line1": clean[:28].upper(),
+            "line2": clean[:42],
+            "badge": "",
+            "episode_badge": "",
         }
 
 
@@ -234,38 +242,48 @@ def start_auto_pipeline_run(
             _set_stage(run_id, "process", "done", f"Đã xử lý xong {len(completed_items)}/{len(videos)} video thành phẩm!", 76)
 
             # --- Stage 3: Extract REAL frame Thumbnail 1280x720 from rendered output video ---
-            _set_stage(run_id, "thumbnail", "running", "Đang cắt khung hình đẹp từ video thành phẩm & chèn chữ Hook…", 82)
+            _set_stage(run_id, "thumbnail", "running", "Đang cắt khung hình đẹp từ video thành phẩm & chèn chữ CTR…", 82)
             seo_pack = _generate_seo_for_video(str(last_done.get("title") or target_label))
             thumb_rel = ""
             thumb_data_url = ""
-            out_mp4 = Path(str(last_done.get("output_path") or ""))
             thumb_tpl = config.get("thumbnail_template") if isinstance(config.get("thumbnail_template"), dict) else None
             want_thumb = True if thumb_tpl is None else bool(thumb_tpl.get("enabled", True))
-            if want_thumb and out_mp4.is_file():
+            if want_thumb:
                 try:
                     from services.thumbnail_generator import generate_hook_thumbnail, save_output_thumbnail_from_data_url
 
-                    ctr_title = (seo_pack.get("titles") or [seo_pack.get("thumbnail_hook") or ""])[0]
-                    sub_hook = str(seo_pack.get("hook_3s") or "")[:48]
-                    data_url = generate_hook_thumbnail(
-                        out_mp4,
-                        ctr_title or seo_pack.get("thumbnail_hook") or "",
-                        timestamp_seconds=8.0,
-                        template=thumb_tpl,
-                        sub_text=sub_hook,
-                    )
-                    b64_part = data_url.split(",", 1)[1] if "," in data_url else data_url
-                    thumb_file = out_dir / "thumbnail.jpg"
-                    thumb_file.write_bytes(base64.b64decode(b64_part))
-                    try:
-                        save_output_thumbnail_from_data_url(out_mp4, data_url)
-                    except Exception:
-                        pass
-                    thumb_data_url = data_url if data_url.startswith("data:image/") else f"data:image/jpeg;base64,{b64_part}"
-                    try:
-                        thumb_rel = thumb_file.resolve().relative_to(get_runtime_root().resolve()).as_posix()
-                    except Exception:
-                        thumb_rel = f"output/auto_pipeline/{run_id}/{thumb_file.name}"
+                    for item in completed_items:
+                        item_mp4 = Path(str(item.get("output_path") or ""))
+                        if not item_mp4.is_file():
+                            continue
+                        item_seo = seo_pack if item is last_done else _generate_seo_for_video(str(item.get("title") or target_label))
+                        effective_tpl = dict(thumb_tpl) if thumb_tpl else {}
+                        if not effective_tpl.get("badge") and item_seo.get("badge"):
+                            effective_tpl["badge"] = item_seo["badge"]
+                        ctr_hook = str(item_seo.get("line1") or item_seo.get("thumbnail_hook") or (item_seo.get("titles") or [""])[0] or "").strip()
+                        sub_hook = str(item_seo.get("line2") or item_seo.get("hook_3s") or "")[:48]
+                        ep_badge = str(item_seo.get("episode_badge") or "").strip()
+                        data_url = generate_hook_thumbnail(
+                            item_mp4,
+                            ctr_hook,
+                            timestamp_seconds=8.0,
+                            template=effective_tpl or None,
+                            sub_text=sub_hook,
+                            episode_badge=ep_badge,
+                        )
+                        try:
+                            save_output_thumbnail_from_data_url(item_mp4, data_url)
+                        except Exception:
+                            pass
+                        if item is last_done:
+                            b64_part = data_url.split(",", 1)[1] if "," in data_url else data_url
+                            thumb_file = out_dir / "thumbnail.jpg"
+                            thumb_file.write_bytes(base64.b64decode(b64_part))
+                            thumb_data_url = data_url if data_url.startswith("data:image/") else f"data:image/jpeg;base64,{b64_part}"
+                            try:
+                                thumb_rel = thumb_file.resolve().relative_to(get_runtime_root().resolve()).as_posix()
+                            except Exception:
+                                thumb_rel = f"output/auto_pipeline/{run_id}/{thumb_file.name}"
                 except Exception:
                     thumb_rel = ""
                     thumb_data_url = ""
