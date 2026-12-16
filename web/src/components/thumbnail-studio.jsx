@@ -113,6 +113,8 @@ export function ThumbnailStudio() {
   const frameRequest = useRef(null);
   const ctrRequest = useRef(null);
   const editedEpisode = useRef(false);
+  const autoSelectedRef = useRef(false);
+  const videoCoversRef = useRef({});
   const canvasRef = useRef(null);
   const previewCanvasRef = useRef(null);
   const [savedLayouts, setSavedLayouts] = useState([]);
@@ -239,48 +241,67 @@ export function ThumbnailStudio() {
   }, [connected, client]);
 
   useEffect(() => {
+    videoCoversRef.current = videoCovers;
+  }, [videoCovers]);
+
+  useEffect(() => {
     if (!connected || !client) return;
     if (videoPickerTab !== "outputs" && videoPickerTab !== "downloads") return;
-    const list = (videoPickerTab === "outputs" ? outputVideos : downloadedVideos).slice(0, 24);
+    const rawList = videoPickerTab === "outputs" ? outputVideos : downloadedVideos;
+    const q = videoSearch.trim().toLowerCase();
+    const list = (q ? rawList.filter((it) => `${it.title || ""} ${it.video_id || ""}`.toLowerCase().includes(q)) : rawList).slice(0, 24);
     let cancelled = false;
-    const loadCovers = async () => {
-      for (const item of list) {
-        if (cancelled) return;
-        const k = videoPickerTab === "outputs"
-          ? `${item.channel || "default"}::${item.video_id}::${item.mode || "voiceover"}`
-          : `${item.channel || item.channel_key || "default"}::${item.video_id}`;
-        if (videoCovers[k]) continue;
-        try {
-          const remoteThumb = String(item.thumbnail || item.cover || item.poster || "").trim();
-          if (remoteThumb.startsWith("http://") || remoteThumb.startsWith("https://")) {
-            const resp = await client.request(`/api/cover?url=${encodeURIComponent(remoteThumb)}`, { timeoutMs: 8000 });
-            if (resp.ok) {
-              const blob = await resp.blob();
-              if (!cancelled && blob.size > 200) {
-                const url = URL.createObjectURL(blob);
-                setVideoCovers((prev) => (prev[k] ? prev : { ...prev, [k]: url }));
-                continue;
-              }
+    const queue = list.filter((item) => {
+      const k = videoPickerTab === "outputs"
+        ? `${item.channel || "default"}::${item.video_id}::${item.mode || "voiceover"}`
+        : `${item.channel || item.channel_key || "default"}::${item.video_id}`;
+      return !videoCoversRef.current[k];
+    });
+    if (queue.length === 0) return;
+
+    const loadOne = async (item) => {
+      if (cancelled) return;
+      const k = videoPickerTab === "outputs"
+        ? `${item.channel || "default"}::${item.video_id}::${item.mode || "voiceover"}`
+        : `${item.channel || item.channel_key || "default"}::${item.video_id}`;
+      try {
+        const remoteThumb = String(item.thumbnail || item.cover || item.poster || "").trim();
+        if (remoteThumb.startsWith("http://") || remoteThumb.startsWith("https://")) {
+          const resp = await client.request(`/api/cover?url=${encodeURIComponent(remoteThumb)}`, { timeoutMs: 8000 });
+          if (resp.ok) {
+            const blob = await resp.blob();
+            if (!cancelled && blob.size > 200) {
+              const url = URL.createObjectURL(blob);
+              setVideoCovers((prev) => (prev[k] ? prev : { ...prev, [k]: url }));
+              return;
             }
           }
-          const qs = new URLSearchParams({
-            video_id: String(item.video_id || ""),
-            channel: String(item.channel || item.channel_key || "default"),
-            mode: String(item.mode || "voiceover"),
-            source: videoPickerTab === "outputs" ? "output" : "download",
-            t: "-1",
-            include_metadata: "false",
-          });
-          const fr = await client.json(`/api/studio/thumbnail/frame?${qs.toString()}`, { timeoutMs: 10000 });
-          if (!cancelled && fr?.image_data_url) {
-            setVideoCovers((prev) => (prev[k] ? prev : { ...prev, [k]: fr.image_data_url }));
-          }
-        } catch {}
-      }
+        }
+        const qs = new URLSearchParams({
+          video_id: String(item.video_id || ""),
+          channel: String(item.channel || item.channel_key || "default"),
+          mode: String(item.mode || "voiceover"),
+          source: videoPickerTab === "outputs" ? "output" : "download",
+          t: "-1",
+          include_metadata: "false",
+          thumb: "true",
+        });
+        const fr = await client.json(`/api/studio/thumbnail/frame?${qs.toString()}`, { timeoutMs: 12000 });
+        if (!cancelled && fr?.image_data_url) {
+          setVideoCovers((prev) => (prev[k] ? prev : { ...prev, [k]: fr.image_data_url }));
+        }
+      } catch {}
     };
-    void loadCovers();
+
+    const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+      while (!cancelled && queue.length > 0) {
+        const nextItem = queue.shift();
+        if (nextItem) await loadOne(nextItem);
+      }
+    });
+    void Promise.all(workers);
     return () => { cancelled = true; };
-  }, [connected, client, videoPickerTab, outputVideos, downloadedVideos]);
+  }, [connected, client, videoPickerTab, outputVideos, downloadedVideos, videoSearch]);
 
   const saveCurrentLayout = () => {
     const cleanName = layoutName.trim() || `${shorts ? "Shorts" : "Bố cục"} ${PRESETS[presetKey]?.label || presetKey} #${layouts.length + 1}`;
@@ -300,6 +321,16 @@ export function ThumbnailStudio() {
       fontSize,
       textY,
       vignette,
+      textAlign,
+      bgBrightness,
+      bgContrast,
+      bgSaturate,
+      bgZoom,
+      bgPanX,
+      bgPanY,
+      logoCorner,
+      logoSize,
+      showSafeZone,
     };
     const next = [entry, ...layouts.filter((x) => x.name !== cleanName)].slice(0, 20);
     if (shorts) setShortsLayouts(next);
@@ -333,6 +364,16 @@ export function ThumbnailStudio() {
     if (lay.fontSize) setFontSize(Number(lay.fontSize));
     if (lay.textY) setTextY(Number(lay.textY));
     if (lay.vignette !== undefined) setVignette(Number(lay.vignette));
+    if (lay.textAlign) setTextAlign(lay.textAlign);
+    if (lay.bgBrightness !== undefined) setBgBrightness(Number(lay.bgBrightness));
+    if (lay.bgContrast !== undefined) setBgContrast(Number(lay.bgContrast));
+    if (lay.bgSaturate !== undefined) setBgSaturate(Number(lay.bgSaturate));
+    if (lay.bgZoom !== undefined) setBgZoom(Number(lay.bgZoom));
+    if (lay.bgPanX !== undefined) setBgPanX(Number(lay.bgPanX));
+    if (lay.bgPanY !== undefined) setBgPanY(Number(lay.bgPanY));
+    if (lay.logoCorner) setLogoCorner(lay.logoCorner);
+    if (lay.logoSize !== undefined) setLogoSize(Number(lay.logoSize));
+    if (lay.showSafeZone !== undefined) setShowSafeZone(Boolean(lay.showSafeZone));
     setStudioStatus(`Đã nạp bố cục “${lay.name}”.`);
   };
 
@@ -653,9 +694,18 @@ export function ThumbnailStudio() {
       const octx = off.getContext("2d");
       const imgRatio = bgImage.width / bgImage.height;
       const canvasRatio = 1280 / 720;
-      let dw = 1280, dh = 720, dx = 0, dy = 0;
-      if (imgRatio > canvasRatio) { dh = 720; dw = 720 * imgRatio; dx = (1280 - dw) / 2; }
-      else { dw = 1280; dh = 1280 / imgRatio; dy = (720 - dh) / 2; }
+      let dw = 1280, dh = 720;
+      if (imgRatio > canvasRatio) {
+        dh = 720 * bgZoom;
+        dw = dh * imgRatio;
+      } else {
+        dw = 1280 * bgZoom;
+        dh = dw / imgRatio;
+      }
+      const dx = (1280 - dw) / 2 + (bgPanX / 100) * (1280 * 0.5);
+      const dy = (720 - dh) / 2 + (bgPanY / 100) * (720 * 0.5);
+      octx.fillStyle = "#090b12";
+      octx.fillRect(0, 0, 1280, 720);
       octx.drawImage(bgImage, dx, dy, dw, dh);
       const rawUrl = off.toDataURL("image/jpeg", 0.95);
       const res = await client.json("/api/studio/thumbnail/clean-bg", {
@@ -673,8 +723,11 @@ export function ThumbnailStudio() {
         const cleanedImg = new window.Image();
         cleanedImg.src = res.image_data_url;
         await cleanedImg.decode();
-        setBgHistory((prev) => [...prev.slice(-4), bgImage]);
+        setBgHistory((prev) => [...prev.slice(-4), { image: bgImage, zoom: bgZoom, panX: bgPanX, panY: bgPanY }]);
         setBgImage(cleanedImg);
+        setBgZoom(1);
+        setBgPanX(0);
+        setBgPanY(0);
         setFramePreviewUrl(res.image_data_url);
         setEraseBoxes([]);
         setEraseMode(false);
@@ -826,9 +879,11 @@ export function ThumbnailStudio() {
   };
 
   useEffect(() => {
-    if (activeVideoMeta && activeVideoMeta.source !== "local") {
+    if (!activeVideoMeta || activeVideoMeta.source === "local") return;
+    const timer = window.setTimeout(() => {
       void fetchServerFrame(activeVideoMeta, pickerDuration ? pickerTime : -1, { silent: true });
-    }
+    }, 220);
+    return () => window.clearTimeout(timer);
   }, [shorts, panels.slot, panels.fit]);
 
   const captureFrameFromPickerVideo = async ({ silent = false } = {}) => {
@@ -908,6 +963,16 @@ export function ThumbnailStudio() {
       await fetchServerFrame(meta, -1);
     }
   };
+
+  useEffect(() => {
+    if (autoSelectedRef.current || !connected || !client) return;
+    if (videoPickerTab !== "outputs" || outputVideos.length === 0) return;
+    if (selectedVideoSrcKey || bgImage || activeVideoMeta) return;
+    autoSelectedRef.current = true;
+    const first = outputVideos[0];
+    const k = `${first.channel || "default"}::${first.video_id}::${first.mode || "voiceover"}`;
+    void handleSelectLibraryVideo(k);
+  }, [connected, client, videoPickerTab, outputVideos, selectedVideoSrcKey, bgImage, activeVideoMeta]);
 
   const handleUploadLocalVideo = (event) => {
     const file = event.target.files?.[0];
@@ -1063,7 +1128,14 @@ export function ThumbnailStudio() {
                 onClick={() => {
                   const prev = bgHistory[bgHistory.length - 1];
                   setBgHistory((h) => h.slice(0, -1));
-                  if (prev) setBgImage(prev);
+                  if (prev?.image) {
+                    setBgImage(prev.image);
+                    if (prev.zoom !== undefined) setBgZoom(prev.zoom);
+                    if (prev.panX !== undefined) setBgPanX(prev.panX);
+                    if (prev.panY !== undefined) setBgPanY(prev.panY);
+                  } else if (prev) {
+                    setBgImage(prev);
+                  }
                   setStudioStatus("Đã hoàn tác ảnh nền trước đó.");
                 }}
               >

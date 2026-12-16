@@ -1114,15 +1114,25 @@ def thumbnails_auto_hook(payload: dict, _: bool = Depends(require_token)):
     raw_channel = str(payload.get("channel") or "default").strip() or "default"
     mode = str(payload.get("mode") or "voiceover").strip() or "voiceover"
     hook_text = str(payload.get("hook_text") or payload.get("title") or "")
+    sub_text = str(payload.get("sub_text") or "")
+    episode_badge = str(payload.get("episode_badge") or "")
+    template = payload.get("template") if isinstance(payload.get("template"), dict) else None
     ts = float(payload.get("timestamp_seconds") or 12.0)
     if not raw_video_id:
         raise HTTPException(status_code=400, detail="Thiếu video_id.")
     vid = validate_video_id(raw_video_id)
     ch = validate_channel(raw_channel)
-    source = find_result_file(ch, vid, mode) or local_source_for_process(vid, ch)
+    source = find_result_file(ch, vid, mode) or local_source_for_process(ch, vid)
     if not source or not Path(source).is_file():
         raise HTTPException(status_code=404, detail="Không tìm thấy file video để tạo thumbnail.")
-    data_url = generate_hook_thumbnail(Path(source), hook_text, timestamp_seconds=ts)
+    data_url = generate_hook_thumbnail(
+        Path(source),
+        hook_text,
+        timestamp_seconds=ts,
+        template=template,
+        sub_text=sub_text,
+        episode_badge=episode_badge,
+    )
     return {"ok": True, "thumbnail": data_url}
 
 
@@ -3485,6 +3495,7 @@ def api_studio_thumbnail_frame(
     slot_height: int = 0,
     fit: bool = False,
     include_metadata: bool = True,
+    thumb: bool = False,
     _: bool = Depends(require_token),
 ):
     """Extract a YouTube or Shorts preview frame directly from a local video."""
@@ -3496,7 +3507,29 @@ def api_studio_thumbnail_frame(
     ch = validate_channel(channel)
     src_kind = str(source or "output").strip().lower()
     target = _thumbnail_source(src_kind, ch, vid, mode)
-    frame_filter = "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720"
+    video_path = Path(target)
+    if thumb and not slot_height:
+        saved_thumb = video_path.with_suffix(".thumbnail.jpg")
+        if saved_thumb.is_file():
+            try:
+                raw_saved = saved_thumb.read_bytes()
+                if raw_saved:
+                    return {
+                        "ok": True,
+                        "image_data_url": f"data:image/jpeg;base64,{base64.b64encode(raw_saved).decode('ascii')}",
+                        "duration": 0.0,
+                        "t": 0.0,
+                        "source_title": "",
+                        "episode_badge": "",
+                    }
+            except OSError:
+                pass
+    frame_filter = (
+        "scale=320:180:force_original_aspect_ratio=increase,crop=320:180"
+        if thumb
+        else "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720"
+    )
+    jpeg_q = "6" if thumb else "2"
     if slot_height:
         from services.manual_editor import shorts_slot_filter
         try:
@@ -3508,7 +3541,6 @@ def api_studio_thumbnail_frame(
     if not ffmpeg_bin:
         raise HTTPException(status_code=500, detail="Không tìm thấy FFmpeg để cắt khung hình.")
 
-    video_path = Path(target)
     duration = _probe_video_duration(video_path)
     if t < 0:
         used_t = min(max(1.5, duration * 0.25), max(0.2, duration - 0.5)) if duration > 0 else 2.0
@@ -3532,7 +3564,7 @@ def api_studio_thumbnail_frame(
             "-vf",
             frame_filter,
             "-q:v",
-            "2",
+            jpeg_q,
             "-f",
             "image2pipe",
             "-vcodec",

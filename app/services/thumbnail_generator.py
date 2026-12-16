@@ -137,6 +137,7 @@ def generate_hook_thumbnail(
     timestamp_seconds: float = 12.0,
     template: dict[str, Any] | None = None,
     sub_text: str = "",
+    episode_badge: str = "",
 ) -> str:
     """Extract a crisp 1280x720 frame and overlay bold Vietnamese Hook text using a Thumbnail Studio layout."""
     from PIL import Image, ImageDraw
@@ -151,6 +152,8 @@ def generate_hook_thumbnail(
 
     badge_text = str(tpl_in.get("badge") if tpl_in.get("badge") is not None else base_tpl["badge"]).strip()
     badge_bg = _hex_to_rgb(str(tpl_in.get("badgeBg") or base_tpl["badgeBg"]), (220, 38, 38))
+    ep_text = str(episode_badge or tpl_in.get("episodeBadge") or "").strip().upper()
+    ep_bg = _hex_to_rgb(str(tpl_in.get("episodeBg") or "#f59e0b"), (245, 158, 11))
     line1_rgb = _hex_to_rgb(str(tpl_in.get("line1Color") or base_tpl["line1Color"]), (250, 204, 21))
     line2_rgb = _hex_to_rgb(str(tpl_in.get("line2Color") or base_tpl["line2Color"]), (255, 255, 255))
     vignette_pct = max(0, min(95, int(tpl_in.get("vignette") if tpl_in.get("vignette") is not None else base_tpl["vignette"])))
@@ -203,8 +206,22 @@ def generate_hook_thumbnail(
                 bb = draw.textbbox((0, 0), badge_text, font=badge_font)
                 bw = (bb[2] - bb[0]) + 44
                 bh = (bb[3] - bb[1]) + 22
+                badge_luma = (badge_bg[0] * 299 + badge_bg[1] * 587 + badge_bg[2] * 114) / 1000
+                badge_fg = (9, 9, 11, 255) if badge_luma > 150 else (255, 255, 255, 255)
                 draw.rounded_rectangle((46, 42, 46 + bw, 42 + bh), radius=10, fill=(*badge_bg, 242))
-                draw.text((68, 50), badge_text, font=badge_font, fill=(255, 255, 255, 255))
+                draw.text((68, 50), badge_text, font=badge_font, fill=badge_fg)
+
+            # Top-right episode pill (matching Thumbnail Studio)
+            if ep_text:
+                ep_font = _load_bold_font(34)
+                ebb = draw.textbbox((0, 0), ep_text, font=ep_font)
+                ebw = (ebb[2] - ebb[0]) + 44
+                ebh = (ebb[3] - ebb[1]) + 22
+                ex = w - 46 - ebw
+                ep_luma = (ep_bg[0] * 299 + ep_bg[1] * 587 + ep_bg[2] * 114) / 1000
+                ep_fg = (9, 9, 11, 255) if ep_luma > 150 else (255, 255, 255, 255)
+                draw.rounded_rectangle((ex, 42, ex + ebw, 42 + ebh), radius=10, fill=(*ep_bg, 245), outline=(255, 255, 255, 115), width=2)
+                draw.text((ex + 22, 50), ep_text, font=ep_font, fill=ep_fg)
 
             clean_hook = " ".join(str(hook_text or "").strip().split()).upper()
             clean_sub = " ".join(str(sub_text or "").strip().split())
