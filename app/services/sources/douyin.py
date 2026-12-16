@@ -789,16 +789,12 @@ def _browser_channel_candidates():
 
 
 def _install_headless_resource_filter(page, *, on_media=None):
-    """Skip browser assets the scraper does not use and duplicate media reads."""
+    """Skip heavy media streams the scraper does not use while keeping page assets intact."""
 
     def handle_route(route):
         try:
             request = route.request
             resource_type = request.resource_type
-
-            if resource_type in {"image", "font"}:
-                route.abort()
-                return
 
             if resource_type == "media":
                 if on_media is not None:
@@ -844,12 +840,23 @@ def _open_context(
     errors = []
     context = None
     for channel in _browser_channel_candidates():
+        launch_args = [
+            "--disable-blink-features=AutomationControlled",
+            "--no-default-browser-check",
+        ]
+        if headless:
+            launch_args.append("--headless=new")
         launch_options = {
             "user_data_dir": str(profile_dir),
             "headless": headless,
             "viewport": {"width": 1440, "height": 1000},
             "locale": "zh-CN",
-            "args": ["--disable-blink-features=AutomationControlled"],
+            "user_agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/134.0.0.0 Safari/537.36"
+            ),
+            "args": launch_args,
         }
         if channel is not None:
             launch_options["channel"] = channel
@@ -882,6 +889,13 @@ def _open_context(
         raise DouyinUnavailable(
             "Không thể khởi động trình duyệt để đọc Douyin. Hãy đóng các cửa sổ ReupAI đang dùng rồi thử lại."
         ) from error
+
+    try:
+        context.add_init_script(
+            "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
+        )
+    except Exception:
+        pass
 
     _apply_saved_cookies(context)
 
@@ -1951,6 +1965,41 @@ def _direct_video_meta(
 # PUBLIC API
 # =========================================================
 
+def _resolve_douyin_share_url(raw_input: str) -> str:
+    """Extract URL from Douyin share text and resolve v.douyin.com / iesdouyin.com redirects."""
+    text = str(raw_input or "").strip()
+    if not text:
+        return text
+    url_match = re.search(r"https?://[^\s\"'<>]+", text, re.IGNORECASE)
+    candidate = url_match.group(0).rstrip(".,;!?，。！？") if url_match else text
+    try:
+        parsed = urllib.parse.urlsplit(candidate)
+        host = (parsed.netloc or "").lower()
+    except Exception:
+        return candidate
+    if host.endswith("v.douyin.com") or "iesdouyin.com" in host:
+        try:
+            import requests
+
+            resp = requests.get(
+                candidate,
+                allow_redirects=True,
+                timeout=10,
+                headers={
+                    "User-Agent": (
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) "
+                        "Chrome/134.0.0.0 Safari/537.36"
+                    )
+                },
+            )
+            if resp.url and "douyin.com" in resp.url.lower():
+                return resp.url
+        except Exception:
+            pass
+    return candidate
+
+
 def fetch_latest_meta(
     profile_url,
     limit=10,
@@ -1962,6 +2011,8 @@ def fetch_latest_meta(
             250,
         ),
     )
+
+    profile_url = _resolve_douyin_share_url(profile_url)
 
     # Neu user dan LINK VIDEO truc tiep:
     # khong ep normalize thanh profile.
@@ -1991,9 +2042,8 @@ def fetch_latest_meta(
     )
 
     # Thu headless truoc de web chay ngam nhanh.
-    # Mac dinh khong tu bat cua so Chrome ngoai chan 90s trong web request;
-    # UI se moi nguoi dung dang nhap ngay trong tab moi cua trinh duyet hien tai
-    # (hoac mo cua so dang nhap theo yeu cau).
+    # Neu da co phien dang nhap ma headless van bi chan anti-bot/captcha,
+    # tu dong fallback sang trinh duyet visible de doc bang phien that.
     try:
         return (
             _browser_profile_scan(
@@ -2004,9 +2054,10 @@ def fetch_latest_meta(
         )
 
     except DouyinUnavailable:
-        auto_visible = os.getenv("DOUYIN_AUTO_VISIBLE_LOGIN", "0").strip().lower() in {
-            "1", "true", "yes", "on",
-        }
+        has_saved_session = bool(douyin_session_status().get("has_session"))
+        auto_visible = has_saved_session or (
+            os.getenv("DOUYIN_AUTO_VISIBLE_LOGIN", "0").strip().lower() in {"1", "true", "yes", "on"}
+        )
         if not auto_visible:
             raise
 
