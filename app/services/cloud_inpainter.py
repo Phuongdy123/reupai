@@ -337,7 +337,10 @@ def _json_request(
 
 
 def check_cloud_proxy_available(timeout: float = 5.0) -> tuple[bool, str | None]:
-    """Preflight GET /api/inpaint/cloud to verify server has ProPainter Cloud keys configured."""
+    """Preflight check for custom free ProPainter URL or ReupAI Cloud Proxy."""
+    custom_url = (os.environ.get("PROPAINTER_CUSTOM_URL") or "").strip().rstrip("/")
+    if custom_url:
+        return True, "custom"
     base_url = (os.environ.get("REUP_CLOUD_API_BASE") or "https://www.reupai.cloud").strip().rstrip("/")
     try:
         data = _json_request(f"{base_url}/api/inpaint/cloud", timeout=timeout)
@@ -510,6 +513,48 @@ def _call_reup_cloud_proxy(
     raise RuntimeError("ProPainter Cloud API quá thời gian chờ.")
 
 
+def _call_custom_propainter_server(
+    custom_url: str,
+    custom_token: str,
+    video_data_url: str,
+    mask_data_url: str,
+    strip_box: tuple[int, int, int, int],
+    fps: float,
+    dst_path: Path,
+    on_progress: Callable[[int, str], None] | None,
+) -> Path:
+    """Call a free self-hosted Colab/Kaggle ProPainter FastAPI endpoint."""
+    endpoint = f"{custom_url.rstrip('/')}/inpaint"
+    headers: dict[str, str] = {}
+    if custom_token:
+        headers["Authorization"] = f"Bearer {custom_token}"
+    if on_progress:
+        on_progress(76, "Đang gửi dải video lên ProPainter Colab/Kaggle GPU…")
+    res = _json_request(
+        endpoint,
+        payload={
+            "video": video_data_url,
+            "mask": mask_data_url,
+            "strip_box": list(strip_box),
+            "fps": round(float(fps or 30.0), 3),
+        },
+        headers=headers,
+        timeout=300.0,
+    )
+    out_data_url = str(res.get("video_data_url") or "").strip()
+    if out_data_url.startswith("data:") and "," in out_data_url:
+        raw = base64.b64decode(out_data_url.split(",", 1)[1])
+        dst_path.parent.mkdir(parents=True, exist_ok=True)
+        dst_path.write_bytes(raw)
+        if dst_path.stat().st_size < 256:
+            raise RuntimeError("ProPainter Colab/Kaggle trả về video rỗng.")
+        return dst_path
+    out_url = str(res.get("output_url") or "").strip()
+    if out_url:
+        return _download_clean_strip(out_url, dst_path)
+    raise RuntimeError("ProPainter Colab/Kaggle không trả về video kết quả.")
+
+
 def _submit_cloud_strip_job(
     strip_video: Path,
     strip_mask: Path,
@@ -522,9 +567,15 @@ def _submit_cloud_strip_job(
     runpod_endpoint: str,
     cloud_auth_token: str | None,
     on_progress: Callable[[int, str], None] | None,
+    custom_url: str = "",
+    custom_token: str = "",
 ) -> Path:
     video_data_url = _to_mp4_data_url(strip_video)
     mask_data_url = _to_mp4_data_url(strip_mask)
+    if custom_url:
+        return _call_custom_propainter_server(
+            custom_url, custom_token, video_data_url, mask_data_url, strip_box, fps, dst_path, on_progress,
+        )
     if replicate_token:
         output_url = _call_replicate_direct(
             replicate_token, video_data_url, mask_data_url, fps, on_progress,
@@ -628,10 +679,12 @@ def render_cloud_propainter_video(
     """Extract cropped text-band strips (chunked + checkpointed for long videos), inpaint via Cloud ProPainter, and composite."""
     from services.video_inpainter import _inpaint_checkpoint_signature, _save_inpaint_checkpoint
 
+    custom_url = (os.environ.get("PROPAINTER_CUSTOM_URL") or "").strip().rstrip("/")
+    custom_token = (os.environ.get("PROPAINTER_CUSTOM_TOKEN") or "").strip()
     replicate_token = (os.environ.get("REPLICATE_API_TOKEN") or "").strip()
     runpod_key = (os.environ.get("RUNPOD_API_KEY") or "").strip()
     runpod_endpoint = (os.environ.get("RUNPOD_PROPAINTER_ENDPOINT_ID") or "").strip()
-    has_direct = bool(replicate_token or (runpod_key and runpod_endpoint))
+    has_direct = bool(custom_url or replicate_token or (runpod_key and runpod_endpoint))
     if not has_direct and not (cloud_auth_token and cloud_auth_token.strip()):
         raise RuntimeError(
             "Hãy đăng nhập tài khoản ReupAI Pro để dùng ProPainter Cloud API (hoặc dùng LaMa AI HD miễn phí trên máy)."
@@ -677,6 +730,8 @@ def render_cloud_propainter_video(
                         runpod_endpoint=runpod_endpoint,
                         cloud_auth_token=cloud_auth_token,
                         on_progress=on_progress,
+                        custom_url=custom_url,
+                        custom_token=custom_token,
                     )
                     if on_progress:
                         on_progress(92, "Đang tải dải nền sạch từ Cloud và ghép lại vào video…")
@@ -759,6 +814,8 @@ def render_cloud_propainter_video(
                         runpod_endpoint=runpod_endpoint,
                         cloud_auth_token=cloud_auth_token,
                         on_progress=on_progress,
+                        custom_url=custom_url,
+                        custom_token=custom_token,
                     )
                 except _PayloadTooLargeError:
                     seg_tmp.unlink(missing_ok=True)
