@@ -9,7 +9,7 @@ $ModelsDir = Join-Path $DataRoot "models"
 $RepoDir = Join-Path $ModelsDir "ProPainter"
 $WeightsDir = Join-Path $RepoDir "weights"
 
-New-Item -ItemType Directory -Path $DataRoot, $ModelsDir, $WeightsDir -Force | Out-Null
+New-Item -ItemType Directory -Path $DataRoot, $ModelsDir -Force | Out-Null
 
 $PythonSys = (Get-Command python -ErrorAction SilentlyContinue).Source
 if (-not $PythonSys) {
@@ -36,6 +36,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $RepoDir "inference_propainter.py"))
 }
 
 Write-Host "[4/4] Đang tải weights chính thức của ProPainter..."
+New-Item -ItemType Directory -Path $WeightsDir -Force | Out-Null
 $WeightBase = "https://github.com/sczhou/ProPainter/releases/download/v0.1.0"
 foreach ($wf in @("ProPainter.pth", "raft-things.pth", "recurrent_flow_completion.pth")) {
     $dst = Join-Path $WeightsDir $wf
